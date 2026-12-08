@@ -31,6 +31,15 @@ Aplicação interna para planejamento e acompanhamento operacional, com backend 
 
 O servidor usa a porta `8766` nesta versão de teste. Mantenha a janela do servidor aberta enquanto o sistema estiver em uso.
 
+## Controle da instalação no Windows
+
+Na máquina que hospeda o servidor e o monitor pelo Agendador de Tarefas, abra `CONTROLAR_SISTEMA_PLANEJAMENTO.bat`.
+
+- **P** pausa o servidor para manutenção. A pausa fica registrada mesmo após entrar novamente no Windows, e o monitor registra manutenção.
+- **I** encerra a manutenção e confirma a retomada pela API.
+- **B** cria um backup validado do SQLite em `dados/backups/`, inclusive com o servidor online.
+- **V** mostra a situação do servidor, do monitor, do acesso e do último backup, além do endereço de rede e do commit da pasta.
+
 ## Banco de dados
 
 O arquivo `dados/planejamento.db` é criado localmente pelo servidor e **não faz parte deste repositório**. Backups também devem permanecer fora do Git.

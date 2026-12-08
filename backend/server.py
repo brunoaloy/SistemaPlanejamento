@@ -11,6 +11,7 @@ import sqlite3, json, datetime, re, unicodedata
 BASE=Path(__file__).resolve().parent
 DATA_DIR=BASE.parent/'dados'; DATA_DIR.mkdir(exist_ok=True)
 ADMIN_ONLY_FLAG=DATA_DIR/'somente_administradores.flag'
+MAINTENANCE_FLAG=DATA_DIR/'manutencao.flag'
 ADMIN_ONLY_MESSAGE='Acesso temporariamente restrito aos administradores.'
 DB=DATA_DIR/'planejamento.db'; HOST,PORT='0.0.0.0',8766
 WEB_DIR=BASE/'dist'
@@ -1555,6 +1556,9 @@ class Handler(BaseHTTPRequestHandler):
   LOGGER.warning('Falha no processamento HTTP')
 
 if __name__=='__main__':
+ if MAINTENANCE_FLAG.is_file():
+  print('Servidor em manutenção. Use o controle do sistema para retomar.')
+  raise SystemExit(0)
  log_handler=RotatingFileHandler(DATA_DIR/'servidor.log',maxBytes=2*1024*1024,backupCount=3,encoding='utf-8')
  log_handler.setFormatter(logging.Formatter('%(asctime)s %(levelname)s %(message)s'))
  LOGGER.addHandler(log_handler)

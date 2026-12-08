@@ -141,6 +141,7 @@ def main():
     if args.base_operacional and args.base_operacional.resolve() == args.banco.resolve():
         parser.error("O banco do monitor deve ser separado da base operacional.")
 
+    maintenance_flag=(args.base_operacional or args.banco).resolve().parent / "manutencao.flag"
     args.banco.parent.mkdir(parents=True, exist_ok=True)
     with closing(sqlite3.connect(args.banco)) as db:
         db.execute("""
@@ -168,13 +169,16 @@ def main():
         next_analysis = 0.0
         try:
             while True:
-                state, message = probe(args.url)
+                if maintenance_flag.is_file():
+                    state, message = "manutencao", "Pausa programada para manutenção."
+                else:
+                    state, message = probe(args.url)
                 record(db, args.url, state, message)
-                if args.base_operacional and time.monotonic() >= next_analysis:
+                if state != "manutencao" and args.base_operacional and time.monotonic() >= next_analysis:
                     record_operational_snapshot(db, args.base_operacional)
                     next_analysis = time.monotonic() + 3600
                 if args.uma_vez:
-                    return 0 if state == "disponivel" else 1
+                    return 1 if state == "indisponivel" else 0
                 time.sleep(args.intervalo)
         except KeyboardInterrupt:
             return 0

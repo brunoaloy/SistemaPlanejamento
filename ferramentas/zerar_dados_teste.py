@@ -5,10 +5,11 @@ Preserva usuários, equipes, localidades de referência e configurações da int
 Cria backup SQLite antes de qualquer alteração. Exige servidor parado e confirmação textual.
 """
 from pathlib import Path
-from datetime import datetime
 import sqlite3
 import socket
 import sys
+
+from backup_sqlite import create_backup
 
 ROOT = Path(__file__).resolve().parents[1]
 DB = ROOT / "dados" / "planejamento.db"
@@ -56,25 +57,6 @@ def count_rows(conn: sqlite3.Connection, table: str) -> int:
     if not table_exists(conn, table):
         return 0
     return int(conn.execute(f' SELECT COUNT(*) FROM "{table}"').fetchone()[0])
-
-
-def create_backup() -> Path:
-    backup_dir = ROOT / "dados" / "backups"
-    backup_dir.mkdir(parents=True, exist_ok=True)
-    stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    backup = backup_dir / f"planejamento_antes_reset_{stamp}.db"
-    source = sqlite3.connect(str(DB), timeout=30)
-    target = sqlite3.connect(str(backup), timeout=30)
-    try:
-        source.execute("PRAGMA wal_checkpoint(FULL)")
-        source.backup(target)
-        result = target.execute("PRAGMA integrity_check").fetchone()[0]
-        if result != "ok":
-            raise RuntimeError(f"Backup não passou na integridade: {result}")
-    finally:
-        target.close()
-        source.close()
-    return backup
 
 
 def main() -> int:
@@ -136,7 +118,7 @@ def main() -> int:
         return 0
 
     try:
-        backup_path = create_backup()
+        backup_path = create_backup(DB, 'antes_reset')
         print(f"Backup criado: {backup_path}")
         conn = sqlite3.connect(str(DB), timeout=30)
         conn.row_factory = sqlite3.Row
