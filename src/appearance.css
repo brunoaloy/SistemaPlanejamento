@@ -602,3 +602,14 @@ input::placeholder, textarea::placeholder { color: var(--muted); opacity: 1; }
 .service-price small { color: var(--muted); font-size: 10px; }
 .overview-ups td > div { display: inline; }
 .overview-ups td small { margin-inline-start: 9px; color: inherit; font-size: 11px; }
+
+.calendar-cell-summary .calendar-value {
+  background: var(--surface);
+  color: var(--text);
+  border-color: var(--border);
+  font-variant-numeric: tabular-nums;
+}
+.calendar-day-value { margin-top: 8px; color: var(--text); font-size: 13px; font-variant-numeric: tabular-nums; }
+.calendar-modal .share-card-head .calendar-order-value { display: grid; justify-items: start; gap: 3px; min-width: 0; }
+.calendar-order-value > span { display: flex; align-items: baseline; flex-wrap: wrap; gap: 5px; color: var(--muted); font-size: 11px; }
+.calendar-order-value .service-price { color: var(--text); }

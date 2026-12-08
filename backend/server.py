@@ -424,8 +424,13 @@ def service_price_key(description):
  return ' '.join(''.join(char for char in text if not unicodedata.combining(char)).upper().split())
 
 def service_prices(c):
- return {row['description_key']:{'amount':row['amount'],'unit':row['unit'],'status':row['status'],
-  'confidence':row['confidence'],'codes':row['codes']} for row in c.execute('SELECT * FROM service_price_catalog')}
+ prices={}
+ for row in c.execute('SELECT * FROM service_price_catalog'):
+  cents=int(Decimal(row['amount']).quantize(Decimal('0.01'),rounding=ROUND_HALF_UP)*100)
+  prices[row['description_key']]={'amount':row['amount'],'unit':row['unit'],'status':row['status'],
+   'confidence':row['confidence'],'codes':row['codes'],
+   'program_cents':None if 'METRO' in row['unit'].upper() else cents}
+ return prices
 
 def price_for(prices,description):
  return prices.get(service_price_key(description))
@@ -1208,9 +1213,8 @@ class Handler(BaseHTTPRequestHandler):
      source=sources.get(entry['execution_order'],{})
      quantity=str(source.get('QTD UPS','') or '').strip()
      price=price_for(prices,source.get('DESCRIÇÃO DA AÇÃO P/ DEF'))
-     if price and 'METRO' not in price['unit'].upper():
-      cents=int(Decimal(price['amount']).quantize(Decimal('0.01'),rounding=ROUND_HALF_UP)*100)
-      cents_by_team[entry['team_code']][scheduled]+=cents
+     if price and price['program_cents'] is not None:
+      cents_by_team[entry['team_code']][scheduled]+=price['program_cents']
      else:
       excluded_values+=1
      if re.fullmatch(r'[0-9]+(?:[.,][0-9]+)?',quantity):
