@@ -89,7 +89,9 @@ export function buildWeeklyDeck(report:WeeklyReport,art:Artwork){
   }
 
   function photo(data:string){
-    deck.addSlide().addImage({data,x:0,y:0,w:13.333,h:7.5});
+    const s=deck.addSlide();
+    s.addImage({data,x:0,y:0,w:13.333,h:7.5});
+    return s;
   }
 
   function metric(s:DeckSlide,label:string,value:string,x:number,y:number,w:number,h:number,tone:readonly [string,string],dark=false){
@@ -199,6 +201,8 @@ export function buildWeeklyDeck(report:WeeklyReport,art:Artwork){
   text(days,priceNote,.55,5.15,12.2,.35,11,muted);
   text(days,`${format(totals.overdue)} programações em dias anteriores a hoje seguem sem retorno.`,.55,5.58,12.2,.28,11,muted);
 
-  photo(art.closing);
+  const closing=photo(art.closing);
+  metric(closing,'UPS programadas',format(totals.ups),.62,5.95,2.65,1.00,['06473F',white],true);
+  metric(closing,'Serviços executados',format(totals.executed),3.44,5.95,2.65,1.00,['06473F',white],true);
   return deck;
 }
