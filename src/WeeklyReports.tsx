@@ -4,13 +4,14 @@ import { Download } from 'lucide-react';
 export type WeeklyMetrics = {
   scheduled: number; executed: number; not_executed: number; reschedule: number;
   no_return: number; other: number; overdue: number; ups: number; price_cents: number;
-  without_total: number; extra: number; extra_executed: number; unavailable_days: number;
+  without_total: number; extra: number; extra_executed: number; extra_pending:number; extra_other:number; unavailable_days: number;
 };
 
 export type WeeklyReport = {
   start: string; end: string; week: number; year: number; totals: WeeklyMetrics;
   days: (WeeklyMetrics & { date: string })[];
-  teams: (WeeklyMetrics & { team: string })[];
+  reasons: { label:string;count:number }[];
+  teams: (WeeklyMetrics & { team: string;reasons:string[];components:string[];occurrences:string[] })[];
 };
 
 export const reportNumber = new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 4 });
@@ -60,8 +61,9 @@ export default function WeeklyReports({ initialWeek }: { initialWeek: string }) 
     setExporting(true);
     setError('');
     try {
-      const { buildWeeklyDeck } = await import('./weeklyReportDeck');
-      await buildWeeklyDeck(report).writeFile({
+      const { buildWeeklyDeck, loadCheckoutArt } = await import('./weeklyReportDeck');
+      const art = await loadCheckoutArt();
+      await buildWeeklyDeck(report, art).writeFile({
         fileName: `Planejamento_Semana_${String(report.week).padStart(2, '0')}_${report.year}.pptx`, compression: true,
       });
     } catch (error) {

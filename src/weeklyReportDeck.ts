@@ -1,149 +1,204 @@
 import PptxGenJS from 'pptxgenjs';
 import { executionRate, reportDate, reportMoney, reportNumber } from './WeeklyReports';
-import type { WeeklyReport } from './WeeklyReports';
+import type { WeeklyMetrics, WeeklyReport } from './WeeklyReports';
 
-const navy = '14263F';
-const blue = '2B62CC';
-const teal = '11785E';
-const amber = 'A75F10';
-const muted = '52627A';
-const pale = 'EFF4FB';
+const blue = '0B4F6C';
+const ink = '1F2937';
+const muted = '6B7280';
 const white = 'FFFFFF';
-const font = 'Aptos';
+const body = 'Calibri';
+const serif = 'Cambria';
+const tones = [
+  ['B4C7E7', '1E4E6B'], ['C5E0B4', '17693A'], ['F8CBAD', '9B2D22'], ['FFE699', '9A6410'],
+] as const;
+const chartColors = ['4472C4','ED7D31','A5A5A5','FFC000','5B9BD5','70AD47'];
 
 type DeckSlide = ReturnType<PptxGenJS['addSlide']>;
+type Artwork = { opening:string;closing:string };
 
-export function buildWeeklyDeck(report: WeeklyReport) {
-  const deck = new PptxGenJS();
-  deck.layout = 'LAYOUT_WIDE';
-  deck.author = 'Sistema de Planejamento';
-  deck.title = `Planejamento semanal ${report.week}/${report.year}`;
-  deck.subject = 'Programação, execução, indicadores e valor de referência';
-
-
-  const period = `${reportDate(report.start)} a ${reportDate(report.end)}`;
-  const week = `Semana ${report.week} de ${report.year}`;
-  const { totals } = report;
-  const dayLabels = report.days.map(day => reportDate(day.date).slice(0, 5));
-  const format = (value: number) => reportNumber.format(value);
-  const money = (cents: number) => reportMoney.format(cents / 100);
-  const amountNote = 'Valor de referência por programação. Serviço sem correspondência e preço por metro sem metragem ficam fora da soma.';
-  const orderedTeams = [...report.teams].sort((a,b) => b.scheduled-a.scheduled || a.team.localeCompare(b.team,'pt-BR'));
-  let page = 0;
-
-  function text(slide: DeckSlide, content: string, x: number, y: number, w: number, h: number, size: number, color = navy, bold = false) {
-    slide.addText(content, { x, y, w, h, fontFace: font, fontSize: size, color, bold, margin: 0, valign: 'middle' });
-  }
-  function line(slide: DeckSlide, y: number, color = 'D7E1EF') {
-    slide.addShape(deck.ShapeType.line, { x: .65, y, w: 12.03, h: 0, line: { color, width: 1 } });
-  }
-  function slide(title: string, subtitle = period) {
-    const s = deck.addSlide();
-    page++;
-    s.background = { color: white };
-    text(s, title, .65, .42, 12, .52, 29, navy, true);
-    text(s, subtitle, .65, 1.02, 12, .32, 13, muted);
-    line(s, 1.48);
-    line(s, 6.94);
-    text(s, 'Sistema de Planejamento', .65, 7, 5, .23, 10, muted);
-    text(s, String(page), 12.25, 7, .4, .23, 10, muted);
-    return s;
-  }
-  function table(s: DeckSlide, headers: string[], rows: string[][], widths: number[]) {
-    const header = headers.map(value => ({ text: value, options: { bold: true, color: white, fill: { color: navy } } }));
-    const body = rows.map((row,i) => row.map((value,j) => ({ text: value, options: {
-      fill: { color: i % 2 ? pale : white }, align: j === 0 ? 'left' as const : 'right' as const,
-    } })));
-    s.addTable([header,...body], {
-      x: .65, y: 1.68, w: 12, colW: widths, rowH: .35, fontFace: font, fontSize: 12,
-      color: navy, border: { type: 'solid', color: 'E1E9F4', pt: .5 }, margin: [.06,.10,.06,.10],
-    });
-  }
-  function columns(s: DeckSlide, series: {name:string;labels:string[];values:number[]}[], colors: string[], legend = false){
-    s.addChart(deck.ChartType.bar, series, {
-      x: .74, y: 1.74, w: 11.88, h: 4.72, barDir: 'col', barGrouping: 'clustered',
-      chartColors: colors, showLegend: legend, legendPos: 'b', legendFontFace: font, legendFontSize: 12,
-      catAxisLabelFontFace: font, catAxisLabelFontSize: 12, catAxisLabelColor: muted,
-      valAxisLabelFontFace: font, valAxisLabelFontSize: 11, valAxisLabelColor: muted,
-      valAxisMinVal: 0, showValue: true, dataLabelPosition: 'outEnd',
-      dataLabelFormatCode: '#,##0', dataLabelColor: navy,
-      valGridLine: { color: 'E1E9F4' },
-    });
-  }
-
-  const cover = deck.addSlide();
-  page++;
-  cover.background = { color: navy };
-  cover.addShape(deck.ShapeType.rect, { x: .75, y: 1.6, w: .12, h: 2.68, line: { transparency: 100 }, fill: { color: '68AAFF' } });
-  text(cover, 'SISTEMA DE PLANEJAMENTO', 1.05, 1.67, 11, .28, 15, 'B6D5FF', true);
-  text(cover, 'Planejamento semanal', 1.05, 2.17, 11.4, .9, 44, white, true);
-  text(cover, week, 1.05, 3.3, 11, .45, 23, white, true);
-  text(cover, period, 1.05, 3.91, 11, .35, 17, 'B6D5FF');
-
-  const summary = slide('Indicadores da semana');
-  const cards = [
-    ['Programações', format(totals.scheduled)], ['Executadas', format(totals.executed)],
-    ['Taxa de execução', executionRate(totals)], ['Atrasadas sem retorno', format(totals.overdue)],
-    ['UPS programadas', format(totals.ups)], ['Valor de referência', money(totals.price_cents)],
-    ['Demandas extras datadas', format(totals.extra)], ['Equipe-dias indisponíveis', format(totals.unavailable_days)],
-  ];
-  cards.forEach(([label,value],i) => {
-    const x = .65+(i%4)*3.03;
-    const y = 1.8+Math.floor(i/4)*1.66;
-    summary.addShape(deck.ShapeType.rect, { x, y, w: 2.88, h: 1.47, line: { color: 'DFE8F4' }, fill: { color: pale } });
-    text(summary,label,x+.14,y+.16,2.6,.34,13,muted,true);
-    text(summary,value,x+.14,y+.59,2.6,.48,i===5?23:30,i===5?teal:navy,true);
+async function artwork(name:string){
+  const response=await fetch(`/relatorios/${name}`);
+  if(!response.ok)throw Error('O arquivo de identidade visual do Check-out está indisponível.');
+  const blob=await response.blob();
+  return new Promise<string>((resolve,reject)=>{
+    const reader=new FileReader();
+    reader.onload=()=>resolve(String(reader.result));
+    reader.onerror=()=>reject(Error('Não foi possível ler a arte do Check-out.'));
+    reader.readAsDataURL(blob);
   });
-  text(summary, 'Taxa de execução = programações executadas ÷ programações da semana. Atrasos são dias anteriores ao de hoje ainda sem retorno.', .65, 5.22, 12, .34, 11, muted);
-  text(summary, `${amountNote} Exclusões nesta semana: ${format(totals.without_total)}.`, .65, 5.63, 12, .44, 11, muted);
-  text(summary, 'Cada equipe e data com indisponibilidade conta uma vez. Sobreaviso fica fora desse indicador.', .65, 6.14, 12, .26, 11, muted);
-
-  const daily = slide('Programação e execução por dia', `${period} · contagem por data programada`);
-  columns(daily, [
-    { name: 'Programações', labels: dayLabels, values: report.days.map(day => day.scheduled) },
-    { name: 'Executadas', labels: dayLabels, values: report.days.map(day => day.executed) },
-  ], [blue,teal], true);
-
-  const status = slide('Situação dos retornos', `${period} · ${format(totals.scheduled)} programações`);
-  columns(status,[{
-    name: 'Programações', labels: ['Executadas','Não executadas','Reprogramar','Sem retorno','Outro'],
-    values: [totals.executed,totals.not_executed,totals.reschedule,totals.no_return,totals.other],
-  }],[teal]);
-  text(status,`${format(totals.overdue)} programações sem retorno estão em datas anteriores a hoje.`, .8, 6.52, 11.8, .24, 12, muted);
-
-  const values = slide('UPS e valor de referência por dia');
-  table(values, ['Data','Programações','UPS','Valor de referência','Fora da soma'],
-    [...report.days.map(day => [reportDate(day.date),format(day.scheduled),format(day.ups),money(day.price_cents),format(day.without_total)]),
-     ['Total da semana',format(totals.scheduled),format(totals.ups),money(totals.price_cents),format(totals.without_total)]],
-    [2.35,2.15,1.65,3.05,2.80]);
-  text(values,amountNote,.65,5.38,12,.38,12,muted);
-
-  for (let start = 0; start < orderedTeams.length; start += 10) {
-    const group = orderedTeams.slice(start, start+10);
-    const s = slide('Resultados por equipe', `${period} · equipes ${start+1} a ${start+group.length} de ${orderedTeams.length}`);
-    table(s, ['Equipe','Programadas','Executadas','Taxa','UPS','Valor de referência'],
-      group.map(team => [team.team||'Sem equipe',format(team.scheduled),format(team.executed),executionRate(team),format(team.ups),money(team.price_cents)]),
-      [2.65,1.80,1.75,1.15,1.45,3.20]);
-    text(s,amountNote,.65,6.10,12,.34,11,muted);
-  }
-
-  const operations = slide('Demandas extras e indisponibilidades', `${period} · demandas pela data de conclusão registrada`);
-  columns(operations, [
-    { name: 'Demandas extras datadas', labels: dayLabels, values: report.days.map(day => day.extra) },
-    { name: 'Demandas extras executadas', labels: dayLabels, values: report.days.map(day => day.extra_executed) },
-    { name: 'Equipes indisponíveis', labels: dayLabels, values: report.days.map(day => day.unavailable_days) },
-  ],[blue,teal,amber],true);
-  text(operations,'Não entram demandas sem data de conclusão nem registros de sobreaviso.',.8,6.52,11.8,.24,11,muted);
-
-  const operationalTeams = orderedTeams.filter(team => team.extra || team.unavailable_days);
-  for(let start=0;start<operationalTeams.length;start+=10){
-    const group=operationalTeams.slice(start,start+10);
-    const s=slide('Ocorrências por equipe', `${period} · equipes com demandas datadas ou indisponibilidade`);
-    table(s,['Equipe','Demandas extras datadas','Extras executadas','Dias indisponíveis'],
-      group.map(team=>[team.team||'Sem equipe',format(team.extra),format(team.extra_executed),format(team.unavailable_days)]),
-      [3.30,3.20,2.75,2.75]);
-  }
-
-  return deck;
 }
 
+export async function loadCheckoutArt():Promise<Artwork>{
+  const [opening,closing]=await Promise.all([artwork('checkout-abertura.jpg'),artwork('checkout-encerramento.jpg')]);
+  return {opening,closing};
+}
+
+function sector(team:string){
+  const code=/^RS-OSO-([PVTO])\d+M$/.exec(team)?.[1];
+  return ({P:'PODA',V:'LV',T:'TAT',O:'LM'} as Record<string,string>)[code||''] || (team?'Outros':'Sem equipe');
+}
+
+function abbreviate(text:string,limit:number){
+  return text.length>limit?text.slice(0,limit-1)+'…':text;
+}
+
+function examples(items:string[],limit:number){
+  if(!items.length)return '—';
+  return `${abbreviate(items[0],limit)}${items.length>1?` (+${items.length-1})`:''}`;
+}
+
+export function buildWeeklyDeck(report:WeeklyReport,art:Artwork){
+  const deck=new PptxGenJS();
+  deck.layout='LAYOUT_WIDE';
+  deck.author='Sistema de Planejamento';
+  deck.title=`Check-out Litoral Norte · Semana ${report.week}/${report.year}`;
+  const {totals}=report;
+  const teams=[...report.teams].sort((a,b)=>a.team.localeCompare(b.team,'pt-BR'));
+  const period=`${reportDate(report.start)} a ${reportDate(report.end)}`;
+  const caption=`Semana ${report.week}/${report.year} · ${period}`;
+  const format=(value:number)=>reportNumber.format(value);
+  const money=(cents:number)=>reportMoney.format(cents/100);
+  const rate=(amount:number,max:number)=>max?new Intl.NumberFormat('pt-BR',{style:'percent',maximumFractionDigits:2}).format(amount/max):'—';
+  const awaiting=(row:WeeklyMetrics)=>row.no_return+row.reschedule+row.other;
+  const priceNote='Valor de referência por programação. Preços por metro sem metragem e serviços sem correspondência ficam fora da soma.';
+  const sectorTotals=new Map<string,{scheduled:number;executed:number;extra:number;extraExecuted:number}>();
+  for(const team of teams){
+    const name=sector(team.team);
+    const group=sectorTotals.get(name)||{scheduled:0,executed:0,extra:0,extraExecuted:0};
+    group.scheduled+=team.scheduled;
+    group.executed+=team.executed;
+    group.extra+=team.extra;
+    group.extraExecuted+=team.extra_executed;
+    sectorTotals.set(name,group);
+  }
+  const sectors=Array.from(sectorTotals.entries()).filter(([,v])=>v.scheduled||v.extra);
+  const reasons=report.reasons.slice(0,5).map(item=>({...item,label:abbreviate(item.label,27)}));
+  const otherReasons=report.reasons.slice(5).reduce((sum,item)=>sum+item.count,0);
+  if(otherReasons)reasons.push({label:'Demais motivos',count:otherReasons});
+
+  function text(s:DeckSlide,value:string,x:number,y:number,w:number,h:number,size:number,color=ink,bold=false,fontFace=body,align:'left'|'center'='left'){
+    s.addText(value,{x,y,w,h,fontSize:size,color,bold,fontFace,align,margin:0,valign:'middle'});
+  }
+
+  function slide(title:string,subtitle=caption){
+    const s=deck.addSlide();
+    s.background={color:white};
+    text(s,title,.55,.20,12.20,.52,26,ink,true,serif);
+    text(s,subtitle,.55,.76,12.20,.31,12,muted);
+    return s;
+  }
+
+  function photo(data:string){
+    deck.addSlide().addImage({data,x:0,y:0,w:13.333,h:7.5});
+  }
+
+  function metric(s:DeckSlide,label:string,value:string,x:number,y:number,w:number,h:number,tone:readonly [string,string],dark=false){
+    s.addShape(deck.ShapeType.roundRect,{x,y,w,h,rectRadius:.06,
+      line:{color:dark?tone[0]:'768393',width:dark?0:.75},fill:{color:tone[0]}});
+    text(s,value,x+.09,y+.11,w-.18,h*.45,22,tone[1],true,serif,'center');
+    text(s,label,x+.09,y+h*.56,w-.18,h*.30,11,dark?'CBDCE8':tone[1],false,body,'center');
+  }
+
+  function metricRow(s:DeckSlide,values:[string,string][],y:number,dark=false){
+    values.forEach(([label,value],i)=>metric(s,label,value,.55+i*3.07,y,2.91,.84,
+      dark?['0E5E80',white]:tones[i],dark));
+  }
+
+  function table(s:DeckSlide,head:string[],rows:string[][],widths:number[],x=.55,y=1.17,rowH=.36,fontSize=11){
+    const header=head.map(value=>({text:value,options:{bold:true,color:white,fill:{color:blue}}}));
+    const bodyRows=rows.map((row,i)=>row.map(value=>({text:value,options:{fill:{color:i%2?'EFF2F6':white}}})));
+    s.addTable([header,...bodyRows],{x,y,w:widths.reduce((sum,w)=>sum+w,0),colW:widths,rowH,
+      color:ink,fontFace:body,fontSize,border:{type:'solid',color:'52606E',pt:.65},margin:[.04,.07,.04,.07]});
+  }
+
+  function reasonChart(s:DeckSlide,x:number,y:number,w:number,h:number,pie=false){
+    if(!reasons.length){
+      text(s,'Nenhum motivo de não execução registrado.',x,y,w,h,13,muted,false,body,'center');
+      return;
+    }
+    s.addChart(pie?deck.ChartType.pie:deck.ChartType.doughnut,[{name:'Não executados',labels:reasons.map(r=>r.label),values:reasons.map(r=>r.count)}],{
+      x,y,w,h,chartColors,showLegend:true,legendPos:'r',legendFontFace:body,legendFontSize:10,
+      showValue:true,showPercent:false,dataLabelPosition:'bestFit',dataLabelColor:ink,
+    });
+  }
+
+  photo(art.opening);
+
+  const section=deck.addSlide();
+  section.background={color:blue};
+  text(section,'S E C C I O N A L',.74,2.52,11.85,.26,16,'A9CBE0');
+  text(section,'LITORAL NORTE',.74,2.9,11.85,.77,52,white,true,serif);
+  text(section,`${caption} · ${teams.filter(team=>team.team).length} equipes · ${format(totals.scheduled)} programações`,.74,3.89,11.85,.32,15,'CBDCE8');
+  const scheduledCards:[string,string][]=[
+    ['Programados',format(totals.scheduled)],['Executados',format(totals.executed)],
+    ['Não executados',format(totals.not_executed)],['Aguardando / outros',format(awaiting(totals))],
+  ];
+  metricRow(section,scheduledCards,4.47,true);
+
+  const summary=slide('Resumo — LITORAL NORTE',`${caption} · serviços programados`);
+  metricRow(summary,scheduledCards,1.20);
+  text(summary,'Demandas extras com data de conclusão',.55,2.13,12,.26,12,muted);
+  metricRow(summary,[
+    ['Demandas datadas',format(totals.extra)],['Executadas',format(totals.extra_executed)],
+    ['Outras situações',format(totals.extra_other)],['Aguardando',format(totals.extra_pending)],
+  ],2.48);
+  text(summary,'Motivos de não execução',.56,3.51,6,.30,14,blue,false,body,'center');
+  text(summary,'Programados e executados por setor',6.77,3.51,6,.30,14,blue,false,body,'center');
+  reasonChart(summary,.56,3.86,6,3.34);
+  if(sectors.length){
+    summary.addChart(deck.ChartType.bar,[
+      {name:'Programados',labels:sectors.map(([k])=>k),values:sectors.map(([,v])=>v.scheduled)},
+      {name:'Executados',labels:sectors.map(([k])=>k),values:sectors.map(([,v])=>v.executed)},
+    ],{x:6.78,y:3.86,w:5.98,h:3.34,barDir:'col',barGrouping:'clustered',chartColors:['70AD47','5B9BD5'],
+      showLegend:true,legendPos:'b',legendFontFace:body,legendFontSize:10,catAxisLabelFontSize:10,
+      valAxisMinVal:0,showValue:true,dataLabelPosition:'outEnd',dataLabelFormatCode:'#,##0'});
+  }else{
+    text(summary,'Sem programações nesta semana.',6.78,3.86,5.98,3.34,13,muted,false,body,'center');
+  }
+
+  for(let start=0;start<teams.length;start+=14){
+    const group=teams.slice(start,start+14);
+    const status=slide('Status por equipe — LITORAL NORTE',`${caption} · equipes ${start+1} a ${start+group.length} de ${teams.length}`);
+    table(status,['Equipe','Set.','Prog','Exec','Não','Agu','Disponibilidade','Observação','Nº componente','Ocorrência'],
+      group.map(team=>[
+        team.team||'Sem equipe',sector(team.team),format(team.scheduled),format(team.executed),format(team.not_executed),
+        format(awaiting(team)),team.unavailable_days?`${team.unavailable_days} dia(s)`:'Disponível',
+        examples(team.reasons,28),examples(team.components,18),examples(team.occurrences,17),
+      ]),[1.55,.70,.56,.56,.56,.65,1.52,2.20,1.74,2.16],.55,1.20,.36,10);
+    text(status,'“Agu” reúne as programações sem retorno, a reprogramar ou com outro status. Observação e códigos exibem o item mais frequente.',.55,6.92,12.22,.25,10,muted);
+  }
+
+  const detail=slide('Setor × serviços programados — LITORAL NORTE');
+  metric(detail,'Programados',format(totals.scheduled),.55,1.20,2.57,.79,tones[0]);
+  metric(detail,'Executados',format(totals.executed),3.25,1.20,2.57,.79,tones[1]);
+  metric(detail,'Aproveitamento',executionRate(totals),5.95,1.20,2.57,.79,tones[1]);
+  metric(detail,'Pendentes / outros',format(awaiting(totals)),8.65,1.20,2.57,.79,tones[3]);
+  text(detail,'Não executados',.52,2.16,6,.30,14,blue,true,body,'center');
+  reasonChart(detail,.55,2.56,6,3.98,true);
+  table(detail,['Setor','Prog','Exec','Taxa'],
+    sectors.map(([key,value])=>[key,format(value.scheduled),format(value.executed),rate(value.executed,value.scheduled)]),
+    [2.18,.96,.96,1.76],6.7,2.48,.32,10);
+  table(detail,['Demandas extras','Datadas','Exec','Taxa'],
+    sectors.filter(([,v])=>v.extra).map(([key,value])=>[key,format(value.extra),format(value.extraExecuted),rate(value.extraExecuted,value.extra)]),
+    [2.18,.96,.96,1.76],6.7,5.08,.30,10);
+
+  for(let start=0;start<teams.length;start+=14){
+    const group=teams.slice(start,start+14);
+    const values=slide('UPS e valores por equipe — LITORAL NORTE',`${caption} · ${format(totals.ups)} UPS · ${money(totals.price_cents)} na semana`);
+    table(values,['Equipe','Setor','Programadas','UPS','Valor de referência','Ordens fora da soma'],
+      group.map(team=>[team.team||'Sem equipe',sector(team.team),format(team.scheduled),format(team.ups),money(team.price_cents),format(team.without_total)]),
+      [2.45,1.30,1.55,1.50,2.65,2.75],.55,1.20,.33,11);
+    text(values,priceNote,.55,6.30,12.2,.30,11,muted);
+  }
+
+  const days=slide('Programação diária — LITORAL NORTE');
+  table(days,['Data','Prog','Exec','UPS','Valor de referência','Extras','Equipes indisponíveis'],
+    [...report.days.map(day=>[reportDate(day.date),format(day.scheduled),format(day.executed),format(day.ups),money(day.price_cents),format(day.extra),format(day.unavailable_days)]),
+     ['Total da semana',format(totals.scheduled),format(totals.executed),format(totals.ups),money(totals.price_cents),format(totals.extra),format(totals.unavailable_days)]],
+    [2.08,1.05,1.05,1.58,2.58,1.04,2.82],.55,1.20,.40,11);
+  text(days,priceNote,.55,5.15,12.2,.35,11,muted);
+  text(days,`${format(totals.overdue)} programações em dias anteriores a hoje seguem sem retorno.`,.55,5.58,12.2,.28,11,muted);
+
+  photo(art.closing);
+  return deck;
+}

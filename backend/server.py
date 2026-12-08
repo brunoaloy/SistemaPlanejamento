@@ -743,21 +743,32 @@ def weekly_report(c,start,end):
  last=datetime.date.fromisoformat(end)
  dates=[(first+datetime.timedelta(days=i)).isoformat() for i in range(7)]
  today=datetime.date.today().isoformat()
- programs=c.execute("""SELECT execution_order,team_code,scheduled_date,status FROM program_services
+ programs=c.execute("""SELECT execution_order,team_code,scheduled_date,status,reason FROM program_services
   WHERE scheduled_date BETWEEN ? AND ?""",(start,end)).fetchall()
- extras=c.execute("""SELECT team_code,completion_date,status FROM extra_demands
+ extras=c.execute("""SELECT team_code,completion_date,status,occurrence FROM extra_demands
   WHERE completion_date BETWEEN ? AND ?""",(start,end)).fetchall()
  unavailable=c.execute("""SELECT team_code,start_date,end_date FROM unavailabilities
   WHERE start_date<=? AND end_date>=? AND type<>'Sobreaviso'""",(end,start)).fetchall()
  sources=latest_service_payloads(c,(row['execution_order'] for row in programs))
  prices=service_prices(c)
  keys=('scheduled','executed','not_executed','reschedule','no_return','other','overdue','price_cents',
-  'without_total','extra','extra_executed','unavailable_days')
+  'without_total','extra','extra_executed','extra_pending','extra_other','unavailable_days')
  def metrics():
   return {**dict.fromkeys(keys,0),'ups':Decimal(0)}
  all_metrics=metrics()
  days={day:metrics() for day in dates}
  teams={team:metrics() for team in PRIMARY_TEAMS}
+ reasons={}
+ by_team_reasons={}
+ by_team_components={}
+ by_team_occurrences={}
+ def count_item(group,team,value):
+  if value:
+   counts=group.setdefault(team,{})
+   counts[value]=counts.get(value,0)+1
+ def values_for(group,team):
+  counts=group.get(team,{})
+  return sorted(counts,key=lambda value:(-counts[value],value))
  def targets(team,date):
   if team not in teams:
    teams[team]=metrics()
@@ -771,6 +782,12 @@ def weekly_report(c,start,end):
   ups=Decimal(units.replace(',','.')) if re.fullmatch(r'[0-9]+(?:[.,][0-9]+)?',units) else Decimal(0)
   price=price_for(prices,source.get('DESCRIÇÃO DA AÇÃO P/ DEF'))
   cents=price['program_cents'] if price else None
+  team=row['team_code'].strip()
+  if status=='Não executado':
+   reason=' '.join(row['reason'].split()) or 'Motivo não informado'
+   reasons[reason]=reasons.get(reason,0)+1
+   count_item(by_team_reasons,team,reason)
+   count_item(by_team_components,team,order_text(source.get('Nº COMP INSPEÇÃO')))
   for bucket in targets(row['team_code'].strip(),date):
    bucket['scheduled']+=1
    bucket[statuses.get(status,'other')]+=1
@@ -779,9 +796,12 @@ def weekly_report(c,start,end):
    bucket['price_cents']+=cents or 0
    bucket['without_total']+=cents is None
  for row in extras:
+  count_item(by_team_occurrences,row['team_code'].strip(),row['occurrence'].strip())
   for bucket in targets(row['team_code'].strip(),row['completion_date']):
    bucket['extra']+=1
    bucket['extra_executed']+=row['status']=='Executado'
+   bucket['extra_pending']+=row['status'] in ('Pendente','')
+   bucket['extra_other']+=row['status'] not in ('Executado','Pendente','')
  occupied={(row['team_code'].strip(),date) for row in unavailable for date in dates if row['start_date']<=date<=row['end_date']}
  for team,date in occupied:
   for bucket in targets(team,date):
@@ -791,7 +811,9 @@ def weekly_report(c,start,end):
  week=first.isocalendar()
  return {'start':start,'end':last.isoformat(),'week':week.week,'year':week.year,'totals':all_metrics,
   'days':[{'date':day,**value} for day,value in days.items()],
-  'teams':[{'team':team,**value} for team,value in sorted(teams.items())]}
+  'reasons':[{'label':label,'count':count} for label,count in sorted(reasons.items(),key=lambda item:(-item[1],item[0]))],
+  'teams':[{'team':team,'reasons':values_for(by_team_reasons,team),'components':values_for(by_team_components,team),
+   'occurrences':values_for(by_team_occurrences,team),**value} for team,value in sorted(teams.items())]}
 
 def siprog_export_key(start,end):
  return f'siprog_last_export:{start}:{end}'
