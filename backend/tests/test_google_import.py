@@ -1,0 +1,172 @@
+import importlib.util
+import json
+import shutil
+import unittest
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from threading import Barrier, Thread
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
+
+
+class GoogleImportTest(unittest.TestCase):
+    def setUp(self):
+        temp = TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        backend = Path(temp.name) / "backend"
+        backend.mkdir()
+        source = backend / "server.py"
+        shutil.copy2(Path(__file__).resolve().parents[1] / "server.py", source)
+        spec = importlib.util.spec_from_file_location("planejamento_test", source)
+        self.app = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.app)
+        self.app.init_db()
+        self.app.init_db()
+        self.tokens = {}
+        self.user_ids = {}
+        with closing(self.app.connect()) as db, db:
+            for username, role, status in (
+                ("admin-a", "admin", "active"),
+                ("admin-b", "admin", "active"),
+                ("usuario", "user", "active"),
+                ("inativo", "user", "inactive"),
+            ):
+                user_id = db.execute(
+                    "INSERT INTO app_users(display_name,username,password_hash,role,status,created_at) "
+                    "VALUES(?,?,?,?,?,'2026-01-01')",
+                    (username, username, "unused", role, status),
+                ).lastrowid
+                self.user_ids[username] = user_id
+                self.tokens[username] = self.app.create_session(db, user_id)[0]
+        self.start_server()
+
+    def start_server(self):
+        server = self.app.ThreadingHTTPServer(("127.0.0.1", 0), self.app.Handler)
+        thread = Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        self.base_url = f"http://127.0.0.1:{server.server_port}/api"
+
+    def preview(self, token, orders=("501",), age_minutes=0):
+        self.app._google_previews[token] = {
+            "user_id": self.user_ids["admin-a"],
+            "created_at": (datetime.now(timezone.utc) - timedelta(minutes=age_minutes)).isoformat(),
+            "sheet_title": "Teste",
+            "spreadsheet_id": "planilha-teste",
+            "items": [
+                {"kind": "new", "execution_order": order, "data": {"Pacote_Mês": "Janeiro"}}
+                for order in orders
+            ],
+            "counts": {"same_count": 0, "invalid_count": 0, "duplicate_count": 0, "changed_count": 0},
+        }
+
+    def call(self, path, user=None, data=None):
+        headers = {"Content-Type": "application/json"}
+        if user:
+            headers["Cookie"] = f"sp_session={self.tokens[user]}"
+        if isinstance(data, dict):
+            data = json.dumps(data).encode()
+        try:
+            with urlopen(Request(self.base_url + path, data, headers), timeout=6) as response:
+                return response.status, json.load(response)
+        except HTTPError as error:
+            with error:
+                return error.code, json.load(error)
+
+    def commit(self, preview, user="admin-a", approvals=None):
+        return self.call("/google-sheets/commit", user, {
+            "preview_id": preview, "approved_updates": [] if approvals is None else approvals
+        })
+
+    def test_concurrent_retry_and_persisted_receipt(self):
+        self.preview("current")
+        barrier = Barrier(2)
+
+        def confirm():
+            barrier.wait(timeout=4)
+            return self.commit("current")
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            first, second = (pool.submit(confirm) for _ in range(2))
+            responses = [first.result(), second.result()]
+        self.assertEqual([status for status, _ in responses], [200, 200])
+        self.assertEqual(sum(body.get("replayed", False) for _, body in responses), 1)
+        self.assertEqual(responses[0][1]["batch_id"], responses[1][1]["batch_id"])
+        self.app._google_previews.clear()
+        self.start_server()
+        self.assertTrue(self.commit("current")[1]["replayed"])
+        self.assertEqual(self.commit("current", "admin-b")[0], 403)
+        self.assertEqual(self.commit("current", approvals=["501"])[0], 409)
+        with closing(self.app.connect()) as db:
+            for table in ("services", "import_batches", "google_import_receipts", "service_plan_links"):
+                self.assertEqual(db.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0], 1)
+
+    def test_stale_and_expired_previews(self):
+        self.preview("fresh")
+        self.preview("stale", orders=("502", "501"))
+        self.preview("expired", age_minutes=46)
+        self.assertEqual(self.commit("fresh")[0], 200)
+        self.assertEqual(self.commit("stale")[0], 409)
+        self.assertEqual(self.commit("expired")[0], 410)
+        with closing(self.app.connect()) as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM services").fetchone()[0], 1)
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM google_import_receipts").fetchone()[0], 1)
+
+    def test_authorization_and_invalid_body(self):
+        self.preview("current")
+        self.assertEqual(self.commit("current", user=None)[0], 401)
+        self.assertEqual(self.commit("current", "usuario")[0], 403)
+        self.assertEqual(self.commit("current", "inativo")[0], 401)
+        self.assertEqual(self.call("/auth/me", "usuario")[0], 200)
+        self.app.ADMIN_ONLY_FLAG.touch()
+        self.assertEqual(self.call("/auth/me", "usuario")[0], 403)
+        self.assertEqual(self.call("/auth/me", "admin-a")[0], 200)
+        self.assertEqual(self.call("/google-sheets/commit", "admin-a", b"[]")[0], 400)
+        self.assertEqual(self.call("/google-sheets/commit", "admin-a", b"{")[0], 400)
+        self.assertEqual(self.commit("current", approvals={})[0], 400)
+
+
+    def test_failed_confirmation_rolls_back_and_can_retry(self):
+        self.preview("current")
+        with closing(self.app.connect()) as db, db:
+            db.execute(
+                "CREATE TRIGGER reject_test_receipt BEFORE INSERT ON google_import_receipts "
+                "BEGIN SELECT RAISE(ABORT, 'forced failure'); END"
+            )
+        with self.assertLogs("planejamento", level="ERROR") as logs:
+            code, response = self.commit("current")
+        self.assertEqual(code, 500)
+        self.assertNotIn("forced failure", response["error"])
+        self.assertIn("forced failure", "\n".join(logs.output))
+        with closing(self.app.connect()) as db, db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM services").fetchone()[0], 0)
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM import_batches").fetchone()[0], 0)
+            db.execute("DROP TRIGGER reject_test_receipt")
+        self.assertEqual(self.commit("current")[0], 200)
+
+    def test_only_approved_updates_are_applied(self):
+        self.preview("initial", orders=("501", "503"))
+        self.assertEqual(self.commit("initial")[0], 200)
+        self.preview("update", orders=("502",))
+        preview = self.app._google_previews["update"]
+        preview["items"].append({
+            "kind": "update", "execution_order": "501",
+            "data": {"Pacote_Mês": "Fevereiro"},
+            "_old_snapshot": {"Pacote_Mês": "Janeiro"},
+        })
+        preview["items"].append({
+            "kind": "update", "execution_order": "503",
+            "data": {"Pacote_Mês": "Março"},
+            "_old_snapshot": {"Pacote_Mês": "Janeiro"},
+        })
+        preview["counts"]["changed_count"] = 2
+        code, result = self.commit("update", approvals=["501"])
+        self.assertEqual(code, 200)
+        self.assertEqual((result["inserted"], result["updated"], result["skipped_updates"]), (1, 1, 1))
+        self.assertTrue(self.commit("update", approvals=["501", "501"])[1]["replayed"])
+        with closing(self.app.connect()) as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM service_edit_history").fetchone()[0], 1)

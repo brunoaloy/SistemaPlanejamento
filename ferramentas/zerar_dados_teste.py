@@ -24,6 +24,7 @@ CLEAR_TABLES = [
     "service_edit_history",
     "service_plan_links",
     "services",
+    "google_import_receipts",
     "import_batches",
     "unavailabilities",
     "extra_demands",

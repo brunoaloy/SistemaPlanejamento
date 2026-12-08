@@ -1,6 +1,9 @@
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs, unquote, quote
+import logging
+from logging.handlers import RotatingFileHandler
 import mimetypes, os, secrets, hashlib, hmac, threading
+from contextlib import closing, contextmanager
 from http.cookies import SimpleCookie
 from pathlib import Path
 import sqlite3, json, datetime, re, unicodedata
@@ -46,6 +49,8 @@ GOOGLE_SHEET_COLUMN_MAP=(
 GOOGLE_SHEET_PUBLIC_HEADERS=[field for _,field in GOOGLE_SHEET_COLUMN_MAP]
 # Campo interno editável no sistema; não vem da planilha de origem.
 GOOGLE_SHEET_PUBLIC_HEADERS.insert(GOOGLE_SHEET_PUBLIC_HEADERS.index('GEO ANTIGO')+1,'GEO NOVO')
+GOOGLE_PREVIEW_TTL=datetime.timedelta(minutes=45)
+LOGGER=logging.getLogger("planejamento")
 _google_previews={}
 _google_previews_lock=threading.Lock()
 SESSION_HOURS=12
@@ -57,8 +62,14 @@ SPECIAL_TEAMS=['Viabilizador','Emergencial']
 def connect():
  c=sqlite3.connect(DB); c.row_factory=sqlite3.Row; c.execute('PRAGMA foreign_keys=ON'); c.execute('PRAGMA journal_mode=WAL'); return c
 
+@contextmanager
+def database():
+ with closing(connect()) as c, c:
+  yield c
+
+
 def init_db():
- with connect() as c:
+ with database() as c:
   c.executescript('''
   CREATE TABLE IF NOT EXISTS import_batches(id INTEGER PRIMARY KEY AUTOINCREMENT,file_name TEXT NOT NULL,sheet_name TEXT,total_rows INTEGER NOT NULL,created_at TEXT NOT NULL,imported_by TEXT NOT NULL DEFAULT 'Registro anterior');
   CREATE TABLE IF NOT EXISTS service_plan_links(id INTEGER PRIMARY KEY AUTOINCREMENT,execution_order TEXT NOT NULL,package_month TEXT NOT NULL,created_at TEXT NOT NULL,UNIQUE(execution_order,package_month));
@@ -198,6 +209,23 @@ def init_db():
   for t in PRIMARY_TEAMS: c.execute("INSERT OR IGNORE INTO teams(code,name,category) VALUES(?,?, 'primaria')",(t,t))
   for t in SPECIAL_TEAMS: c.execute("INSERT OR IGNORE INTO teams(code,name,category) VALUES(?,?, 'especial')",(t,t))
 
+ migrate_db()
+
+
+def migrate_db():
+ with database() as c:
+  c.execute('BEGIN IMMEDIATE')
+  c.execute('CREATE TABLE IF NOT EXISTS schema_migrations(version INTEGER PRIMARY KEY)')
+  if not c.execute('SELECT 1 FROM schema_migrations WHERE version=1').fetchone():
+   c.execute("""CREATE TABLE google_import_receipts(
+    preview_id TEXT PRIMARY KEY, user_id INTEGER NOT NULL,
+    batch_id INTEGER NOT NULL UNIQUE REFERENCES import_batches(id) ON DELETE CASCADE,
+    approved_orders TEXT NOT NULL, applied_by TEXT NOT NULL, applied_at TEXT NOT NULL,
+    summary TEXT NOT NULL
+   )""")
+   c.execute('INSERT INTO schema_migrations(version) VALUES (1)')
+
+
 def payload(row):
  if not row or not row['source_payload']:
   return {}
@@ -331,7 +359,7 @@ def backfill_current_return_summaries():
  # Uma única migração preenche a tabela-resumo a partir do histórico antigo.
  # A listagem usa service_returns para separar rapidamente pendentes/executados,
  # sem calcular o status individualmente para milhares de ordens a cada carga.
- with connect() as c:
+ with database() as c:
   marker=c.execute("SELECT value FROM app_settings WHERE key='return_summary_backfill_v1'").fetchone()
   if marker and marker['value']=='1':
    return
@@ -585,11 +613,26 @@ def send(self,status,data):
  b=json.dumps(data,ensure_ascii=False,default=str).encode(); self.send_response(status); self.send_header('Content-Type','application/json; charset=utf-8'); self.send_header('Content-Length',str(len(b))); self.send_header('Cache-Control','no-store')
  for key,value in getattr(self,'_extra_headers',[]): self.send_header(key,value)
  self.end_headers(); self.wfile.write(b)
+class InvalidRequest(ValueError):
+ pass
+
+
 class Handler(BaseHTTPRequestHandler):
  def parse_request(self):
   return super().parse_request()
  def _json(self):
-  n=int(self.headers.get('Content-Length','0')); return json.loads(self.rfile.read(n).decode()) if n else {}
+  try:
+   size=int(self.headers.get('Content-Length','0'))
+   if size<0: raise ValueError
+   data=json.loads(self.rfile.read(size).decode('utf-8')) if size else {}
+  except ValueError:
+   raise InvalidRequest('Envie um objeto JSON válido.') from None
+  if not isinstance(data,dict):
+   raise InvalidRequest('Envie um objeto JSON válido.')
+  return data
+ def _internal_error(self):
+  LOGGER.exception('Erro interno em %s %s',self.command,urlparse(self.path).path)
+  return send(self,500,{'error':'Erro interno no servidor. Tente novamente ou avise o administrador.'})
  def _cookie_token(self):
   try:
    cookies=SimpleCookie(); cookies.load(self.headers.get('Cookie',''))
@@ -604,7 +647,7 @@ class Handler(BaseHTTPRequestHandler):
   if not token: return None
   token_hash=hashlib.sha256(token.encode()).hexdigest()
   now=datetime.datetime.now(datetime.timezone.utc).isoformat(timespec='seconds')
-  with connect() as c:
+  with database() as c:
    row=c.execute('''SELECT u.id,u.display_name,u.username,u.role,u.status,s.token_hash,s.expires_at
     FROM app_sessions s JOIN app_users u ON u.id=s.user_id WHERE s.token_hash=?''',(token_hash,)).fetchone()
    if not row: return None
@@ -614,14 +657,13 @@ class Handler(BaseHTTPRequestHandler):
    user={'id':row['id'],'display_name':row['display_name'],'username':row['username'],'role':row['role']}
    self.session_token_hash=token_hash
    return user
- def _authorize(self,allow_public=False):
+ def _authorize(self):
   self.user=self._load_user()
   _request_context.user=self.user
   if self.user:
    if ADMIN_ONLY_FLAG.is_file() and self.user['role']!='admin':
     send(self,403,{'error':ADMIN_ONLY_MESSAGE}); return False
    return True
-  if allow_public: return True
   send(self,401,{'error':'Sessão não autenticada ou expirada. Entre novamente.'})
   return False
  def _require_admin(self):
@@ -640,28 +682,31 @@ class Handler(BaseHTTPRequestHandler):
   self.send_response(200); self.send_header('Content-Type',ctype); self.send_header('Content-Length',str(len(data))); self.send_header('X-Content-Type-Options','nosniff'); self.end_headers(); self.wfile.write(data)
  def do_OPTIONS(self): send(self,200,{'ok':True})
  def do_GET(self):
+  try: self._get()
+  except Exception: return self._internal_error()
+ def _get(self):
   path=urlparse(self.path).path; q=parse_qs(urlparse(self.path).query)
   if not path.startswith('/api/'): return self._static()
   if path=='/api/health': return send(self,200,{'ok':True,'storage':'local','database':DB.name})
   if path=='/api/auth/status':
-   with connect() as c: count=c.execute('SELECT COUNT(*) n FROM app_users').fetchone()['n']
+   with database() as c: count=c.execute('SELECT COUNT(*) n FROM app_users').fetchone()['n']
    return send(self,200,{'setup_required':count==0})
   if not self._authorize(): return
   if path=='/api/auth/me': return send(self,200,{'user':self.user})
   if path=='/api/admin/users':
    if not self._require_admin(): return
-   with connect() as c: rows=c.execute("SELECT id,display_name,username,role,status,created_at,approved_at,is_primary FROM app_users ORDER BY CASE status WHEN 'pending' THEN 0 WHEN 'active' THEN 1 ELSE 2 END,display_name COLLATE NOCASE").fetchall()
+   with database() as c: rows=c.execute("SELECT id,display_name,username,role,status,created_at,approved_at,is_primary FROM app_users ORDER BY CASE status WHEN 'pending' THEN 0 WHEN 'active' THEN 1 ELSE 2 END,display_name COLLATE NOCASE").fetchall()
    return send(self,200,{'users':[public_user(x) for x in rows],'limits':{'admins':2,'users':5},'active_admins':sum(1 for x in rows if x['status']=='active' and x['role']=='admin'),'active_users':sum(1 for x in rows if x['status']=='active' and x['role']=='user')})
   if path=='/api/google-sheets/status':
    if not self._require_admin(): return
-   with connect() as c:
+   with database() as c:
     cfg=google_sheet_config(c); last_sync=app_setting(c,'google_sheets_last_sync_at',''); last_actor=app_setting(c,'google_sheets_last_sync_by',''); last_counts=app_setting(c,'google_sheets_last_sync_counts','')
    email=''
    if GOOGLE_SERVICE_ACCOUNT_FILE.is_file():
     try: email=json.loads(GOOGLE_SERVICE_ACCOUNT_FILE.read_text(encoding='utf-8')).get('client_email','')
     except Exception: email=''
    return send(self,200,{'credential_found':GOOGLE_SERVICE_ACCOUNT_FILE.is_file(),'service_account_email':email,'spreadsheet_id':cfg['spreadsheet_id'],'gid':cfg['gid'],'last_sync_at':last_sync,'last_sync_by':last_actor,'last_sync_counts':json.loads(last_counts) if last_counts else None})
-  with connect() as c:
+  with database() as c:
    if path=='/api/settings': send(self,200,{'operator_name':self.user['display_name'],'locked':True})
    elif path=='/api/teams': send(self,200,{'teams':[dict(x) for x in c.execute("SELECT * FROM teams WHERE active=1 AND code NOT LIKE 'EQ__' ORDER BY CASE category WHEN 'primaria' THEN 0 ELSE 1 END,id") ]})
    elif path=='/api/extra-demands':
@@ -872,6 +917,74 @@ class Handler(BaseHTTPRequestHandler):
      results.append({'execution_order':os,'found':bool(data),'already_registered':registered,'eligible':eligible,'state':state,'data':data,'issue':state})
     send(self,200,{'items':results,'total':len(results),'duplicates_in_paste':len(raw.splitlines())-len(orders)})
    else: send(self,404,{'error':'Rota não encontrada.'})
+ def _commit_google_import(self,p):
+  preview_id=str(p.get('preview_id','')).strip()
+  approvals=p.get('approved_updates',[])
+  if not preview_id or not isinstance(approvals,list) or any(not isinstance(x,str) for x in approvals):
+   return send(self,400,{'error':'Informe a prévia e a lista de ordens aprovadas.'})
+  approved={order_text(x) for x in approvals if x.strip()}
+  approval_key=json.dumps(sorted(approved),ensure_ascii=False)
+  now=datetime.datetime.now().isoformat(timespec='seconds'); inserted=updated=linked=0
+  try:
+   with database() as c:
+    c.execute('BEGIN IMMEDIATE')
+    receipt=c.execute('SELECT user_id,approved_orders,summary FROM google_import_receipts WHERE preview_id=?',(preview_id,)).fetchone()
+    if receipt:
+     if receipt['user_id']!=self.user['id']:
+      return send(self,403,{'error':'Esta importação pertence a outra conta.'})
+     if receipt['approved_orders']!=approval_key:
+      return send(self,409,{'error':'Esta importação já foi confirmada com outra seleção de ordens.'})
+     return send(self,200,{**json.loads(receipt['summary']),'replayed':True})
+    with _google_previews_lock: preview=_google_previews.get(preview_id)
+    cutoff=datetime.datetime.now(datetime.timezone.utc)-GOOGLE_PREVIEW_TTL
+    if not preview or datetime.datetime.fromisoformat(preview['created_at'])<=cutoff:
+     return send(self,410,{'error':'A prévia expirou ou não existe. Faça uma nova consulta ao Google Sheets.'})
+    if preview['user_id']!=self.user['id']:
+     return send(self,403,{'error':'Esta prévia foi criada por outra conta.'})
+    available_updates={x['execution_order'] for x in preview['items'] if x['kind']=='update'}
+    if not approved.issubset(available_updates):
+     return send(self,400,{'error':'A lista de atualizações aprovadas não corresponde à prévia.'})
+    selected=[x for x in preview['items'] if x['kind']=='new' or (x['kind']=='update' and x['execution_order'] in approved)]
+    if not selected:
+     return send(self,400,{'error':'Não há novas ordens ou alterações aprovadas para gravar.'})
+    actor=require_operator(c)
+    # Confere se nenhum registro foi alterado entre a prévia e a confirmação.
+    for item in selected:
+     current=c.execute('SELECT * FROM services WHERE TRIM(execution_order)=? ORDER BY id DESC LIMIT 1',(item['execution_order'],)).fetchone()
+     if item['kind']=='new':
+      if current: raise ValueError(f"A ordem {item['execution_order']} já entrou na base após esta prévia. Consulte novamente.")
+      continue
+     if not current: raise ValueError(f"A ordem {item['execution_order']} mudou desde a prévia. Consulte novamente.")
+     current_payload=payload(current)
+     for key,expected in item.get('_old_snapshot',{}).items():
+      if str(current_payload.get(key,'') or '')!=expected: raise ValueError(f"A ordem {item['execution_order']} foi alterada por outra pessoa após a prévia. Consulte novamente antes de gravar.")
+    cur=c.execute('INSERT INTO import_batches(file_name,sheet_name,total_rows,created_at,imported_by) VALUES(?,?,?,?,?)',(f"Google Sheets — {preview['spreadsheet_id'][:12]}",preview['sheet_title'],len(selected),now,actor)); bid=cur.lastrowid
+    for item in selected:
+     data={str(k):str(v or '').strip() for k,v in item['data'].items()}; os=order_text(item['execution_order']); data['ORDEM DE EXECUÇÃO']=os
+     oldrow=c.execute('SELECT * FROM services WHERE TRIM(execution_order)=? ORDER BY id DESC LIMIT 1',(os,)).fetchone()
+     if oldrow:
+      old=payload(oldrow); merged=dict(old); merged.update({k:v for k,v in data.items() if v!=''})
+      # QTD UPS é um campo quantitativo novo; não deve ser confundido com
+      # o antigo STATUS EXECUÇÃO nem gravado no campo legado execution_status.
+      c.execute('UPDATE services SET source_payload=?,execution_order=?,inspection_order=?,indexing=?,inspection_date=?,busbar=?,district=? WHERE id=?',(json.dumps(merged,ensure_ascii=False),os,str(merged.get('ORDEM DE INSPEÇÃO') or ''),str(merged.get('INDEXAÇÃO') or ''),str(merged.get('DATA INSPEÇÃO') or ''),str(merged.get('BARRAMENTO') or ''),str(merged.get('CONJUNTO') or ''),oldrow['id']))
+      c.execute('INSERT INTO service_edit_history(execution_order,old_payload,new_payload,changed_by,changed_at,change_type) VALUES(?,?,?,?,?,?)',(os,json.dumps(old,ensure_ascii=False),json.dumps(merged,ensure_ascii=False),actor,now,'Atualização confirmada do Google Sheets')); updated+=1
+     else:
+      c.execute('INSERT INTO services(batch_id,source_row,source_payload,execution_order,inspection_order,indexing,inspection_date,busbar,district,imported_at) VALUES(?,?,?,?,?,?,?,?,?,?)',(bid,inserted+1,json.dumps(data,ensure_ascii=False),os,str(data.get('ORDEM DE INSPEÇÃO') or ''),str(data.get('INDEXAÇÃO') or ''),str(data.get('DATA INSPEÇÃO') or ''),str(data.get('BARRAMENTO') or ''),str(data.get('CONJUNTO') or ''),now)); inserted+=1
+     pkg=str(data.get('Pacote_Mês') or '').strip()
+     if pkg:
+      c.execute('INSERT OR IGNORE INTO service_plan_links(execution_order,package_month,created_at) VALUES(?,?,?)',(os,pkg,now)); linked+=c.execute('SELECT changes()').fetchone()[0]
+    c.execute('UPDATE import_batches SET total_rows=? WHERE id=?',(inserted+updated,bid))
+    counts={'inserted':inserted,'updated':updated,'same':preview['counts']['same_count'],'invalid':preview['counts']['invalid_count'],'duplicates':preview['counts']['duplicate_count'],'skipped_updates':preview['counts']['changed_count']-updated,'plan_links_added':linked}
+    set_app_setting(c,'google_sheets_last_sync_at',now); set_app_setting(c,'google_sheets_last_sync_by',actor); set_app_setting(c,'google_sheets_last_sync_counts',json.dumps(counts,ensure_ascii=False))
+    result={'ok':True,**counts,'batch_id':bid,'sheet_title':preview['sheet_title']}
+    c.execute('''INSERT INTO google_import_receipts
+     (preview_id,user_id,batch_id,approved_orders,applied_by,applied_at,summary)
+     VALUES(?,?,?,?,?,?,?)''',
+     (preview_id,self.user['id'],bid,approval_key,actor,now,json.dumps(result,ensure_ascii=False)))
+  except ValueError as exc: return send(self,409,{'error':str(exc)})
+  with _google_previews_lock: _google_previews.pop(preview_id,None)
+  return send(self,200,result)
+
  def do_POST(self):
   path=urlparse(self.path).path
   try:
@@ -882,7 +995,7 @@ class Handler(BaseHTTPRequestHandler):
     try: valid_credentials(name,username,password)
     except ValueError as e: return send(self,400,{'error':str(e)})
     if password!=confirm: return send(self,400,{'error':'As senhas não conferem.'})
-    with connect() as c:
+    with database() as c:
      c.execute('BEGIN IMMEDIATE')
      if c.execute('SELECT COUNT(*) n FROM app_users').fetchone()['n']:
       c.rollback(); return send(self,409,{'error':'A configuração inicial já foi concluída.'})
@@ -896,7 +1009,7 @@ class Handler(BaseHTTPRequestHandler):
     try: valid_credentials(name,username,password)
     except ValueError as e: return send(self,400,{'error':str(e)})
     if password!=confirm: return send(self,400,{'error':'As senhas não conferem.'})
-    with connect() as c:
+    with database() as c:
      if c.execute('SELECT COUNT(*) n FROM app_users').fetchone()['n']==0:
       return send(self,409,{'error':'O primeiro administrador ainda precisa ser configurado localmente no servidor.'})
      try: c.execute("INSERT INTO app_users(display_name,username,password_hash,role,status,created_at) VALUES(?,?,?,NULL,'pending',?)",(name,username,password_hash(password),datetime.datetime.now(datetime.timezone.utc).isoformat(timespec='seconds')))
@@ -904,7 +1017,7 @@ class Handler(BaseHTTPRequestHandler):
     return send(self,201,{'ok':True,'pending':True,'message':'Solicitação enviada. Aguarde a aprovação de um administrador.'})
    if path=='/api/auth/login':
     username=str(p.get('username','')).strip(); password=str(p.get('password',''))
-    with connect() as c:
+    with database() as c:
      row=c.execute('SELECT * FROM app_users WHERE username=? COLLATE NOCASE',(username,)).fetchone()
      if not row or not verify_password(password,row['password_hash']): return send(self,401,{'error':'Login ou senha incorretos.'})
      if row['status']=='pending': return send(self,403,{'error':'Seu cadastro ainda está aguardando aprovação de um administrador.'})
@@ -916,7 +1029,7 @@ class Handler(BaseHTTPRequestHandler):
     return send(self,200,{'ok':True,'user':user})
    if path=='/api/auth/logout':
     token_hash=getattr(self,'session_token_hash',None) or hashlib.sha256(self._cookie_token().encode()).hexdigest()
-    with connect() as c: c.execute('DELETE FROM app_sessions WHERE token_hash=?',(token_hash,))
+    with database() as c: c.execute('DELETE FROM app_sessions WHERE token_hash=?',(token_hash,))
     self._clear_session_cookie(); return send(self,200,{'ok':True})
    if not self._authorize(): return
    if path in ('/api/services/exclude','/api/services/restore') and not self._require_admin(): return
@@ -924,7 +1037,7 @@ class Handler(BaseHTTPRequestHandler):
     current=str(p.get('current_password','')); new=str(p.get('new_password','')); confirm=str(p.get('confirm_password',''))
     if len(new)<12: return send(self,400,{'error':'A nova senha deve ter pelo menos 12 caracteres.'})
     if new!=confirm: return send(self,400,{'error':'As novas senhas não conferem.'})
-    with connect() as c:
+    with database() as c:
      row=c.execute('SELECT password_hash FROM app_users WHERE id=?',(self.user['id'],)).fetchone()
      if not row or not verify_password(current,row['password_hash']): return send(self,400,{'error':'A senha atual está incorreta.'})
      c.execute('UPDATE app_users SET password_hash=? WHERE id=?',(password_hash(new),self.user['id']))
@@ -937,7 +1050,7 @@ class Handler(BaseHTTPRequestHandler):
     value=str(p.get('geo_novo','') or '').strip()
     if not os: return send(self,400,{'error':'Informe uma Ordem de Execução válida.'})
     try:
-     with connect() as c:
+     with database() as c:
       actor=require_operator(c)
       source_rows=c.execute('SELECT id,source_payload FROM services WHERE TRIM(execution_order)=? ORDER BY id DESC',(os,)).fetchall()
       if not source_rows: return send(self,404,{'error':'Ordem não encontrada na Base de Dados.'})
@@ -952,12 +1065,12 @@ class Handler(BaseHTTPRequestHandler):
       c.execute('INSERT INTO service_edit_history(execution_order,old_payload,new_payload,changed_by,changed_at,change_type) VALUES(?,?,?,?,?,?)',(os,json.dumps(old_snapshot,ensure_ascii=False),json.dumps(new_snapshot,ensure_ascii=False),actor,now,'geo_novo'))
      return send(self,200,{'ok':True,'execution_order':os,'geo_novo':value,'changed':True,'changed_by':actor,'changed_at':now})
     except Exception as e:
-     return send(self,500,{'error':str(e)})
+     return self._internal_error()
    if path=='/api/services/exclude':
     os=order_text(p.get('execution_order',''))
     if not os: return send(self,400,{'error':'Informe uma Ordem de Execução válida.'})
     try:
-     with connect() as c:
+     with database() as c:
       actor=require_operator(c)
       exists=c.execute("SELECT 1 FROM services WHERE TRIM(execution_order)=? LIMIT 1",(os,)).fetchone()
       if not exists: return send(self,404,{'error':'Ordem não encontrada na Base de Dados.'})
@@ -970,12 +1083,12 @@ class Handler(BaseHTTPRequestHandler):
     except sqlite3.IntegrityError:
      return send(self,409,{'error':'Esta ordem já foi excluída da Base de Dados.'})
     except Exception as e:
-     return send(self,500,{'error':str(e)})
+     return self._internal_error()
    if path=='/api/services/restore':
     os=order_text(p.get('execution_order',''))
     if not os: return send(self,400,{'error':'Informe uma Ordem de Execução válida.'})
     try:
-     with connect() as c:
+     with database() as c:
       actor=require_operator(c)
       exclusion=c.execute('SELECT * FROM service_base_exclusions WHERE execution_order=?',(os,)).fetchone()
       if not exclusion: return send(self,404,{'error':'Esta ordem não consta entre as excluídas da Base de Dados.'})
@@ -988,26 +1101,26 @@ class Handler(BaseHTTPRequestHandler):
       c.execute('DELETE FROM service_base_exclusions WHERE execution_order=?',(os,))
      return send(self,200,{'ok':True,'execution_order':os,'restored_by':actor,'restored_at':now,'message':'Ordem restaurada à Base de Dados. Cadastro de Serviços e Calendário foram preservados.'})
     except Exception as e:
-     return send(self,500,{'error':str(e)})
+     return self._internal_error()
    if path=='/api/google-sheets/configure':
     source=str(p.get('spreadsheet_url','')).strip(); gid=str(p.get('gid','0')).strip()
     match=re.search(r'/spreadsheets/d/([A-Za-z0-9_-]+)',source)
     sid=match.group(1) if match else (source if re.fullmatch(r'[A-Za-z0-9_-]{20,}',source) else '')
     if not sid: return send(self,400,{'error':'Informe o link completo do Google Sheets ou o ID da planilha.'})
     if not re.fullmatch(r'\d{1,12}',gid): return send(self,400,{'error':'O gid da aba deve ser numérico.'})
-    with connect() as c:
+    with database() as c:
      set_app_setting(c,'google_sheets_spreadsheet_id',sid); set_app_setting(c,'google_sheets_gid',gid)
     return send(self,200,{'ok':True,'spreadsheet_id':sid,'gid':gid})
    if path=='/api/google-sheets/preview':
-    with connect() as c: cfg=google_sheet_config(c)
+    with database() as c: cfg=google_sheet_config(c)
     if not GOOGLE_SERVICE_ACCOUNT_FILE.is_file(): return send(self,400,{'error':'Credencial não encontrada. Coloque o JSON da Conta de Serviço em secrets\\google_sheets_service_account.json no computador servidor.'})
     try: title,headers,source_rows,email=google_sheet_rows(cfg['spreadsheet_id'],cfg['gid'])
     except ValueError as exc: return send(self,400,{'error':str(exc)})
-    with connect() as c: items,counts=build_google_preview(c,source_rows)
+    with database() as c: items,counts=build_google_preview(c,source_rows)
     token=secrets.token_urlsafe(24); now=datetime.datetime.now(datetime.timezone.utc).isoformat(timespec='seconds')
     entry={'user_id':self.user['id'],'created_at':now,'sheet_title':title,'headers':headers,'items':items,'counts':counts,'spreadsheet_id':cfg['spreadsheet_id'],'gid':cfg['gid'],'service_account_email':email}
     with _google_previews_lock:
-     cutoff=datetime.datetime.now(datetime.timezone.utc)-datetime.timedelta(minutes=45)
+     cutoff=datetime.datetime.now(datetime.timezone.utc)-GOOGLE_PREVIEW_TTL
      for key,value in list(_google_previews.items()):
       try: created=datetime.datetime.fromisoformat(value['created_at'])
       except Exception: created=cutoff-datetime.timedelta(seconds=1)
@@ -1015,52 +1128,11 @@ class Handler(BaseHTTPRequestHandler):
      _google_previews[token]=entry
     public_items=[{k:v for k,v in item.items() if not k.startswith('_')} for item in items]
     return send(self,200,{'ok':True,'preview_id':token,'sheet_title':title,'headers':headers,'total_rows':len(source_rows),'counts':counts,'items':public_items,'expires_in_minutes':45})
-   if path=='/api/google-sheets/commit':
-    preview_id=str(p.get('preview_id','')).strip(); approved=set(order_text(x) for x in p.get('approved_updates',[]) if str(x).strip())
-    with _google_previews_lock: preview=_google_previews.get(preview_id)
-    if not preview: return send(self,410,{'error':'A prévia expirou ou não existe. Faça uma nova consulta ao Google Sheets.'})
-    if preview['user_id']!=self.user['id']: return send(self,403,{'error':'Esta prévia foi criada por outra conta.'})
-    available_updates={x['execution_order'] for x in preview['items'] if x['kind']=='update'}
-    if not approved.issubset(available_updates): return send(self,400,{'error':'A lista de atualizações aprovadas não corresponde à prévia.'})
-    selected=[x for x in preview['items'] if x['kind']=='new' or (x['kind']=='update' and x['execution_order'] in approved)]
-    if not selected: return send(self,400,{'error':'Não há novas ordens ou alterações aprovadas para gravar.'})
-    now=datetime.datetime.now().isoformat(timespec='seconds'); inserted=updated=linked=0
-    try:
-     with connect() as c:
-      actor=require_operator(c)
-      # Confere se nenhum registro foi alterado entre a prévia e a confirmação.
-      for item in selected:
-       if item['kind']!='update': continue
-       current=c.execute('SELECT * FROM services WHERE TRIM(execution_order)=? ORDER BY id DESC LIMIT 1',(item['execution_order'],)).fetchone()
-       if not current: raise ValueError(f"A ordem {item['execution_order']} mudou desde a prévia. Consulte novamente.")
-       current_payload=payload(current)
-       for key,expected in item.get('_old_snapshot',{}).items():
-        if str(current_payload.get(key,'') or '')!=expected: raise ValueError(f"A ordem {item['execution_order']} foi alterada por outra pessoa após a prévia. Consulte novamente antes de gravar.")
-      cur=c.execute('INSERT INTO import_batches(file_name,sheet_name,total_rows,created_at,imported_by) VALUES(?,?,?,?,?)',(f"Google Sheets — {preview['spreadsheet_id'][:12]}",preview['sheet_title'],len(selected),now,actor)); bid=cur.lastrowid
-      for item in selected:
-       data={str(k):str(v or '').strip() for k,v in item['data'].items()}; os=order_text(item['execution_order']); data['ORDEM DE EXECUÇÃO']=os
-       oldrow=c.execute('SELECT * FROM services WHERE TRIM(execution_order)=? ORDER BY id DESC LIMIT 1',(os,)).fetchone()
-       if oldrow:
-        old=payload(oldrow); merged=dict(old); merged.update({k:v for k,v in data.items() if v!=''})
-        # QTD UPS é um campo quantitativo novo; não deve ser confundido com
-        # o antigo STATUS EXECUÇÃO nem gravado no campo legado execution_status.
-        c.execute('UPDATE services SET source_payload=?,execution_order=?,inspection_order=?,indexing=?,inspection_date=?,busbar=?,district=? WHERE id=?',(json.dumps(merged,ensure_ascii=False),os,str(merged.get('ORDEM DE INSPEÇÃO') or ''),str(merged.get('INDEXAÇÃO') or ''),str(merged.get('DATA INSPEÇÃO') or ''),str(merged.get('BARRAMENTO') or ''),str(merged.get('CONJUNTO') or ''),oldrow['id']))
-        c.execute('INSERT INTO service_edit_history(execution_order,old_payload,new_payload,changed_by,changed_at,change_type) VALUES(?,?,?,?,?,?)',(os,json.dumps(old,ensure_ascii=False),json.dumps(merged,ensure_ascii=False),actor,now,'Atualização confirmada do Google Sheets')); updated+=1
-       else:
-        c.execute('INSERT INTO services(batch_id,source_row,source_payload,execution_order,inspection_order,indexing,inspection_date,busbar,district,imported_at) VALUES(?,?,?,?,?,?,?,?,?,?)',(bid,inserted+1,json.dumps(data,ensure_ascii=False),os,str(data.get('ORDEM DE INSPEÇÃO') or ''),str(data.get('INDEXAÇÃO') or ''),str(data.get('DATA INSPEÇÃO') or ''),str(data.get('BARRAMENTO') or ''),str(data.get('CONJUNTO') or ''),now)); inserted+=1
-       pkg=str(data.get('Pacote_Mês') or '').strip()
-       if pkg:
-        c.execute('INSERT OR IGNORE INTO service_plan_links(execution_order,package_month,created_at) VALUES(?,?,?)',(os,pkg,now)); linked+=c.execute('SELECT changes()').fetchone()[0]
-      c.execute('UPDATE import_batches SET total_rows=? WHERE id=?',(inserted+updated,bid))
-      counts={'inserted':inserted,'updated':updated,'same':preview['counts']['same_count'],'invalid':preview['counts']['invalid_count'],'duplicates':preview['counts']['duplicate_count'],'skipped_updates':preview['counts']['changed_count']-updated,'plan_links_added':linked}
-      set_app_setting(c,'google_sheets_last_sync_at',now); set_app_setting(c,'google_sheets_last_sync_by',actor); set_app_setting(c,'google_sheets_last_sync_counts',json.dumps(counts,ensure_ascii=False))
-    except ValueError as exc: return send(self,409,{'error':str(exc)})
-    with _google_previews_lock: _google_previews.pop(preview_id,None)
-    return send(self,200,{'ok':True,**counts,'batch_id':bid,'sheet_title':preview['sheet_title']})
+   if path=='/api/google-sheets/commit': return self._commit_google_import(p)
    admin_match=re.match(r'^/api/admin/users/(\d+)/(approve|reject|status|role|reset-password)$',path)
    if admin_match:
     uid=int(admin_match.group(1)); action=admin_match.group(2)
-    with connect() as c:
+    with database() as c:
      row=c.execute('SELECT * FROM app_users WHERE id=?',(uid,)).fetchone()
      if not row: return send(self,404,{'error':'Usuário não encontrado.'})
      if row['is_primary'] and action in ('reject','status','role'):
@@ -1113,7 +1185,7 @@ class Handler(BaseHTTPRequestHandler):
     try: valid_credentials(name,username,password)
     except ValueError as e: return send(self,400,{'error':str(e)})
     if role not in ('admin','user'): return send(self,400,{'error':'Perfil inválido.'})
-    with connect() as c:
+    with database() as c:
      count=c.execute("SELECT COUNT(*) n FROM app_users WHERE status='active' AND role=?",(role,)).fetchone()['n']; limit=2 if role=='admin' else 5
      if count>=limit: return send(self,409,{'error':f'Limite de {limit} contas ativas para esse perfil atingido.'})
      try: c.execute("INSERT INTO app_users(display_name,username,password_hash,role,status,created_at,approved_at,approved_by) VALUES(?,?,?,?,'active',?,?,?)",(name,username,password_hash(password),role,datetime.datetime.now(datetime.timezone.utc).isoformat(timespec='seconds'),datetime.datetime.now(datetime.timezone.utc).isoformat(timespec='seconds'),self.user['id']))
@@ -1124,7 +1196,7 @@ class Handler(BaseHTTPRequestHandler):
     data={k:str(p.get(k,'') or '').strip() for k in fields}
     allowed_status={'Executado','Pendente','Reprogramada','N/A'}
     if data['status'] not in allowed_status: data['status']='Pendente'
-    with connect() as c:
+    with database() as c:
      actor=require_operator(c); now=datetime.datetime.now().isoformat(timespec='seconds')
      if data['locality']: c.execute('INSERT OR IGNORE INTO extra_demand_cities(name) VALUES(?)',(data['locality'],))
      cur=c.execute('INSERT INTO extra_demands('+','.join(fields)+',created_by,created_at,updated_by,updated_at) VALUES('+','.join('?' for _ in range(len(fields)+4))+')',tuple(data[k] for k in fields)+(actor,now,actor,now))
@@ -1132,7 +1204,7 @@ class Handler(BaseHTTPRequestHandler):
    if path=='/api/extra-demands/cities':
     name=str(p.get('name','')).strip()
     if not name: return send(self,400,{'error':'Informe o nome da localidade.'})
-    with connect() as c:
+    with database() as c:
      require_operator(c)
      try: c.execute('INSERT INTO extra_demand_cities(name) VALUES(?)',(name,))
      except sqlite3.IntegrityError: pass
@@ -1149,7 +1221,7 @@ class Handler(BaseHTTPRequestHandler):
     if not teams: return send(self,400,{'error':'Selecione ao menos uma equipe.'})
     import uuid
     group_id=uuid.uuid4().hex; now=datetime.datetime.now().isoformat(timespec='seconds')
-    with connect() as c:
+    with database() as c:
      actor=require_operator(c)
      known={r['code'] for r in c.execute('SELECT code FROM teams WHERE active=1').fetchall()}
      invalid=[t for t in teams if t not in known]
@@ -1163,7 +1235,7 @@ class Handler(BaseHTTPRequestHandler):
     try: ids=[int(x) for x in ids]
     except (TypeError,ValueError): return send(self,400,{'error':'A sequência contém identificadores inválidos.'})
     if len(ids)!=len(set(ids)): return send(self,400,{'error':'A sequência contém serviços repetidos.'})
-    with connect() as c:
+    with database() as c:
      actor=require_operator(c)
      rows=c.execute('SELECT id FROM program_services WHERE team_code=? AND scheduled_date=? ORDER BY id',(team,date)).fetchall()
      current={int(x['id']) for x in rows}
@@ -1176,7 +1248,7 @@ class Handler(BaseHTTPRequestHandler):
     headers=p.get('headers',[]); rows=p.get('rows',[])
     if not isinstance(headers,list) or not isinstance(rows,list) or not rows: return send(self,400,{'error':'Cole ao menos uma linha com cabeçalho e dados.'})
     results=[]; seen=set()
-    with connect() as c:
+    with database() as c:
      for idx,raw in enumerate(rows,1):
       data={str(k):str(v or '').strip() for k,v in raw.items() if str(k) in headers}
       os=order_text(data.get('ORDEM DE EXECUÇÃO',''))
@@ -1193,7 +1265,7 @@ class Handler(BaseHTTPRequestHandler):
     items=p.get('items',[]); approved=set(order_text(x) for x in p.get('approved_updates',[])); month=str(p.get('package_month','')).strip()
     if not isinstance(items,list) or not items: return send(self,400,{'error':'Nenhuma linha para gravar.'})
     now=datetime.datetime.now().isoformat(timespec='seconds'); inserted=updated=linked=0
-    with connect() as c:
+    with database() as c:
      actor=require_operator(c)
      cur=c.execute('INSERT INTO import_batches(file_name,sheet_name,total_rows,created_at,imported_by) VALUES(?,?,?,?,?)',('Cadastro manual em massa','Base de dados',len(items),now,actor)); bid=cur.lastrowid
      for item in items:
@@ -1218,7 +1290,7 @@ class Handler(BaseHTTPRequestHandler):
     rows=p.get('rows',[])
     if not isinstance(rows,list) or not rows: return send(self,400,{'error':'Nenhum registro para importar.'})
     now=datetime.datetime.now().isoformat(timespec='seconds')
-    with connect() as c:
+    with database() as c:
      actor=require_operator(c)
      cur=c.execute('INSERT INTO import_batches(file_name,sheet_name,total_rows,created_at,imported_by) VALUES(?,?,?,?,?)',(str(p.get('fileName','arquivo.xlsx'))[:255],str(p.get('sheetName','Planilha1'))[:120],len(rows),now,actor)); bid=cur.lastrowid
      for idx,r in enumerate(rows,2):
@@ -1228,7 +1300,7 @@ class Handler(BaseHTTPRequestHandler):
    if path=='/api/teams':
     code=str(p.get('code','')).strip().upper()
     if not code: return send(self,400,{'error':'Informe o código da equipe.'})
-    with connect() as c:
+    with database() as c:
      actor=require_operator(c)
      c.execute("INSERT INTO teams(code,name,category,created_by,updated_by) VALUES(?,?,'retorno',?,?) ON CONFLICT(code) DO UPDATE SET active=1,updated_by=excluded.updated_by",(code,code,actor,actor))
     return send(self,200,{'ok':True,'code':code})
@@ -1238,7 +1310,7 @@ class Handler(BaseHTTPRequestHandler):
     except (TypeError,ValueError): program_id=0
     allowed={'Executado','Não executado','Reprogramar'}
     if not os or status not in allowed or not program_id: return send(self,400,{'error':'Informe a ordem, o agendamento e um status de retorno válido.'})
-    with connect() as c:
+    with database() as c:
      actor=require_operator(c)
      if not service_lookup(c,os): return send(self,404,{'error':'Ordem não encontrada na Base de dados.'})
      ps=c.execute('SELECT * FROM program_services WHERE id=? AND execution_order=?',(program_id,os)).fetchone()
@@ -1255,7 +1327,7 @@ class Handler(BaseHTTPRequestHandler):
     allowed={'Executado','Não executado','Reprogramar'}
     if not isinstance(items,list) or not items: return send(self,400,{'error':'Selecione ao menos uma ordem e informe os retornos.'})
     now=datetime.datetime.now().isoformat(timespec='seconds')
-    with connect() as c:
+    with database() as c:
      try:
       c.execute('BEGIN IMMEDIATE')
       actor=require_operator(c)
@@ -1288,7 +1360,7 @@ class Handler(BaseHTTPRequestHandler):
     items=p.get('items',[]); team=str(p.get('team_code','')); date=str(p.get('scheduled_date',''))
     if not isinstance(items,list) or not items: return send(self,400,{'error':'Nenhuma ordem válida para lançar.'})
     now=datetime.datetime.now().isoformat(timespec='seconds'); created=[]
-    with connect() as c:
+    with database() as c:
      try:
       c.execute('BEGIN IMMEDIATE')
       actor=require_operator(c)
@@ -1312,7 +1384,7 @@ class Handler(BaseHTTPRequestHandler):
     os=order_text(p.get('execution_order',''))
     if not os: return send(self,400,{'error':'Informe a Ordem de Serviço.'})
     now=datetime.datetime.now().isoformat(timespec='seconds')
-    with connect() as c:
+    with database() as c:
      actor=require_operator(c)
      found=service_lookup(c,os)
      if not found: return send(self,404,{'error':'Ordem não encontrada na Base de dados. Confira o número informado.'})
@@ -1327,7 +1399,8 @@ class Handler(BaseHTTPRequestHandler):
      refresh_current_return(c,os)
      return send(self,201,out(c,c.execute('SELECT * FROM program_services WHERE id=?',(sid,)).fetchone()))
    return send(self,404,{'error':'Rota não encontrada.'})
-  except Exception as e: return send(self,500,{'error':str(e)})
+  except InvalidRequest as e: return send(self,400,{'error':str(e)})
+  except Exception: return self._internal_error()
  def do_PUT(self):
   if not self._authorize(): return
   em=re.match(r'^/api/extra-demands/(\d+)$',urlparse(self.path).path)
@@ -1336,18 +1409,19 @@ class Handler(BaseHTTPRequestHandler):
     p=self._json(); fields=['locality','occurrence','nds','team_code','completion_date','execution_order','al','component_no','busbar','anomaly_description','defect_qty','si','reason_observation','status','month']
     data={k:str(p.get(k,'') or '').strip() for k in fields}
     if data['status'] not in {'Executado','Pendente','Reprogramada','N/A'}: return send(self,400,{'error':'Status inválido.'})
-    with connect() as c:
+    with database() as c:
      actor=require_operator(c); now=datetime.datetime.now().isoformat(timespec='seconds')
      if data['locality']: c.execute('INSERT OR IGNORE INTO extra_demand_cities(name) VALUES(?)',(data['locality'],))
      cur=c.execute('UPDATE extra_demands SET '+','.join(k+'=?' for k in fields)+',updated_by=?,updated_at=? WHERE id=?',tuple(data[k] for k in fields)+(actor,now,int(em.group(1))))
      if not cur.rowcount: return send(self,404,{'error':'Demanda extra não encontrada.'})
     return send(self,200,{'ok':True,'id':int(em.group(1)),'updated_by':actor})
-   except Exception as e: return send(self,500,{'error':str(e)})
+   except InvalidRequest as e: return send(self,400,{'error':str(e)})
+   except Exception: return self._internal_error()
   m=re.match(r'^/api/program-services/(\d+)$',urlparse(self.path).path)
   if not m: return send(self,404,{'error':'Rota não encontrada.'})
   try:
    p=self._json(); sid=int(m.group(1)); now=datetime.datetime.now().isoformat(timespec='seconds')
-   with connect() as c:
+   with database() as c:
     c.execute('BEGIN IMMEDIATE')
     actor=require_operator(c)
     old=c.execute('SELECT * FROM program_services WHERE id=?',(sid,)).fetchone()
@@ -1370,7 +1444,8 @@ class Handler(BaseHTTPRequestHandler):
     refresh_current_return(c,old['execution_order'])
     result=out(c,c.execute('SELECT * FROM program_services WHERE id=?',(sid,)).fetchone())
    return send(self,200,result)
-  except Exception as e: return send(self,500,{'error':str(e)})
+  except InvalidRequest as e: return send(self,400,{'error':str(e)})
+  except Exception: return self._internal_error()
 
  def do_DELETE(self):
   if not self._authorize(): return
@@ -1382,7 +1457,7 @@ class Handler(BaseHTTPRequestHandler):
    if not self._require_admin(): return
    uid=int(user_match.group(1))
    try:
-    with connect() as c:
+    with database() as c:
      row=c.execute('SELECT id,display_name,username,status,is_primary FROM app_users WHERE id=?',(uid,)).fetchone()
      if not row: return send(self,404,{'error':'Conta não encontrada ou já excluída.'})
      if row['is_primary']:
@@ -1399,30 +1474,30 @@ class Handler(BaseHTTPRequestHandler):
    except sqlite3.IntegrityError:
     return send(self,409,{'error':'Esta conta possui vínculos que impedem a exclusão. Nenhum registro operacional foi removido.'})
    except Exception as e:
-    return send(self,500,{'error':str(e)})
+    return self._internal_error()
   em=re.match(r'^/api/extra-demands/(\d+)$',urlparse(self.path).path)
   if em:
    try:
-    with connect() as c:
+    with database() as c:
      actor=require_operator(c); cur=c.execute('DELETE FROM extra_demands WHERE id=?',(int(em.group(1)),))
      if not cur.rowcount: return send(self,404,{'error':'Demanda extra não encontrada.'})
     return send(self,200,{'ok':True,'deleted_by':actor})
-   except Exception as e: return send(self,500,{'error':str(e)})
+   except Exception: return self._internal_error()
   um=re.match(r'^/api/unavailabilities/([a-fA-F0-9]+)$',urlparse(self.path).path)
   if um:
    group_id=um.group(1)
    try:
-    with connect() as c:
+    with database() as c:
      actor=require_operator(c)
      cur=c.execute('DELETE FROM unavailabilities WHERE group_id=?',(group_id,))
      if not cur.rowcount: return send(self,404,{'error':'Indisponibilidade não encontrada ou já excluída.'})
     return send(self,200,{'ok':True,'group_id':group_id,'deleted_by':actor})
-   except Exception as e: return send(self,500,{'error':str(e)})
+   except Exception: return self._internal_error()
   m=re.match(r'^/api/program-services/(\d+)$',urlparse(self.path).path)
   if not m: return send(self,404,{'error':'Rota não encontrada.'})
   try:
    sid=int(m.group(1))
-   with connect() as c:
+   with database() as c:
     actor=require_operator(c)
     row=c.execute('SELECT id,execution_order FROM program_services WHERE id=?',(sid,)).fetchone()
     if not row: return send(self,404,{'error':'Cadastro não encontrado ou já excluído.'})
@@ -1431,9 +1506,18 @@ class Handler(BaseHTTPRequestHandler):
     c.execute('DELETE FROM program_services WHERE id=?',(sid,))
     refresh_current_return(c,row['execution_order'])
     return send(self,200,{'ok':True,'id':sid,'execution_order':row['execution_order'],'deleted_by':actor})
-  except Exception as e: return send(self,500,{'error':str(e)})
- def log_message(self,fmt,*args): print('[API local] '+fmt%args)
+  except Exception: return self._internal_error()
+ def log_request(self,code='-',size='-'):
+  LOGGER.info('%s %s %s',self.command,urlparse(self.path).path,code)
+
+ def log_message(self,fmt,*args):
+  LOGGER.warning('Falha no processamento HTTP')
+
 if __name__=='__main__':
+ log_handler=RotatingFileHandler(DATA_DIR/'servidor.log',maxBytes=2*1024*1024,backupCount=3,encoding='utf-8')
+ log_handler.setFormatter(logging.Formatter('%(asctime)s %(levelname)s %(message)s'))
+ LOGGER.addHandler(log_handler)
+ LOGGER.setLevel(logging.INFO)
  init_db()
  backfill_current_return_summaries()
  print(f'Sistema de Planejamento - servidor em http://localhost:{PORT}')
