@@ -8,6 +8,7 @@ from http.cookies import SimpleCookie
 from pathlib import Path
 from decimal import Decimal
 from io import BytesIO
+import gzip
 from xml.sax.saxutils import escape
 from zipfile import ZipFile, ZIP_DEFLATED
 import sqlite3, json, datetime, re, unicodedata, uuid
@@ -415,6 +416,22 @@ def programming_state(c, os):
   return 'Já programada'
  return 'Encontrada e disponível'
 
+def latest_service_payloads(c,orders):
+ orders=list(dict.fromkeys(orders))
+ result={}
+ for start in range(0,len(orders),500):
+  batch=orders[start:start+500]
+  slots=','.join('?' for _ in batch)
+  rows=c.execute(f"""SELECT latest.order_key,service.source_payload
+   FROM (SELECT TRIM(execution_order) AS order_key,MAX(id) AS latest_id
+    FROM services WHERE TRIM(execution_order) IN ({slots}) GROUP BY TRIM(execution_order)) AS latest
+   JOIN services AS service ON service.id=latest.latest_id""",batch)
+  result.update((row['order_key'],payload(row)) for row in rows)
+ return result
+
+def program_lookup_fields(p):
+ return {'al':p.get('AL'),'comp':p.get('Nº COMP INSPEÇÃO'),'geo_antigo':p.get('GEO ANTIGO'),'geo_novo':p.get('GEO NOVO'),'descricao':p.get('DESCRIÇÃO DA AÇÃO P/ DEF'),'texto_adicional_defeito':p.get('TEXTO ADICIONAL DEFEITO'),'observacoes':p.get('OBSERVAÇÕES'),'qtd_defeito':p.get('qtd_def'),'executado_origem':p.get('Executado'),'origem':p.get('ORIGEM')}
+
 def service_lookup(c, os):
  rows=c.execute('SELECT * FROM services WHERE TRIM(execution_order)=? ORDER BY id DESC',(os,)).fetchall()
  if not rows: return None
@@ -422,7 +439,7 @@ def service_lookup(c, os):
  # A consulta usa apenas o retorno do agendamento ativo mais recente.
  ret=current_program_return(c,os)
  retorno=dict(ret) if ret else None
- return {'al':p.get('AL'),'comp':p.get('Nº COMP INSPEÇÃO'),'geo_antigo':p.get('GEO ANTIGO'),'geo_novo':p.get('GEO NOVO'),'descricao':p.get('DESCRIÇÃO DA AÇÃO P/ DEF'),'texto_adicional_defeito':p.get('TEXTO ADICIONAL DEFEITO'),'observacoes':p.get('OBSERVAÇÕES'),'qtd_defeito':p.get('qtd_def'),'executado_origem':p.get('Executado'),'origem':p.get('ORIGEM'),'retorno':retorno}
+ return {**program_lookup_fields(p),'retorno':retorno}
 
 def setting(c,key,default=''):
  r=c.execute('SELECT value FROM app_settings WHERE key=?',(key,)).fetchone(); return r['value'] if r else default
@@ -635,10 +652,20 @@ def build_google_preview(c, rows):
    counts['same_count']+=1
  return results, counts
 
-def send(self,status,data):
- b=json.dumps(data,ensure_ascii=False,default=str).encode(); self.send_response(status); self.send_header('Content-Type','application/json; charset=utf-8'); self.send_header('Content-Length',str(len(b))); self.send_header('Cache-Control','no-store')
+def send(self,status,data,compress=False):
+ body=json.dumps(data,ensure_ascii=False,default=str,separators=(',',':')).encode()
+ compressed=compress and 'gzip' in {item.strip() for item in self.headers.get('Accept-Encoding','').split(',')}
+ if compressed:
+  body=gzip.compress(body,compresslevel=3)
+ self.send_response(status)
+ self.send_header('Content-Type','application/json; charset=utf-8')
+ self.send_header('Content-Length',str(len(body)))
+ self.send_header('Cache-Control','no-store')
+ if compress: self.send_header('Vary','Accept-Encoding')
+ if compressed: self.send_header('Content-Encoding','gzip')
  for key,value in getattr(self,'_extra_headers',[]): self.send_header(key,value)
- self.end_headers(); self.wfile.write(b)
+ self.end_headers()
+ self.wfile.write(body)
 def record_bulk_change(c,batch,operation,actor,stamp,row,changes):
  before={field:row[field] for field in changes}
  occurrence=row['occurrence'] if operation=='Demandas extras' else ''
@@ -1110,7 +1137,26 @@ class Handler(BaseHTTPRequestHandler):
    elif path=='/api/services/return-history':
     os=order_text(q.get('os',[''])[0]); send(self,200,{'history':service_order_audit_history(c,os)})
    elif path=='/api/program-services':
-    term=q.get('q',[''])[0].strip(); rows=c.execute("SELECT * FROM program_services WHERE (?='' OR execution_order LIKE '%'||?||'%' OR team_code LIKE '%'||?||'%') ORDER BY scheduled_date,team_code,CASE WHEN sequence_no=0 THEN 999999 ELSE sequence_no END,updated_at DESC",(term,term,term)).fetchall(); send(self,200,{'services':[out(c,r) for r in rows]})
+    term=q.get('q',[''])[0].strip()
+    summary=q.get('summary',[''])[0]=='1'
+    columns=('program_services.*,EXISTS(SELECT 1 FROM service_return_history AS rh WHERE rh.program_service_id=program_services.id AND rh.execution_order=program_services.execution_order) AS has_program_return' if summary else '*')
+    rows=c.execute(f"SELECT {columns} FROM program_services WHERE (?='' OR execution_order LIKE '%'||?||'%' OR team_code LIKE '%'||?||'%') ORDER BY scheduled_date,team_code,CASE WHEN sequence_no=0 THEN 999999 ELSE sequence_no END,updated_at DESC",(term,term,term)).fetchall()
+    if summary:
+     sources=latest_service_payloads(c,(row['execution_order'] for row in rows))
+     services=[]
+     for row in rows:
+      source=sources.get(row['execution_order'])
+      lookup=program_lookup_fields(source) if source is not None else None
+      services.append({**dict(row),'lookup':lookup,'summary':True})
+    else:
+     services=[out(c,row) for row in rows]
+    return send(self,200,{'services':services},compress=summary)
+   elif re.fullmatch(r'/api/program-services/[0-9]+',path):
+    sid=int(path.rsplit('/',1)[-1])
+    row=c.execute('SELECT * FROM program_services WHERE id=?',(sid,)).fetchone()
+    if not row:
+     return send(self,404,{'error':'Cadastro não encontrado.'})
+    return send(self,200,out(c,row))
    elif path=='/api/overview':
     try:
      day=datetime.date.fromisoformat(q.get('date',[datetime.date.today().isoformat()])[0])
@@ -1120,16 +1166,13 @@ class Handler(BaseHTTPRequestHandler):
      return send(self,400,{'error':'Informe uma data válida.'})
     today=datetime.date.today().isoformat()
     teams=','.join('?'*len(PRIMARY_TEAMS))
-    programs=c.execute(f"""SELECT program.id,program.execution_order,program.scheduled_date,program.team_code,
-      program.status,base.source_payload
+    programs=c.execute(f"""SELECT program.id,program.execution_order,program.scheduled_date,program.team_code,program.status
      FROM program_services AS program
-     LEFT JOIN services AS base ON base.id=(
-      SELECT id FROM services WHERE TRIM(execution_order)=program.execution_order ORDER BY id DESC LIMIT 1
-     )
      WHERE program.scheduled_date BETWEEN ? AND ? AND program.team_code IN ({teams})
      ORDER BY program.scheduled_date,program.team_code,
       CASE WHEN program.sequence_no=0 THEN 999999 ELSE program.sequence_no END,program.id""",
      (dates[0],dates[-1],*PRIMARY_TEAMS)).fetchall()
+    sources=latest_service_payloads(c,(entry['execution_order'] for entry in programs))
     days={value:0 for value in dates}
     by_status={'Executado':0,'Não executado':0,'Reprogramar':0,'Sem retorno':0,'Outro':0}
     ups_by_team={team:{value:Decimal(0) for value in dates} for team in PRIMARY_TEAMS}
@@ -1137,7 +1180,7 @@ class Handler(BaseHTTPRequestHandler):
     for entry in programs:
      scheduled=entry['scheduled_date']
      days[scheduled]+=1
-     quantity=str(payload(entry).get('QTD UPS','') or '').strip()
+     quantity=str(sources.get(entry['execution_order'],{}).get('QTD UPS','') or '').strip()
      if re.fullmatch(r'[0-9]+(?:[.,][0-9]+)?',quantity):
       ups_by_team[entry['team_code']][scheduled]+=Decimal(quantity.replace(',','.'))
      status=normalize_return_status(entry['status'])
