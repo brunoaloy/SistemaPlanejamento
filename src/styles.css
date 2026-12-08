@@ -106,7 +106,7 @@
 
 /* Indisponibilidades */
 .cell.cell-unavailable{background:#fff0f0;border:2px solid #e60000;border-radius:4px}
-.unavailability-card{width:100%;min-height:100%;box-sizing:border-box;background:#ffe1e1;border:3px solid #ff0000;border-radius:4px;color:#111;padding:8px 5px;display:flex;flex-direction:column;justify-content:center;align-items:center;text-align:center;gap:4px;font-size:10px;line-height:1.25;overflow-wrap:anywhere;cursor:pointer;font-family:inherit}
+.unavailability-card{width:100%;box-sizing:border-box;background:#ffe1e1;border:3px solid #ff0000;border-radius:4px;color:#111;padding:8px 5px;display:flex;flex-direction:column;justify-content:center;align-items:center;text-align:center;gap:4px;font-size:10px;line-height:1.25;overflow-wrap:anywhere;cursor:pointer;font-family:inherit}
 .unavailability-card:hover{background:#ffd5d5;box-shadow:0 1px 5px #b0000025}
 .unavailability-card .day-extra-count{font-size:9px;color:#8b0000;border-top:1px solid #ffaaaa;padding-top:4px}
 .day-unavailability-list{margin:8px 0 14px;padding:12px;border:1px solid #ffd0d0;background:#fff7f7;border-radius:9px}
@@ -150,7 +150,7 @@
 @media(max-width:900px){.extra-form-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:560px){.extra-form-grid{grid-template-columns:1fr}}
 
-.cell-extra{background:#eff5ff}.cell-extra .extra-calendar-card{min-height:100%;}
+.cell-extra{background:#eff5ff}
 
 /* V1.1.19 — Demandas Extras: filtros, exportação, edição em massa e cartão azul destacado */
 .extra-calendar-card{border:3px solid #2563eb;border-left-width:5px;background:var(--surface-hover);padding:7px}

@@ -545,7 +545,17 @@ input::placeholder, textarea::placeholder { color: var(--muted); opacity: 1; }
 .shell .calendar .calendar-preview b { color: var(--accent-text); font-variant-numeric: tabular-nums; font-size: 13px; }
 .shell .calendar .calendar-preview > span { font-weight: 600; }
 .shell .calendar .calendar-preview small { color: var(--muted); overflow-wrap: anywhere; }
-.shell .calendar :is(.extra-calendar-card,.unavailability-card) { overflow-wrap: anywhere; }
+/* Cards and badges share the grid cell's available space. */
+.shell .calendar .cell { min-width: 0; }
+.shell .calendar .cell > button {
+  box-sizing: border-box;
+  max-width: 100%;
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.shell .calendar .cell > button:focus-visible { outline-offset: -2px; }
+.shell .calendar-cell-summary span { min-width: 0; max-width: 100%; }
 .shell .calendar .extra-calendar-card { background: var(--surface); color: var(--text); border: 1px solid var(--border); }
 .shell .calendar .unavailability-card { background: var(--surface); color: var(--text); border: 1px solid var(--border); }
 .shell .calendar .extra-calendar-card b { color: var(--info-text); }
