@@ -1228,7 +1228,12 @@ class Handler(BaseHTTPRequestHandler):
      'ups_by_team':{team:{date:float(value) for date,value in totals.items()} for team,totals in ups_by_team.items()}})
    elif path=='/api/calendar':
     start=q.get('start',[''])[0]; end=q.get('end',['']); end=end[0] if end else ''
-    rows=c.execute("SELECT * FROM program_services WHERE scheduled_date<>'' AND scheduled_date>=? AND scheduled_date<=? AND team_code IN (%s) ORDER BY scheduled_date,team_code,CASE WHEN sequence_no=0 THEN 999999 ELSE sequence_no END,id" % ','.join('?'*len(PRIMARY_TEAMS)),[start,end,*PRIMARY_TEAMS]).fetchall(); send(self,200,{'services':[out(c,r) for r in rows]})
+    rows=c.execute("SELECT * FROM program_services WHERE scheduled_date<>'' AND scheduled_date>=? AND scheduled_date<=? AND team_code IN (%s) ORDER BY scheduled_date,team_code,CASE WHEN sequence_no=0 THEN 999999 ELSE sequence_no END,id" % ','.join('?'*len(PRIMARY_TEAMS)),[start,end,*PRIMARY_TEAMS]).fetchall()
+    prices=service_prices(c)
+    services=[out(c,row) for row in rows]
+    for service in services:
+     service['service_price']=price_for(prices,(service['lookup'] or {}).get('descricao'))
+    send(self,200,{'services':services})
    elif path=='/api/elisandro/changes':
     try:
      start,end=siprog_week(q.get('start',[None])[0],q.get('end',[None])[0])
@@ -1280,9 +1285,10 @@ class Handler(BaseHTTPRequestHandler):
      os=order_text(line)
      if os and os not in seen: seen.add(os); orders.append(os)
     results=[]
+    prices=service_prices(c)
     for os in orders:
      data=service_lookup(c,os); state=programming_state(c,os) if data else 'Não encontrada na Base de dados'; registered=state=='Já programada'; eligible=bool(data and state=='Encontrada e disponível')
-     results.append({'execution_order':os,'found':bool(data),'already_registered':registered,'eligible':eligible,'state':state,'data':data,'issue':state})
+     results.append({'execution_order':os,'found':bool(data),'already_registered':registered,'eligible':eligible,'state':state,'data':data,'issue':state,'service_price':price_for(prices,data.get('descricao')) if data else None})
     send(self,200,{'items':results,'total':len(results),'duplicates_in_paste':len(raw.splitlines())-len(orders)})
    else: send(self,404,{'error':'Rota não encontrada.'})
  def _commit_google_import(self,p):
