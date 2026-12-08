@@ -440,11 +440,12 @@ function PendingSchedule({rows,teams,canSchedule,onOpen,onScheduled,onRefresh}:{
  const [page,setPage]=useState(0),[pageSize,setPageSize]=useState(25);
  const [selected,setSelected]=useState(new Map<number,number>());
  const [busy,setBusy]=useState(false),[error,setError]=useState('');
- const filterTeams=Array.from(new Set(rows.map(row=>row.team_code).filter(Boolean))).sort();
+ const filterTeams=Array.from(new Set(rows.map(row=>row.team_code.trim()).filter(Boolean))).sort();
  const availableTeams=teams.filter(team=>PRIMARY.includes(team.code));
  const term=query.trim().toLocaleLowerCase('pt-BR');
- const filtered=rows.filter(row=>(!filterTeam||row.team_code===filterTeam)&&
-  [row.execution_order,row.lookup?.descricao,row.authorization].some(value=>String(value||'').toLocaleLowerCase('pt-BR').includes(term)));
+ const filtered=rows.filter(row=>(!filterTeam||(filterTeam==='__no_team__'?!row.team_code.trim():row.team_code.trim()===filterTeam))&&
+  [row.execution_order,row.lookup?.descricao,row.authorization].some(value=>String(value||'').toLocaleLowerCase('pt-BR').includes(term)))
+  .sort((a,b)=>Number(Boolean(a.team_code.trim()))-Number(Boolean(b.team_code.trim())));
  const currentPage=Math.min(page,Math.max(0,Math.ceil(filtered.length/pageSize)-1));
  const visibleRows=filtered.slice(currentPage*pageSize,(currentPage+1)*pageSize);
  const selectedRows=filtered.filter(row=>selected.has(row.id));
@@ -486,7 +487,7 @@ function PendingSchedule({rows,teams,canSchedule,onOpen,onScheduled,onRefresh}:{
   <div className="pending-filters">
    <label>Buscar ordem, descrição ou SI<input value={query} disabled={busy} onChange={event=>{setQuery(event.target.value);setPage(0);setSelected(new Map());}}/></label>
    <label>Equipe atual<select value={filterTeam} disabled={busy} onChange={event=>{setFilterTeam(event.target.value);setPage(0);setSelected(new Map());}}>
-    <option value="">Todas</option>{filterTeams.map(team=><option key={team}>{team}</option>)}
+    <option value="">Todas</option><option value="__no_team__">Sem equipe</option>{filterTeams.map(team=><option key={team}>{team}</option>)}
    </select></label>
   </div>
   <div className="pending-batch">
@@ -501,16 +502,16 @@ function PendingSchedule({rows,teams,canSchedule,onOpen,onScheduled,onRefresh}:{
   {error&&<div className="notice" role="alert">{error}</div>}
   <div className="tablewrap cadastro-table"><table>
    <thead><tr><th scope="col" className="select-col"><input type="checkbox" aria-label="Selecionar todas as ordens desta página" checked={selectedAll} disabled={busy||!visibleRows.length} onChange={event=>changeSelection(visibleRows,event.target.checked)}/></th>
-   <th scope="col">Ordem</th><th scope="col">Equipe atual</th><th scope="col">Descrição</th><th scope="col">SI</th></tr></thead>
+   <th scope="col">Ordem</th><th scope="col">Equipe atual</th><th scope="col">Data atual</th><th scope="col">Descrição</th><th scope="col">SI</th></tr></thead>
    <tbody>{visibleRows.map(row=><tr key={row.id}>
     <td><input type="checkbox" aria-label={`Selecionar ordem ${row.execution_order}`} checked={selected.has(row.id)} disabled={busy} onChange={event=>changeSelection([row],event.target.checked)}/></td>
     <td><button type="button" className="order-detail-link" onClick={()=>onOpen(row)} disabled={busy}>{row.execution_order}</button></td>
-    <td>{row.team_code||'—'}</td><td>{row.lookup?.descricao||'—'}</td><td>{row.authorization||'—'}</td>
+    <td>{row.team_code.trim()||'Sem equipe'}</td><td>{row.scheduled_date.trim()?br(row.scheduled_date):'Sem data'}</td><td>{row.lookup?.descricao||'—'}</td><td>{row.authorization||'—'}</td>
    </tr>)}</tbody>
   </table></div>
   <RecordsPagination label="Paginação da fila A programar" page={currentPage} pageSize={pageSize} total={filtered.length}
    visibleCount={visibleRows.length} loading={busy} onPage={setPage} onPageSize={size=>{setPageSize(size);setPage(0);}}/>
-  {!filtered.length&&<p>Nenhuma ordem sem data com esses filtros.</p>}
+  {!filtered.length&&<p>Nenhuma ordem a programar com esses filtros.</p>}
  </section>;
 }
 
@@ -850,7 +851,7 @@ export default function App(){
   <button type="button" aria-pressed={cadastroView==='pendentes'} onClick={()=>setCadastroView('pendentes')}>A programar</button>
  </nav>}
  {section==='Cadastro de serviços'&&cadastroView==='pendentes'&&
-  <PendingSchedule rows={programs.filter(row=>!row.scheduled_date)} teams={teams} canSchedule={Boolean(operatorName)}
+  <PendingSchedule rows={programs.filter(row=>!row.scheduled_date.trim()||!row.team_code.trim())} teams={teams} canSchedule={Boolean(operatorName)}
    onOpen={openEdit} onRefresh={refresh} onScheduled={async count=>{setNotice(`${count} ordem(ns) programada(s). Veja os serviços no calendário.`);await refresh();}}/>}
  {section==='Cadastro de serviços'&&cadastroView==='todos'?<section className="panel cadastro-panel"><div className="panelhead cadastro-head">{!operatorName&&<p className="cadastro-account-note">Configure o responsável em Configurações para liberar novos cadastros e alterações.</p>}<label className="search cadastro-search"><Search size={16}/><input value={search} onChange={e=>setSearch(e.target.value)} placeholder="Pesquisar Ordem de Serviço ou equipe"/></label><div className="cadastro-actions"><button disabled={!operatorName} onClick={()=>{setBulkOpen(true);setBulkIntervention('');setBulkItems([]);setBulkText('')}}><ClipboardList size={16}/> Lançamento em massa</button><button disabled={!operatorName||!returnBulkSelectedIds.length} onClick={()=>{setReturnBulkPaste('');setReturnBulkOpen(true)}}><ClipboardList size={16}/> Retorno em massa ({returnBulkSelectedIds.length})</button></div></div><div className="filterbar cadastro-filterbar"><b>Filtros</b><SearchableMultiFilter label="Equipe" value={teamFilter} options={uniqueTeams} onChange={setTeamFilter}/><SearchableMultiFilter label="Data" value={dateFilter} options={['__blank__',...uniqueDates]} onChange={setDateFilter}/><SearchableMultiFilter label="Status" value={statusFilter} options={['__blank__','Executado','Não executado','Reprogramar']} onChange={setStatusFilter}/><SearchableMultiFilter label="Origem" value={originFilter} options={uniqueOrigins} onChange={setOriginFilter}/><button onClick={()=>{setSearch('');setTeamFilter([]);setDateFilter([]);setStatusFilter([]);setOriginFilter([]);setReturnBulkSelectedIds([])}}>Limpar filtros</button></div><SpreadsheetCopyArea key={JSON.stringify([currentCadastroPage,cadastroPageSize,search,teamFilter,dateFilter,statusFilter,originFilter])} className="tablewrap cadastro-table excel-copy-area"><table><thead><tr><th className="select-col"><input type="checkbox" aria-label="Selecionar todos os serviços filtrados" title="Selecionar os serviços filtrados de todas as páginas" checked={filteredPrograms.length>0&&filteredPrograms.every(p=>selectedReturns.has(p.id))} onChange={e=>setReturnBulkSelectedIds(e.target.checked?filteredPrograms.map(p=>p.id):[])}/></th>{['A · Origem','B · Equipe','C · Data Programação','D · Ordem Serviço','E · AL','F · Nº Comp','G · GEO ANTIGO','H · GEO NOVO','I · Descrição Anomalia','J · QTD Defeito','K · SI','L · Programação','M · Status','N · Motivo','O · Observação','Ação'].map(x=><th key={x}>{x}</th>)}</tr></thead><tbody>{cadastroRows.map(p=><tr key={p.id}><td onClick={e=>e.stopPropagation()}><input type="checkbox" aria-label={`Selecionar ordem ${p.execution_order}`} checked={selectedReturns.has(p.id)} onChange={e=>setReturnBulkSelectedIds(old=>e.target.checked?[...old,p.id]:old.filter(id=>id!==p.id))}/></td><td>{p.origin}</td><td>{p.team_code||'—'}</td><td>{br(p.scheduled_date)}</td><td><button className="order-detail-link" onClick={e=>{e.stopPropagation();openEdit(p)}} title="Clique para abrir os dados e o histórico desta Ordem de Serviço"><b>{p.execution_order}</b></button></td><td>{p.lookup?.al??'—'}</td><td>{p.lookup?.comp??'—'}</td><td>{p.lookup?.geo_antigo??'—'}</td><td>{p.lookup?.geo_novo??'—'}</td><td>{p.lookup?.descricao??'—'}</td><td>{p.lookup?.qtd_defeito??'—'}</td><td>{p.authorization||'—'}</td><td>{p.scheduled_date?'Programado':'Não programado'}</td><td>{p.status||'—'}</td><td>{p.reason||'—'}</td><td>{p.observation||'—'}</td><td><button className="return-btn" disabled={!operatorName} onClick={e=>{e.stopPropagation();openReturnForProgram(p)}}>{p.program_return_history?.length||p.status?'Corrigir retorno':'Registrar retorno'}</button><button className="return-btn danger" disabled={!operatorName||busy} title="Excluir cadastro definitivamente" onClick={e=>{e.stopPropagation();deleteProgram(p)}}><Trash2 size={14}/> Excluir</button></td></tr>)}</tbody></table></SpreadsheetCopyArea><RecordsPagination label="Paginação do Cadastro de serviços" page={currentCadastroPage} pageSize={cadastroPageSize} total={filteredPrograms.length}
   visibleCount={cadastroRows.length} onPage={setCadastroPage} onPageSize={size=>{setCadastroPageSize(size);setCadastroPage(0)}}/>

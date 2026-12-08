@@ -1494,8 +1494,8 @@ class Handler(BaseHTTPRequestHandler):
       raise InvalidRequest('A equipe selecionada está inativa.')
      rows=[]; orders=set()
      for sid,revision in revisions.items():
-      row=c.execute('SELECT id,execution_order,revision,scheduled_date,status,reason FROM program_services WHERE id=?',(sid,)).fetchone()
-      if not row or row['revision']!=revision or row['scheduled_date']:
+      row=c.execute('SELECT id,execution_order,revision,scheduled_date,team_code,status,reason FROM program_services WHERE id=?',(sid,)).fetchone()
+      if not row or row['revision']!=revision or (row['scheduled_date'].strip() and row['team_code'].strip()):
        return send(self,409,{'code':'program_version_conflict','error':'Uma ordem da seleção mudou. Atualize a fila e revise o lote.'})
       order=row['execution_order']
       if order in orders:
