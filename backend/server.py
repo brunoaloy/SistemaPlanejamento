@@ -6,7 +6,7 @@ import mimetypes, os, secrets, hashlib, hmac, threading
 from contextlib import closing, contextmanager
 from http.cookies import SimpleCookie
 from pathlib import Path
-from decimal import Decimal
+from decimal import Decimal, ROUND_HALF_UP
 from io import BytesIO
 import gzip
 from xml.sax.saxutils import escape
@@ -81,6 +81,9 @@ def database():
 def init_db():
  with database() as c:
   c.executescript('''
+  CREATE TABLE IF NOT EXISTS service_price_catalog(
+   description_key TEXT PRIMARY KEY,description TEXT NOT NULL,amount TEXT NOT NULL,unit TEXT NOT NULL,
+   status TEXT NOT NULL,confidence TEXT NOT NULL,codes TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS import_batches(id INTEGER PRIMARY KEY AUTOINCREMENT,file_name TEXT NOT NULL,sheet_name TEXT,total_rows INTEGER NOT NULL,created_at TEXT NOT NULL,imported_by TEXT NOT NULL DEFAULT 'Registro anterior');
   CREATE TABLE IF NOT EXISTS service_plan_links(id INTEGER PRIMARY KEY AUTOINCREMENT,execution_order TEXT NOT NULL,package_month TEXT NOT NULL,created_at TEXT NOT NULL,UNIQUE(execution_order,package_month));
   CREATE TABLE IF NOT EXISTS service_edit_history(id INTEGER PRIMARY KEY AUTOINCREMENT,execution_order TEXT NOT NULL,old_payload TEXT NOT NULL,new_payload TEXT NOT NULL,changed_by TEXT NOT NULL,changed_at TEXT NOT NULL,change_type TEXT NOT NULL);
@@ -415,6 +418,17 @@ def programming_state(c, os):
  if latest and str(latest['team_code'] or '').strip() and str(latest['scheduled_date'] or '').strip():
   return 'Já programada'
  return 'Encontrada e disponível'
+
+def service_price_key(description):
+ text=unicodedata.normalize('NFKD',str(description or ''))
+ return ' '.join(''.join(char for char in text if not unicodedata.combining(char)).upper().split())
+
+def service_prices(c):
+ return {row['description_key']:{'amount':row['amount'],'unit':row['unit'],'status':row['status'],
+  'confidence':row['confidence'],'codes':row['codes']} for row in c.execute('SELECT * FROM service_price_catalog')}
+
+def price_for(prices,description):
+ return prices.get(service_price_key(description))
 
 def latest_service_payloads(c,orders):
  orders=list(dict.fromkeys(orders))
@@ -979,7 +993,8 @@ class Handler(BaseHTTPRequestHandler):
      return send(self,400,{'error':str(error)})
    elif path=='/api/extra-demands':
     rows=c.execute('SELECT * FROM extra_demands ORDER BY COALESCE(NULLIF(completion_date,\'\'),\'9999-99-99\'),id DESC').fetchall()
-    send(self,200,{'items':[dict(x) for x in rows]})
+    prices=service_prices(c)
+    send(self,200,{'items':[{**dict(x),'service_price':price_for(prices,x['anomaly_description'])} for x in rows]})
    elif path=='/api/extra-demands/cities':
     send(self,200,{'cities':[x['name'] for x in c.execute('SELECT name FROM extra_demand_cities ORDER BY name COLLATE NOCASE').fetchall()]})
    elif path=='/api/unavailabilities':
@@ -1032,6 +1047,9 @@ class Handler(BaseHTTPRequestHandler):
      data['_exclusion']={'excluded_by':item['excluded_by'],'excluded_at':item['excluded_at'],'reason':item['reason']}
      matched.append(data)
     total=len(matched); page=matched[offset:offset+limit]
+    prices=service_prices(c)
+    for data in page:
+     data['_valor_servico']=price_for(prices,data.get('DESCRIÇÃO DA AÇÃO P/ DEF'))
     send(self,200,{'rows':page,'total':total,'offset':offset,'limit':limit,'view':'excluded','diagnostics':{'excluded_orders':total,'returned_rows':len(page)}})
    elif path=='/api/services/data':
     try: limit=max(10,min(250,int(q.get('limit',['100'])[0]))); offset=max(0,int(q.get('offset',['0'])[0]))
@@ -1083,10 +1101,12 @@ class Handler(BaseHTTPRequestHandler):
      if not return_cache:
       return_cache,program_cache=current_program_state_maps(c,page_orders)
      result_rows=[]
+     prices=service_prices(c)
      for r,data,os in page:
       ret=return_cache.get(os); program=program_cache.get(os)
       state=state_cache.get(os) or (ret['status'] if ret else ('Programado' if program and program.get('scheduled_date') else 'Não programado'))
       data=dict(data)
+      data['_valor_servico']=price_for(prices,data.get('DESCRIÇÃO DA AÇÃO P/ DEF'))
       data['_ordem_execucao']=os; data['_linha_fonte']=r['source_row']; data['_situacao_sistema']=state; data['_retorno']=ret
       result_rows.append(data)
     else:
@@ -1144,10 +1164,12 @@ class Handler(BaseHTTPRequestHandler):
     if summary:
      sources=latest_service_payloads(c,(row['execution_order'] for row in rows))
      services=[]
+     prices=service_prices(c)
      for row in rows:
       source=sources.get(row['execution_order'])
       lookup=program_lookup_fields(source) if source is not None else None
-      services.append({**dict(row),'lookup':lookup,'summary':True})
+      services.append({**dict(row),'lookup':lookup,'summary':True,
+       'service_price':price_for(prices,lookup.get('descricao')) if lookup else None})
     else:
      services=[out(c,row) for row in rows]
     return send(self,200,{'services':services},compress=summary)
@@ -1176,11 +1198,21 @@ class Handler(BaseHTTPRequestHandler):
     days={value:0 for value in dates}
     by_status={'Executado':0,'Não executado':0,'Reprogramar':0,'Sem retorno':0,'Outro':0}
     ups_by_team={team:{value:Decimal(0) for value in dates} for team in PRIMARY_TEAMS}
+    cents_by_team={team:{value:0 for value in dates} for team in PRIMARY_TEAMS}
+    prices=service_prices(c)
+    excluded_values=0
     selected=[]; overdue=0
     for entry in programs:
      scheduled=entry['scheduled_date']
      days[scheduled]+=1
-     quantity=str(sources.get(entry['execution_order'],{}).get('QTD UPS','') or '').strip()
+     source=sources.get(entry['execution_order'],{})
+     quantity=str(source.get('QTD UPS','') or '').strip()
+     price=price_for(prices,source.get('DESCRIÇÃO DA AÇÃO P/ DEF'))
+     if price and 'METRO' not in price['unit'].upper():
+      cents=int(Decimal(price['amount']).quantize(Decimal('0.01'),rounding=ROUND_HALF_UP)*100)
+      cents_by_team[entry['team_code']][scheduled]+=cents
+     else:
+      excluded_values+=1
      if re.fullmatch(r'[0-9]+(?:[.,][0-9]+)?',quantity):
       ups_by_team[entry['team_code']][scheduled]+=Decimal(quantity.replace(',','.'))
      status=normalize_return_status(entry['status'])
@@ -1192,6 +1224,7 @@ class Handler(BaseHTTPRequestHandler):
     return send(self,200,{'today':today,'days':[{'date':value,'count':count} for value,count in days.items()],
      'scheduled':len(programs),'executed':by_status['Executado'],'overdue':overdue,'day_count':days[day.isoformat()],
      'status':by_status,'services':selected,
+     'price_cents_by_team':cents_by_team,'excluded_values':excluded_values,
      'ups_by_team':{team:{date:float(value) for date,value in totals.items()} for team,totals in ups_by_team.items()}})
    elif path=='/api/calendar':
     start=q.get('start',[''])[0]; end=q.get('end',['']); end=end[0] if end else ''
@@ -1215,6 +1248,7 @@ class Handler(BaseHTTPRequestHandler):
       key=order_text(sr['execution_order'])
       if key not in source: source[key]=payload(sr)
      result=[]
+     prices=service_prices(c)
      for program in scheduled:
       os=order_text(program['execution_order'])
       data=source.get(os,{})
@@ -1234,6 +1268,7 @@ class Handler(BaseHTTPRequestHandler):
        'AL':data.get('AL','') or '',
        'N° Comp':order_text(data.get('Nº COMP INSPEÇÃO','')),
        'Descrição de anomalia':data.get('DESCRIÇÃO DA AÇÃO P/ DEF','') or '',
+       '_valor_servico':price_for(prices,data.get('DESCRIÇÃO DA AÇÃO P/ DEF')),
        'Barramento':order_text(data.get('BARRAMENTO',''))
       })
      send(self,200,{'rows':result,'total':len(result),'start':start,'end':end})

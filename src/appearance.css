@@ -597,3 +597,8 @@ input::placeholder, textarea::placeholder { color: var(--muted); opacity: 1; }
 .bulk-audit-results .tablewrap { margin-top: 8px; }
 .bulk-audit-results table { font-size: 13px; }
 .shell :is(.extra-panel,.unavailability-panel) .db-pagination { border-top: 0; }
+
+.service-price { display: inline-grid; gap: 2px; font-variant-numeric: tabular-nums; }
+.service-price small { color: var(--muted); font-size: 10px; }
+.overview-ups td > div { display: inline; }
+.overview-ups td small { margin-inline-start: 9px; color: inherit; font-size: 11px; }

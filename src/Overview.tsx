@@ -13,10 +13,13 @@ type OverviewData = {
   day_count: number;
   status: Record<string, number>;
   services: ServiceSummary[];
+  price_cents_by_team?: Record<string,Record<string,number>>;
+  excluded_values?: number;
   ups_by_team: Record<string, Record<string, number>>;
 };
 
 const number = new Intl.NumberFormat('pt-BR');
+const brl = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' });
 const upsNumber = new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 4 });
 const shortDay = new Intl.DateTimeFormat('pt-BR', { day: '2-digit', month: '2-digit' });
 const fullDay = new Intl.DateTimeFormat('pt-BR', { dateStyle: 'short' });
@@ -143,17 +146,20 @@ export default function Overview({ onOpenCalendar }: { onOpenCalendar: (date: st
       </section>
     </div>
     {data.ups_by_team && <section className="overview-card overview-ups">
-      <div className="overview-section-head"><h2><CalendarDays size={18} aria-hidden="true"/> UPS programadas por equipe</h2></div>
+      <div className="overview-section-head"><h2><CalendarDays size={18} aria-hidden="true"/> UPS e valor por equipe</h2></div>
       <p className="overview-period">{fullDay.format(dateOf(first))} a {fullDay.format(dateOf(last))}</p>
+      <p className="overview-period">Valor de referência por programação. Preços por metro e serviços sem correspondência ficam fora da soma{data.excluded_values!==undefined?` (${number.format(data.excluded_values)} na semana)`:''}.</p>
       <div className="tablewrap">
         <table>
           <thead><tr><th scope="col">Equipe</th>{data.days.map(day => <th key={day.date} scope="col" data-selected={day.date === selectedDay}>{shortDay.format(dateOf(day.date))}</th>)}</tr></thead>
           <tbody>{Object.entries(data.ups_by_team).map(([team, totals]) => <tr key={team}>
             <th scope="row">{team}</th>
-            {data.days.map(day => <td key={day.date} data-selected={day.date === selectedDay}>{upsNumber.format(totals[day.date] ?? 0)}</td>)}
+            {data.days.map(day => <td key={day.date} data-selected={day.date === selectedDay}><div>{upsNumber.format(totals[day.date] ?? 0)} UPS</div>
+              <small>{brl.format((data.price_cents_by_team?.[team]?.[day.date] ?? 0)/100)}</small></td>)}
           </tr>)}</tbody>
           <tfoot><tr><th scope="row">Total do dia</th>{data.days.map(day => <td key={day.date} data-selected={day.date === selectedDay}>
-            {upsNumber.format(Object.values(data.ups_by_team).reduce((total, team) => total + (team[day.date] ?? 0), 0))}
+            <div>{upsNumber.format(Object.values(data.ups_by_team).reduce((total, team) => total + (team[day.date] ?? 0), 0))} UPS</div>
+            <small>{brl.format(Object.values(data.price_cents_by_team ?? {}).reduce((total,team)=>total+(team[day.date]??0),0)/100)}</small>
           </td>)}</tr></tfoot>
         </table>
       </div>
