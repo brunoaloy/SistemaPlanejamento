@@ -67,6 +67,15 @@ SESSION_HOURS=12
 PASSWORD_ITERATIONS=310000
 _request_context=threading.local()
 PRIMARY_TEAMS=['RS-OSO-P001M','RS-OSO-P002M','RS-OSO-P005M','RS-OSO-P006M','RS-OSO-V002M','RS-OSO-V003M','RS-OSO-T001M','RS-OSO-T002M','RS-OSO-T003M','RS-OSO-O001M','RS-OSO-O002M','RS-OSO-O003M','RS-OSO-O004M']
+# Metas diárias de referência, em centavos, para evitar arredondamento na comparação.
+TEAM_GOAL_WORKDAYS=22
+TEAM_DAILY_GOALS={
+ 'RS-OSO-O001M':478476,'RS-OSO-O002M':478476,'RS-OSO-O003M':478476,'RS-OSO-O004M':478476,
+ 'RS-OSO-V002M':395732,'RS-OSO-V003M':395732,
+ 'RS-OSO-P001M':341768,'RS-OSO-P002M':341768,'RS-OSO-P005M':341768,'RS-OSO-P006M':341768,
+ 'RS-OSO-T001M':129512,'RS-OSO-T002M':129512,
+}
+CALENDAR_TEAMS=tuple(dict.fromkeys([*PRIMARY_TEAMS,*TEAM_DAILY_GOALS]))
 SPECIAL_TEAMS=['Viabilizador','Emergencial']
 
 def connect():
@@ -762,6 +771,7 @@ def weekly_report(c,start,end):
  by_team_reasons={}
  by_team_components={}
  by_team_occurrences={}
+ goal_days={team:{date:{'cents':0,'programmed':0,'excluded':0} for date in dates} for team in TEAM_DAILY_GOALS}
  def count_item(group,team,value):
   if value:
    counts=group.setdefault(team,{})
@@ -783,6 +793,11 @@ def weekly_report(c,start,end):
   price=price_for(prices,source.get('DESCRIÇÃO DA AÇÃO P/ DEF'))
   cents=price['program_cents'] if price else None
   team=row['team_code'].strip()
+  if team in goal_days:
+   progress=goal_days[team][date]
+   progress['programmed']+=1
+   progress['cents']+=cents or 0
+   progress['excluded']+=cents is None
   if status=='Não executado':
    reason=' '.join(row['reason'].split()) or 'Motivo não informado'
    reasons[reason]=reasons.get(reason,0)+1
@@ -811,6 +826,8 @@ def weekly_report(c,start,end):
  week=first.isocalendar()
  return {'start':start,'end':last.isoformat(),'week':week.week,'year':week.year,'totals':all_metrics,
   'days':[{'date':day,**value} for day,value in days.items()],
+  'goal_workdays':TEAM_GOAL_WORKDAYS,
+  'goals':[{'team':team,'target_cents':target,'days':goal_days[team]} for team,target in sorted(TEAM_DAILY_GOALS.items())],
   'reasons':[{'label':label,'count':count} for label,count in sorted(reasons.items(),key=lambda item:(-item[1],item[0]))],
   'teams':[{'team':team,'reasons':values_for(by_team_reasons,team),'components':values_for(by_team_components,team),
    'occurrences':values_for(by_team_occurrences,team),**value} for team,value in sorted(teams.items())]}
@@ -1318,12 +1335,12 @@ class Handler(BaseHTTPRequestHandler):
      'ups_by_team':{team:{date:float(value) for date,value in totals.items()} for team,totals in ups_by_team.items()}})
    elif path=='/api/calendar':
     start=q.get('start',[''])[0]; end=q.get('end',['']); end=end[0] if end else ''
-    rows=c.execute("SELECT * FROM program_services WHERE scheduled_date<>'' AND scheduled_date>=? AND scheduled_date<=? AND team_code IN (%s) ORDER BY scheduled_date,team_code,CASE WHEN sequence_no=0 THEN 999999 ELSE sequence_no END,id" % ','.join('?'*len(PRIMARY_TEAMS)),[start,end,*PRIMARY_TEAMS]).fetchall()
+    rows=c.execute("SELECT * FROM program_services WHERE scheduled_date<>'' AND scheduled_date>=? AND scheduled_date<=? AND team_code IN (%s) ORDER BY scheduled_date,team_code,CASE WHEN sequence_no=0 THEN 999999 ELSE sequence_no END,id" % ','.join('?'*len(CALENDAR_TEAMS)),[start,end,*CALENDAR_TEAMS]).fetchall()
     prices=service_prices(c)
     services=[out(c,row) for row in rows]
     for service in services:
      service['service_price']=price_for(prices,(service['lookup'] or {}).get('descricao'))
-    send(self,200,{'services':services})
+    send(self,200,{'services':services,'teams':CALENDAR_TEAMS,'daily_goals':TEAM_DAILY_GOALS,'goal_workdays':TEAM_GOAL_WORKDAYS})
    elif path=='/api/elisandro/changes':
     try:
      start,end=siprog_week(q.get('start',[None])[0],q.get('end',[None])[0])

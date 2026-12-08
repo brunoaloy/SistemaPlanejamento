@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Download } from 'lucide-react';
+import type { GoalProgress } from './teamGoals';
 
 export type WeeklyMetrics = {
   scheduled: number; executed: number; not_executed: number; reschedule: number;
@@ -11,6 +12,8 @@ export type WeeklyReport = {
   start: string; end: string; week: number; year: number; totals: WeeklyMetrics;
   days: (WeeklyMetrics & { date: string })[];
   reasons: { label:string;count:number }[];
+  goal_workdays:number;
+  goals: {team:string;target_cents:number;days:Record<string,GoalProgress>}[];
   teams: (WeeklyMetrics & { team: string;reasons:string[];components:string[];occurrences:string[] })[];
 };
 

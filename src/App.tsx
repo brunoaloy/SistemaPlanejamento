@@ -3,6 +3,7 @@ import {createPortal} from 'react-dom';
 import {LayoutDashboard,CalendarDays,CalendarX,Database,ClipboardList,Users,FileText,Settings,ChevronLeft,ChevronRight,Plus,Upload,Search,Download,CheckCircle2,AlertCircle,X,FileSpreadsheet,HardDrive,RefreshCw,Save,Trash2,Copy,Eye,EyeOff,Clock3,PanelLeftClose,PanelLeftOpen} from 'lucide-react';
 import {readWorkbook,ImportedRow} from './importWorkbook';
 import * as XLSX from 'xlsx';
+import { goalPercent, goalStatus } from './teamGoals';
 import WeeklyReports from './WeeklyReports';
 import Overview from './Overview';
 const API='';
@@ -69,7 +70,7 @@ function calendarServiceTotal(programs:Program[]){
   cents+=value;
   priced++;
  }
- return {label:priced?brlPrice.format(cents/100):'Sem valor total', excluded:programs.length-priced};
+ return {cents, programmed:programs.length, label:priced?brlPrice.format(cents/100):'Sem valor total', excluded:programs.length-priced};
 }
 const isServiceDescription=(name:string)=>name.toUpperCase()==='DESCRIÇÃO DA AÇÃO P/ DEF';
 
@@ -697,7 +698,7 @@ export default function App(){
  const themeControl=<ThemeSelect value={theme} onChange={setTheme}/>;
  const [authMode,setAuthMode]=useState<AuthMode>('loading'),[currentUser,setCurrentUser]=useState<AuthUser|null>(null);
  const [modalDirty,setModalDirty]=useState(false); const [section,setSection]=useState('Visão Geral'),[week,setWeek]=useState(()=>monday(new Date())),[online,setOnline]=useState(false),[notice,setNotice]=useState(''),[busy,setBusy]=useState(false),[search,setSearch]=useState('');
- const [calendarData,setCalendarData]=useState<{start:string;services:Program[]}>({start:'',services:[]});
+ const [calendarData,setCalendarData]=useState<{start:string;services:Program[];teams?:string[];dailyGoals?:Record<string,number>;goalWorkdays?:number}>({start:'',services:[]});
  const refreshRequest=useRef<AbortController|null>(null);
  const [programs,setPrograms]=useState<Program[]>([]),[teams,setTeams]=useState<Team[]>([]),[unavailabilities,setUnavailabilities]=useState<Unavailability[]>([]),[extraDemands,setExtraDemands]=useState<ExtraDemand[]>([]),[extraCities,setExtraCities]=useState<string[]>([]),[showAdd,setShowAdd]=useState(false),[editing,setEditing]=useState<Program|null>(null);
  const [cadastroPage,setCadastroPage]=useState(0);
@@ -726,6 +727,9 @@ export default function App(){
  const refreshScope=useRef({section,reportStart,reportEnd});
  refreshScope.current={section,reportStart,reportEnd};
  const calendarPrograms=calendarData.start===reportStart?calendarData.services:EMPTY_PROGRAMS;
+ const calendarTeams=calendarData.teams??PRIMARY;
+ const calendarGoals=calendarData.dailyGoals??{};
+ const goalWorkdays=calendarData.goalWorkdays;
  const calendarScope=section==='Calendário'?reportStart:'';
  const elisandroCols=['PLANO_MES','Data de inspeção','Ordem de inspeção','Prio def','Classe do alvo','Ordem de serviço','Data de programação','Equipe','AL','N° Comp','Descrição de anomalia','Barramento'];
  const filteredElisandroRows=elisandroRows.filter(row=>elisandroCols.every(col=>!(elisandroFilters[col]||[]).length||(elisandroFilters[col]||[]).includes(String(row[col]??'—'))));
@@ -804,7 +808,7 @@ export default function App(){
    const tasks=[load('/api/teams',data=>setTeams(data.teams||[]))];
    if(scope.section==='Calendário'){
     const range=new URLSearchParams({start:scope.reportStart,end:scope.reportEnd});
-    tasks.push(load(`/api/calendar?${range}`,data=>setCalendarData({start:scope.reportStart,services:data.services||[]})));
+    tasks.push(load(`/api/calendar?${range}`,data=>setCalendarData({start:scope.reportStart,services:data.services||[],teams:data.teams,dailyGoals:data.daily_goals,goalWorkdays:data.goal_workdays})));
    }
    if(scope.section==='Cadastro de serviços')tasks.push(load('/api/program-services?summary=1',data=>setPrograms(data.services||[])));
    if(scope.section==='Calendário'||scope.section==='Indisponibilidades')tasks.push(load('/api/unavailabilities',data=>setUnavailabilities(data.items||[])));
@@ -895,6 +899,8 @@ setProgramConflict(false);setModalDirty(false);setEditing(p);setOs(p.execution_o
  async function saveCalendarOrder(){if(!calendarCell||!operatorName)return;setOrderSaving(true);try{const r=await fetch(`${API}/api/calendar/reorder`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({team_code:calendarCell.team,scheduled_date:calendarCell.date,ids:calendarOrder})});const d=await r.json();if(!r.ok)throw Error(d.error||'Não foi possível salvar a sequência.');setNotice(`Sequência da equipe ${calendarCell.team} salva. ${d.count} serviço(s) organizados.`);setModalDirty(false);await refresh()}catch(e){setNotice(e instanceof Error?e.message:'Falha ao salvar sequência')}finally{setOrderSaving(false)}}
  const calendarItems=calendarCell?calendarOrder.map(id=>calendarPrograms.find(p=>p.id===id)).filter((p):p is Program=>Boolean(p)):[];
  const calendarTotal=calendarServiceTotal(calendarItems);
+ const selectedGoal=calendarCell?calendarGoals[calendarCell.team]:undefined;
+ const selectedGoalStatus=goalStatus(selectedGoal,calendarTotal);
  async function openReturnForProgram(p:Program){setModalDirty(false);if(!operatorName){setSection('Configurações');setNotice('Configure o responsável antes de registrar retornos.');return}setReturning(p);setReturnStatus(p.status||'');setReturnReason(p.reason||'');setReturnObs(p.observation||'')}
  function parseReturnBulkPaste(raw:string){
   if(!raw)return [];
@@ -1113,10 +1119,13 @@ setProgramConflict(false);setModalDirty(false);setEditing(p);setOs(p.execution_o
  {notice&&<div className="notice"><CheckCircle2 size={16}/>{notice}<button onClick={()=>setNotice('')}><X size={15}/></button></div>}
  {section==='Relatórios'&&<WeeklyReports initialWeek={reportStart}/> }
  {section==='Visão Geral'&&<Overview onOpenCalendar={day=>{setWeek(monday(new Date(`${day}T12:00:00`)));setSection('Calendário')}}/>}
- {section==='Calendário'?<><div className="intro"><div><h2>Programação semanal</h2><p>{PRIMARY.length} equipes primárias · {dates.length} dias</p></div></div><div className="toolbar"><div className="week"><button onClick={()=>setWeek(d=>new Date(d.getFullYear(),d.getMonth(),d.getDate()-7,12))}><ChevronLeft/></button><button onClick={()=>setWeek(monday(new Date()))}>Hoje</button><button onClick={()=>setWeek(d=>new Date(d.getFullYear(),d.getMonth(),d.getDate()+7,12))}><ChevronRight/></button><b>Semana {isoWeekInfo(week).week} / {isoWeekInfo(week).year} · {br(iso(dates[0]))} — {br(iso(dates[6]))}</b></div><label className="search"><Search size={16}/><input value={search} onChange={e=>setSearch(e.target.value)} placeholder="Buscar Ordem de Serviço ou equipe"/></label></div><div className="calendar-legend"><span><i aria-hidden="true" className="legend-green"></i> Serviço agendado</span><span><i className="legend-orange"></i> Sem retorno após o dia programado</span><span><i className="legend-white"></i> Sem agendamento</span><span><i className="legend-red"></i> Indisponibilidade</span><span><i className="legend-blue"></i> Demandas extras</span><span><i className="legend-shutdown"></i> Desligamento</span></div><div className="gridwrap calendar-scroll" tabIndex={0} role="region" aria-label="Grade semanal por equipe"><div className="calendar"><div className="corner">EQUIPE</div>{dates.map((d,i)=><div className="dayhead" key={i} aria-current={iso(d)===currentDay?'date':undefined}><b>{DAYS[i]}</b><small>{br(iso(d))}{iso(d)===currentDay&&<span className="calendar-today">Hoje</span>}</small></div>)}{PRIMARY.map(t=><div className="teamrow" key={t}><div className="teamname">{t}</div>{dates.map((d,i)=>{const day=iso(d);const items=visible.filter(p=>p.team_code===t&&p.scheduled_date===day).sort((a,b)=>(a.sequence_no||999999)-(b.sequence_no||999999));const dayPrograms=calendarPrograms.filter(p=>p.team_code===t&&p.scheduled_date===day);const overdue=day<currentDay&&dayPrograms.some(p=>!p.program_return_history?.length);const unavailable=unavailabilities.filter(u=>u.team_code===t&&u.start_date<=day&&u.end_date>=day);const extras=extraDemands.filter(x=>x.team_code===t&&x.completion_date===day&&x.status);const dayTotal=calendarServiceTotal(dayPrograms);const shutdowns=dayPrograms.filter(programNeedsShutdown).length+extras.filter(extraNeedsShutdown).length;return <div data-today={day===currentDay||undefined} className={`cell${unavailable.length?' cell-unavailable':extras.length?' cell-extra':dayPrograms.length?(overdue?' cell-overdue':' cell-scheduled'):''}${shutdowns?' cell-shutdown':''}`} key={i}>{(shutdowns>0||unavailable.length>0||extras.length>0||dayPrograms.length>0)&&
+ {section==='Calendário'?<><div className="intro"><div><h2>Programação semanal</h2><p>{calendarTeams.length} equipes · {dates.length} dias</p></div></div><div className="toolbar"><div className="week"><button onClick={()=>setWeek(d=>new Date(d.getFullYear(),d.getMonth(),d.getDate()-7,12))}><ChevronLeft/></button><button onClick={()=>setWeek(monday(new Date()))}>Hoje</button><button onClick={()=>setWeek(d=>new Date(d.getFullYear(),d.getMonth(),d.getDate()+7,12))}><ChevronRight/></button><b>Semana {isoWeekInfo(week).week} / {isoWeekInfo(week).year} · {br(iso(dates[0]))} — {br(iso(dates[6]))}</b></div><label className="search"><Search size={16}/><input value={search} onChange={e=>setSearch(e.target.value)} placeholder="Buscar Ordem de Serviço ou equipe"/></label></div><div className="calendar-legend"><span><i aria-hidden="true" className="legend-green"></i> Serviço agendado</span><span><i className="legend-orange"></i> Sem retorno após o dia programado</span><span><i className="legend-white"></i> Sem agendamento</span><span><i className="legend-red"></i> Indisponibilidade</span><span><i className="legend-blue"></i> Demandas extras</span><span><i className="legend-shutdown"></i> Desligamento</span></div><div className="gridwrap calendar-scroll" tabIndex={0} role="region" aria-label="Grade semanal por equipe"><div className="calendar"><div className="corner">EQUIPE</div>{dates.map((d,i)=><div className="dayhead" key={i} aria-current={iso(d)===currentDay?'date':undefined}><b>{DAYS[i]}</b><small>{br(iso(d))}{iso(d)===currentDay&&<span className="calendar-today">Hoje</span>}</small></div>)}{calendarTeams.map(t=><div className="teamrow" key={t}><div className="teamname"><span>{t}</span>
+   <small className="calendar-team-goal" title={goalWorkdays&&calendarGoals[t]!==undefined?`Meta de referência em ${goalWorkdays} dias trabalhados: ${brlPrice.format(calendarGoals[t]*goalWorkdays/100)}`:undefined}>{calendarGoals[t]!==undefined?`Meta ${brlPrice.format(calendarGoals[t]/100)}`:'Sem meta'}</small>
+  </div>{dates.map((d,i)=>{const day=iso(d);const items=visible.filter(p=>p.team_code===t&&p.scheduled_date===day).sort((a,b)=>(a.sequence_no||999999)-(b.sequence_no||999999));const dayPrograms=calendarPrograms.filter(p=>p.team_code===t&&p.scheduled_date===day);const overdue=day<currentDay&&dayPrograms.some(p=>!p.program_return_history?.length);const unavailable=unavailabilities.filter(u=>u.team_code===t&&u.start_date<=day&&u.end_date>=day);const extras=extraDemands.filter(x=>x.team_code===t&&x.completion_date===day&&x.status);const dayTotal=calendarServiceTotal(dayPrograms);const target=calendarGoals[t];const progress=goalStatus(target,dayTotal);const shutdowns=dayPrograms.filter(programNeedsShutdown).length+extras.filter(extraNeedsShutdown).length;return <div data-today={day===currentDay||undefined} className={`cell${unavailable.length?' cell-unavailable':extras.length?' cell-extra':dayPrograms.length?(overdue?' cell-overdue':' cell-scheduled'):''}${shutdowns?' cell-shutdown':''}`} key={i}>{(shutdowns>0||unavailable.length>0||extras.length>0||dayPrograms.length>0)&&
  <button type="button" className="calendar-cell-summary" onClick={()=>openCalendarCell(t,day)} aria-label={`Detalhes de ${t} em ${br(day)}`}>
   {dayPrograms.length>0&&<span data-tone="positive">{dayPrograms.length} {dayPrograms.length===1?'serviço':'serviços'}</span>}
   {dayPrograms.length>0&&<span className="calendar-value" title={dayTotal.excluded?`${dayTotal.excluded} ordem(ns) fora da soma por falta de valor ou metragem`:'Valor de referência da equipe no dia'}>{dayTotal.label}{dayTotal.excluded>0&&dayTotal.label!=='Sem valor total'?'*':''}</span>}
+  {target!==undefined&&dayTotal.programmed>0&&<span data-goal={progress.tone} title={progress.label}>{goalPercent(dayTotal.cents,target)} da meta · {progress.label}</span>}
   {overdue&&<span data-tone="warning">Sem retorno</span>}
   {unavailable.length>0&&<span data-tone="negative">{unavailable.length} {unavailable.length===1?'indisponibilidade':'indisponibilidades'}</span>}
   {extras.length>0&&<span data-tone="info">{extras.length} {extras.length===1?'demanda extra':'demandas extras'}</span>}
@@ -1131,7 +1140,7 @@ setProgramConflict(false);setModalDirty(false);setEditing(p);setOs(p.execution_o
   </button>:extras.length>0&&
   <button type="button" className="extra-calendar-card calendar-day-preview" onClick={()=>openCalendarCell(t,day)} title="Abrir demandas extras do dia">
    <b>{extras[0].locality||'Demanda extra'}</b><span className="calendar-preview-description">{extras[0].anomaly_description||extras[0].occurrence||'Ver detalhes'}</span>
-  </button>}</div>})}</div>)}</div></div><div className="foot"><span>Abra uma célula para ver os detalhes do dia.</span><span>{PRIMARY.length*dates.length} células · equipes primárias</span></div></>:null}
+  </button>}</div>})}</div>)}</div></div><div className="foot"><span>Abra uma célula para ver os detalhes do dia.</span><span>{calendarTeams.length*dates.length} células</span></div></>:null}
  {section==='Cadastro de serviços'&&<nav className="cadastro-views" aria-label="Exibição do Cadastro de serviços">
   <button type="button" aria-pressed={cadastroView==='todos'} onClick={()=>setCadastroView('todos')}>Todos os serviços</button>
   <button type="button" aria-pressed={cadastroView==='pendentes'} onClick={()=>setCadastroView('pendentes')}>A programar</button>
@@ -1179,6 +1188,8 @@ setProgramConflict(false);setModalDirty(false);setEditing(p);setOs(p.execution_o
   onCancel={e=>{e.preventDefault();closeCalendarDialog()}}
   onClick={e=>{if(e.target===e.currentTarget)closeCalendarDialog()}}><div className="modalhead"><div><h2 id="calendar-dialog-title">{calendarCell.team}</h2><small>{br(calendarCell.date)} · {calendarItems.length} serviço(s) · {unavailabilities.filter(u=>u.team_code===calendarCell.team&&u.start_date<=calendarCell.date&&u.end_date>=calendarCell.date).length} indisponibilidade(s)</small>
   {calendarItems.length>0&&<div className="calendar-day-value"><strong>Total de referência: {calendarTotal.label}</strong>
+   {selectedGoal!==undefined&&<small>Meta diária {brlPrice.format(selectedGoal/100)} · {goalPercent(calendarTotal.cents,selectedGoal)} · {selectedGoalStatus.label}</small>}
+   {selectedGoal!==undefined&&goalWorkdays&&<small>Referência mensal ({goalWorkdays} dias trabalhados): {brlPrice.format(selectedGoal*goalWorkdays/100)}</small>}
    {calendarTotal.excluded>0&&<small>{calendarTotal.excluded} ordem(ns) sem valor somável. Preço por metro fica fora quando não há metragem.</small>}
   </div>}</div><button type="button" aria-label="Fechar detalhes do dia" onClick={closeCalendarDialog}><X/></button></div>
   <div className="calendar-modal-body">{extraDemands.filter(x=>x.team_code===calendarCell.team&&x.completion_date===calendarCell.date&&x.status).length>0&&<div className="day-extra-list"><h3>Demandas extras do dia</h3>{extraDemands.filter(x=>x.team_code===calendarCell.team&&x.completion_date===calendarCell.date&&x.status).map(x=><div className="day-extra-item" key={x.id}><b>{x.locality||'Localidade não informada'} · {x.status}</b>{extraNeedsShutdown(x)&&<span className="shutdown-badge">Desligamento</span>}<span>{x.occurrence||x.anomaly_description||'Ocorrência não informada'}</span><small>Ordem: {x.execution_order||'—'} · NDS: {x.nds||'—'} · Barramento: {x.busbar||'—'}</small><small>Motivo: {x.reason_observation||'—'} · SI: {x.si||'—'}</small></div>)}</div>}{unavailabilities.filter(u=>u.team_code===calendarCell.team&&u.start_date<=calendarCell.date&&u.end_date>=calendarCell.date).length>0&&<div className="day-unavailability-list"><h3>Indisponibilidade do dia</h3>{unavailabilities.filter(u=>u.team_code===calendarCell.team&&u.start_date<=calendarCell.date&&u.end_date>=calendarCell.date).map(u=><div className="day-unavailability-item" key={u.id}><b>{u.type}</b><span>{u.description}</span>{u.observation&&<small>{u.observation}</small>}<small>Responsável: {u.created_by||'—'}</small></div>)}</div>}{(calendarItems.length>0||extraDemands.some(x=>x.team_code===calendarCell.team&&x.completion_date===calendarCell.date&&x.status))&&<>{manualCopyText&&<div className="copy-manual-fallback"><label>Texto para copiar manualmente<textarea readOnly rows={8} value={manualCopyText} onFocus={e=>e.currentTarget.select()} onClick={e=>e.currentTarget.select()}/></label></div>}<div className="share-list">{calendarItems.map((p,i)=><div className="share-card" key={p.id}><div className="share-card-head"><div className="calendar-order-value"><b>{i+1}º · Ordem {p.execution_order}</b>

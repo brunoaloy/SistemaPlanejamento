@@ -646,3 +646,9 @@ input::placeholder, textarea::placeholder { color: var(--muted); opacity: 1; }
 .weekly-report-metrics > div { display:grid; gap:4px; padding:12px; border:1px solid var(--border); border-radius:var(--radius-control); background:var(--surface-muted); }
 .weekly-report-metrics span { color:var(--muted); font-size:12px; }
 .weekly-report-metrics strong { font-size:18px; font-variant-numeric:tabular-nums; }
+
+.shell .calendar .teamname { display:flex; flex-direction:column; justify-content:center; align-items:flex-start; gap:3px; }
+.calendar-team-goal { color:var(--muted); font-size:10px; font-weight:500; }
+.calendar-cell-summary [data-goal="met"] { color:var(--positive-text); background:var(--positive-bg); }
+.calendar-cell-summary [data-goal="below"] { color:var(--negative-text); background:var(--negative-bg); }
+.calendar-cell-summary [data-goal="partial"] { color:var(--warning-text); background:var(--warning-bg); }

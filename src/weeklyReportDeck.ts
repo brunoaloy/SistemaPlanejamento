@@ -1,4 +1,5 @@
 import PptxGenJS from 'pptxgenjs';
+import { goalPercent, goalStatus } from './teamGoals';
 import { executionRate, reportDate, reportMoney, reportNumber } from './WeeklyReports';
 import type { WeeklyMetrics, WeeklyReport } from './WeeklyReports';
 
@@ -15,6 +16,7 @@ const chartColors = ['4472C4','ED7D31','A5A5A5','FFC000','5B9BD5','70AD47'];
 
 type DeckSlide = ReturnType<PptxGenJS['addSlide']>;
 type Artwork = { opening:string;closing:string };
+type TableValue = string | {text:string;color:string;fill:string};
 
 async function artwork(name:string){
   const response=await fetch(`/relatorios/${name}`);
@@ -106,9 +108,11 @@ export function buildWeeklyDeck(report:WeeklyReport,art:Artwork){
       dark?['0E5E80',white]:tones[i],dark));
   }
 
-  function table(s:DeckSlide,head:string[],rows:string[][],widths:number[],x=.55,y=1.17,rowH=.36,fontSize=11){
+  function table(s:DeckSlide,head:string[],rows:TableValue[][],widths:number[],x=.55,y=1.17,rowH=.36,fontSize=11){
     const header=head.map(value=>({text:value,options:{bold:true,color:white,fill:{color:blue}}}));
-    const bodyRows=rows.map((row,i)=>row.map(value=>({text:value,options:{fill:{color:i%2?'EFF2F6':white}}})));
+    const bodyRows=rows.map((row,i)=>row.map(value=>typeof value==='string'
+      ? {text:value,options:{fill:{color:i%2?'EFF2F6':white}}}
+      : {text:value.text,options:{color:value.color,fill:{color:value.fill},bold:true}}));
     s.addTable([header,...bodyRows],{x,y,w:widths.reduce((sum,w)=>sum+w,0),colW:widths,rowH,
       color:ink,fontFace:body,fontSize,border:{type:'solid',color:'52606E',pt:.65},margin:[.04,.07,.04,.07]});
   }
@@ -200,6 +204,35 @@ export function buildWeeklyDeck(report:WeeklyReport,art:Artwork){
     [2.08,1.05,1.05,1.58,2.58,1.04,2.82],.55,1.20,.40,11);
   text(days,priceNote,.55,5.15,12.2,.35,11,muted);
   text(days,`${format(totals.overdue)} programações em dias anteriores a hoje seguem sem retorno.`,.55,5.58,12.2,.28,11,muted);
+
+  const goals=report.goals;
+  const goalCounts={met:0,below:0,partial:0};
+  for(const goal of goals){
+    for(const day of report.days){
+      const {tone}=goalStatus(goal.target_cents,goal.days[day.date]);
+      if(tone!=='none')goalCounts[tone]++;
+    }
+  }
+  for(let start=0;start<goals.length;start+=12){
+    const group=goals.slice(start,start+12);
+    const progress=slide('Metas diárias por equipe — LITORAL NORTE',`${caption} · ${goalCounts.met} dias atingidos · ${goalCounts.below} abaixo · ${goalCounts.partial} parciais`);
+    table(progress,['Equipe','Meta diária',`Meta (${report.goal_workdays} dias)`,...report.days.map(day=>reportDate(day.date).slice(0,5)),'Atingidos'],
+      group.map(goal=>{
+        let met=0;
+        const days=report.days.map(day=>{
+          const value=goal.days[day.date];
+          const {tone}=goalStatus(goal.target_cents,value);
+          if(tone==='none')return '—';
+          const text=goalPercent(value.cents,goal.target_cents);
+          if(tone==='met'){met++;return {text,color:'17693A',fill:'DDEFD6'};}
+          if(tone==='partial')return {text:text+'*',color:'79500A',fill:'FFF1C6'};
+          return {text,color:'9B2D22',fill:'FBE2DE'};
+        });
+        return [goal.team,money(goal.target_cents),money(goal.target_cents*report.goal_workdays),...days,format(met)];
+      }),[1.56,1.43,1.66,.91,.91,.91,.91,.91,.91,.91,1.17],.55,1.20,.36,10);
+    text(progress,'Verde: atingida. Vermelho: abaixo. Âmbar (*): total parcial. Travessão: dia sem programação.',.55,6.15,12.2,.30,11,muted);
+    text(progress,`A meta mensal é a diária multiplicada por ${report.goal_workdays} dias trabalhados. O atingimento usa o valor de referência programado.`,.55,6.49,12.2,.35,11,muted);
+  }
 
   const closing=photo(art.closing);
   metric(closing,'UPS programadas',format(totals.ups),.62,5.95,2.65,1.00,['06473F',white],true);
