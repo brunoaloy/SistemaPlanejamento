@@ -1,0 +1,9 @@
+Ajuste 12 - Separacao automatica de ordens executadas
+
+1. Adicionada pagina "Servicos Executados" no menu lateral e na navegacao da Base de Dados.
+2. Ordens com retorno vigente "Executado" saem da listagem principal e aparecem em Servicos Executados.
+3. Ordens cujo retorno e corrigido para "Nao executado" ou "Reprogramar" voltam a aparecer na Base de Dados.
+4. Nenhum registro e fisicamente movido ou removido; Calendario, Cadastro de Servicos e historico continuam preservados.
+5. Pagina de executados mostra equipe, data da execucao, responsavel e data/hora do retorno.
+6. Contagem, filtros, consulta paginada e exportacao Excel foram adaptados para as duas visualizacoes.
+7. Adicionado indice de apoio em service_returns e migracao unica para preencher resumos de retornos antigos.

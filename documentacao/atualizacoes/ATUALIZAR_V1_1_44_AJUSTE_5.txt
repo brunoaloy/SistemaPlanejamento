@@ -1,0 +1,56 @@
+SISTEMA DE PLANEJAMENTO — V1.1.44 AJUSTE 5
+MAPEAMENTO OFICIAL DA IMPORTAÇÃO GOOGLE SHEETS
+
+ATUALIZAÇÃO
+1. Pare a V1.1.44 com Ctrl+C.
+2. Faça backup de dados\planejamento.db.
+3. Extraia este pacote sobre a pasta atual da V1.1.44, substituindo os arquivos do programa.
+4. Preserve integralmente a pasta dados\ e a pasta secrets\ (principalmente a chave da Conta de Serviço Google).
+5. Execute PREPARAR_INTERFACE.bat no computador servidor.
+6. Inicie o servidor com INICIAR_SERVIDOR.bat.
+7. Entre como administrador, abra Base de Dados e clique em Buscar e comparar.
+8. Revise a prévia antes de confirmar qualquer inclusão ou atualização.
+
+MAPEAMENTO DE ORIGEM (COLUNAS FIXAS)
+A  PACOTE/MÊS                  -> Pacote_Mês
+B  INDEXAÇÃO                   -> INDEXAÇÃO
+C  ORDEM DE EXECUÇÃO           -> ORDEM DE EXECUÇÃO (chave obrigatória)
+D  ORDEM DE INSPEÇÃO           -> ORDEM DE INSPEÇÃO
+E  NOTA DA ORDEM               -> NOTA DA ORDEM
+F  DATA INSPEÇÃO               -> DATA INSPEÇÃO
+G  PRIO DEF                    -> PRIO DEF
+H  CLASSE DO ALVO              -> CLASSE DO ALVO
+I  AL                          -> AL
+J  N° COMP INSPEÇÃO            -> Nº COMP INSPEÇÃO (nome interno compatível)
+K  DESCRIÇÃO DA AÇÃO P/ DEF    -> DESCRIÇÃO DA AÇÃO P/ DEF
+L  SITE                        -> LOCALIZAÇÃO
+M  GPS                         -> GPS
+N  QTD_DEF                     -> qtd_def (exibido como QTD_DEF)
+O  EQUIPE APONTAMENTO INSPETOR -> EQUIPE APONTAMENTO INSPETOR
+P  EQUIPE PEP                  -> EQUIPE PEP
+Q  ROTA                        -> ROTA
+R  QTD UPS                     -> QTD UPS (substitui STATUS EXECUÇÃO)
+S  (ignorada)
+T  OBSERVAÇÕES                 -> OBSERVAÇÕES
+U  LATITUDE DEFEITO            -> LATITUDE DEFEITO
+V  LONGITUDE DEFEITO           -> LONGITUDE DEFEITO
+W  BARRAMENTO                  -> BARRAMENTO
+X  CONJUNTO                    -> CONJUNTO
+Y  (ignorada)
+Z  ORIGEM                      -> ORIGEM
+
+REGRAS IMPORTANTES
+- A primeira linha da aba é o cabeçalho; a coluna C precisa ter o título ORDEM DE EXECUÇÃO.
+- O mapeamento é por posição, não pelo texto dos demais cabeçalhos.
+- Células vazias na origem não apagam valores já preenchidos na Base de Dados.
+- Ordem existente com diferenças exige aprovação na prévia.
+- Ordem nova entra somente após confirmar a sincronização.
+- Registros ausentes no Google Sheets não são excluídos do sistema.
+- STATUS EXECUÇÃO e TIPO ACESSO não integram mais o novo mapeamento.
+- QTD UPS é um campo quantitativo independente e não é gravado no campo legado execution_status.
+
+PRESERVAÇÃO
+- Este pacote não contém banco SQLite nem chave Google.
+- Não substitua dados\planejamento.db.
+- Não substitua nem apague secrets\google_sheets_service_account.json.
+- Nunca envie a chave JSON ao GitHub ou pelo chat.

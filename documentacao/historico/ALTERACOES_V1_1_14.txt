@@ -1,0 +1,4 @@
+V1.1.14 — Ajustes visuais de indisponibilidades
+- Quadrado da legenda de indisponibilidade agora é totalmente preenchido em vermelho, sem borda.
+- Cartão no calendário agora tem fundo vermelho claro e borda vermelha forte, invertendo a hierarquia visual anterior.
+- Menu Indisponibilidades recebeu ícone de calendário com traço diagonal, diferente do ícone Calendário.

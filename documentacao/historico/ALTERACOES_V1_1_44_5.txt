@@ -1,0 +1,13 @@
+V1.1.44 — AJUSTE 5: MAPEAMENTO OFICIAL GOOGLE SHEETS
+
+- A importação do Google Sheets agora usa posições fixas das colunas A:Z, conforme mapeamento informado.
+- Coluna L (SITE) é normalizada para LOCALIZAÇÃO.
+- Coluna R importa QTD UPS; deixa de importar STATUS EXECUÇÃO.
+- TIPO ACESSO não é importado e os campos legados STATUS EXECUÇÃO / TIPO ACESSO ficam ocultos na Base de Dados.
+- Coluna Z alimenta ORIGEM; A alimenta Pacote_Mês (exibido como PACOTE/MÊS).
+- Colunas S e Y são ignoradas.
+- Cabeçalho da coluna C é validado antes da importação para reduzir o risco de deslocamento de dados.
+- N° COMP INSPEÇÃO é normalizado internamente para Nº COMP INSPEÇÃO, mantendo compatibilidade com a consulta de ordens.
+- QTD_DEF é armazenado com o nome interno legado qtd_def e exibido como QTD_DEF, mantendo compatibilidade com pesquisas já existentes.
+- A API da Base de Dados passa a reunir os cabeçalhos de todos os registros da página, permitindo exibir campos que chegaram em importações posteriores.
+- A integração continua manual, com prévia e confirmação; células vazias preservam dados existentes e registros ausentes não são excluídos.

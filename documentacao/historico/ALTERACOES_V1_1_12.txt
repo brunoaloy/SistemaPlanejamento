@@ -1,0 +1,2 @@
+V1.1.12 — Verde suave com borda fina
+Célula com agendamento e retorno: fundo verde-claro (#EAF7EE) e borda verde de 2px (#20B85A), no mesmo estilo discreto da borda laranja. Cartão azul preservado; regra laranja para retorno pendente e branco para dia sem agendamento mantidas.

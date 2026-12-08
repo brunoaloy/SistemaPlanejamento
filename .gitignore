@@ -1,0 +1,58 @@
+# Dependencias e builds gerados
+node_modules/
+**/node_modules/
+backend/dist/
+dist/
+build/
+coverage/
+*.tsbuildinfo
+
+# Ambientes e caches locais
+.env
+.env.*
+!.env.example
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Banco de dados e dados operacionais (nunca versionar)
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+*.wal
+*.shm
+dados/backups/
+/dados/*
+!/dados/.gitkeep
+!/dados/IMPORTANTE.txt
+
+# Credenciais, chaves e tokens (nunca versionar)
+secrets/
+**/google_sheets_service_account.json
+**/*service_account*.json
+**/*credentials*.json
+**/client_secret*.json
+**/token.json
+*.pem
+*.key
+*.p12
+*.pfx
+
+# Logs e arquivos temporarios
+*.log
+npm-debug.log*
+yarn-debug.log*
+pnpm-debug.log*
+*.tmp
+*.temp
+*.bak
+*.orig

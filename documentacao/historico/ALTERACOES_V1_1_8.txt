@@ -1,0 +1,7 @@
+V1.1.8 — Correção da regra temporal dos retornos
+- Usa a data programada para escolher o agendamento vigente, não a ordem de inserção.
+- Último retorno/correção individual por agendamento.
+- Executado em qualquer agendamento ainda existente tem prioridade.
+- Novo agendamento sem retorno redefine a situação para Programado, exceto se outro agendamento ativo tiver Executado.
+- Histórico de agendamento excluído não comanda a situação atual.
+- Atualização da tabela-resumo de retorno após cada registro.

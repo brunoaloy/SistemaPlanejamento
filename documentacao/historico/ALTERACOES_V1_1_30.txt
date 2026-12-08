@@ -1,0 +1,18 @@
+V1.1.30 — Cadastro de Serviços
+
+1. Ações do Cadastro de Serviços reorganizadas no cabeçalho: Lançamento em Massa, Retorno em Massa e Novo Cadastro.
+2. Filtros do Cadastro de Serviços alinhados e com alturas uniformes.
+3. Adicionada seleção individual e seleção de todos os serviços atualmente filtrados.
+4. Adicionado Retorno de Campo em Massa: colagem das colunas M, N e O (Status, Motivo e Observação) para as ordens selecionadas, respeitando a sequência exibida.
+5. Prévia da associação entre Ordem de Serviço e retorno antes da confirmação.
+6. Novo endpoint transacional /api/services/return-bulk: valida todas as linhas antes de gravar; se houver erro, nenhuma linha é gravada.
+7. Cada retorno em massa preserva o histórico individual da respectiva programação.
+8. SIPROG não foi alterado.
+
+Uso do retorno em massa:
+- No Cadastro de Serviços, filtre a lista e marque as ordens desejadas.
+- Clique em Retorno em massa.
+- Copie do Excel as três colunas M, N e O, sem cabeçalho, e cole na caixa.
+- A quantidade de linhas coladas deve ser igual à quantidade de ordens selecionadas.
+- Confira a prévia e confirme.
+- Status aceitos: Executado, Não executado e Reprogramar.

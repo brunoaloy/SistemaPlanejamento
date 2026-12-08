@@ -1,0 +1,32 @@
+V1.1.44 — AJUSTE 8 — DESEMPENHO DA LISTAGEM DA BASE DE DADOS
+
+PROBLEMA IDENTIFICADO
+- A prévia do Google Sheets encontrou 14.655 ordens como iguais, indicando que a comparação já localizava essas ordens no SQLite.
+- A listagem da Base de Dados calculava a situação de programação/retorno para TODAS as ordens, fazendo uma consulta SQL por ordem, mesmo quando a tela só precisava exibir a primeira página (até 250 registros).
+- Esse padrão N+1 de consultas podia atrasar ou impedir o carregamento da tabela, que permanecia mostrando zero.
+
+CORREÇÃO
+- O cálculo de situação e retorno passou a buscar dados agrupados em blocos de até 500 ordens.
+- Sem filtro por situação, o estado é calculado apenas para as ordens da página que será exibida.
+- Com filtro por situação, os estados são resolvidos em consultas agrupadas, em vez de uma consulta individual por linha.
+- A regra de seleção do retorno e da programação foi preservada.
+- A resposta da API agora inclui diagnóstico com quantidade total de linhas e ordens distintas no SQLite.
+- Se a listagem retornar zero sem filtros, mas o SQLite tiver registros, a interface apresenta um aviso diagnóstico em vez de deixar o zero sem explicação.
+
+VALIDAÇÃO REALIZADA NESTE AMBIENTE
+- Teste com base simulada de 14.655 ordens: API retornou 14.655 no total e 250 registros na primeira página.
+- Tempo do endpoint no teste: aproximadamente 0,1–0,2 segundo.
+- Teste com filtro de status Executado: retornou os 20 registros esperados.
+- Teste de sintaxe Python aprovado.
+- O build completo do Vite não foi executado neste ambiente, pois o pacote não inclui node_modules; executar PREPARAR_INTERFACE.bat no Windows após atualizar.
+
+ATUALIZAÇÃO
+1. Pare o servidor V1.1.44 com Ctrl+C.
+2. Faça backup de dados\planejamento.db.
+3. Extraia o pacote sobre a pasta atual da V1.1.44, substituindo os arquivos do programa.
+4. Preserve integralmente dados\ e secrets\ (inclusive google_sheets_service_account.json).
+5. Execute PREPARAR_INTERFACE.bat.
+6. Inicie INICIAR_SERVIDOR.bat e entre novamente no sistema.
+7. Abra Base de Dados sem filtros e confira o contador e a primeira página.
+
+Não clique em Confirmar sincronização para tentar resolver a listagem. Este ajuste não altera nem importa dados; corrige apenas a consulta de exibição da Base de Dados.

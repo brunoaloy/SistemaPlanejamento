@@ -1,0 +1,7 @@
+V1.1.24 — BASE DE DADOS
+
+1. Filtro Status adicionado à Base de Dados. Ele consulta a situação calculada a partir dos agendamentos e retornos atuais.
+2. Filtros removidos: Nota da Ordem, PRIO DEF, CLASSE DO ALVO, qtd_def, ROTA e CONJUNTO.
+3. Rótulo Pacote_Mês alterado para PACOTE/MÊS somente na interface; chave original preservada.
+4. Menus de filtros múltiplos agora flutuam fora do contêiner com rolagem própria e altura limitada à área visível da tela.
+5. O filtro Status também é respeitado na exportação Excel filtrada.

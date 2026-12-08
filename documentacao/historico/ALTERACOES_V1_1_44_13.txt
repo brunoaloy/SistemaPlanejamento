@@ -1,0 +1,23 @@
+V1.1.44 — AJUSTE 13
+Ordens excluídas dentro da Base de Dados e simplificação do menu
+
+1. A Base de Dados passa a ter três abas internas:
+   - Base de Dados
+   - Serviços Executados
+   - Ordens excluídas (visível somente para administradores)
+
+2. Ordens excluídas:
+   - Lista ordens ocultadas administrativamente da Base de Dados.
+   - Exibe ordem, descrição, GEO antigo, GEO novo, motivo, responsável e data.
+   - Administradores podem restaurar uma ordem para a Base de Dados.
+   - A restauração não apaga nem recria o registro original.
+   - O histórico permanente registra a exclusão e a restauração, com responsável e horário.
+   - Cadastro de Serviços e Calendário continuam preservados.
+
+3. Menu lateral:
+   - Removido o atalho independente “Serviços Executados”; a área continua acessível na aba interna da Base de Dados.
+   - “Demandas Extras” passa a ser exibido como “Demandas extras”.
+
+4. Segurança:
+   - A API de listagem e restauração de ordens excluídas exige perfil administrador no servidor.
+   - Usuários comuns não conseguem acessar ou restaurar ordens excluídas por chamada direta à API.

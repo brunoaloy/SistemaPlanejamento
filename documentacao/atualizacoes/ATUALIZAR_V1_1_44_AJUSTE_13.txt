@@ -1,0 +1,24 @@
+ATUALIZAÇÃO — V1.1.44 AJUSTE 13
+
+O QUE MUDA
+- A Base de Dados ganha uma aba interna “Ordens excluídas”, exclusiva para administradores.
+- A aba lista as ordens ocultadas da Base, com motivo, responsável e data.
+- O administrador pode usar “Restaurar à Base” para reexibir uma ordem.
+- A restauração mantém o mesmo registro do SQLite e grava os eventos de exclusão e restauração no histórico.
+- “Serviços Executados” deixa de aparecer no menu lateral, mas permanece como aba dentro da Base de Dados.
+- O menu e o título “Demandas Extras” passam a aparecer como “Demandas extras”.
+
+COMO ATUALIZAR
+1. No computador servidor, pare a V1.1.44 com Ctrl+C.
+2. Faça uma cópia de segurança de dados\planejamento.db.
+3. Extraia o conteúdo do ZIP sobre a pasta atual da V1.1.44 e aceite substituir os arquivos do aplicativo.
+4. Preserve as pastas dados e secrets. Não apague nem substitua o banco SQLite ou a chave Google.
+5. Execute PREPARAR_INTERFACE.bat e aguarde a compilação terminar sem erros.
+6. Execute INICIAR_SERVIDOR.bat.
+7. Entre como administrador e abra Base de Dados. A nova aba “Ordens excluídas” ficará ao lado de Base de Dados e Serviços Executados.
+
+VALIDAÇÃO
+- A listagem de ordens excluídas e a restauração exigem perfil administrador.
+- A restauração remove a marca de exclusão, sem apagar a ordem original.
+- O histórico mantém os eventos de exclusão e restauração.
+- O ZIP não contém banco de dados operacional nem credenciais Google.

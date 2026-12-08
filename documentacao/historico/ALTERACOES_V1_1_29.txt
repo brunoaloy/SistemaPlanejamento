@@ -1,0 +1,7 @@
+V1.1.29 — Ajustes de filtros, modais e Cadastro de serviços
+
+1. Filtros da Base de Dados: menus renderizados diretamente na camada superior da página, acima dos cabeçalhos fixos da tabela. O clique fora fecha o menu e o fundo fica bloqueado enquanto o filtro está aberto.
+2. Modais: bloqueio da rolagem do documento e contenção de rolagem no fundo enquanto uma janela modal estiver aberta. A rolagem interna do modal permanece disponível.
+3. Cadastro de serviços: removido o texto explicativo abaixo do título; pesquisa e filtros ficam no topo e os botões Lançamento em massa / Novo cadastro foram posicionados abaixo dos filtros.
+
+Atenção: a alteração de retorno em massa e a grade editável tipo Excel ainda não foram implementadas nesta versão. O fluxo atual de lançamento em massa continua aceitando uma lista de Ordens de Serviço, mas não faz retorno em lote.

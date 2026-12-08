@@ -1,0 +1,12 @@
+V1.1.44 — AJUSTE 4: INTEGRAÇÃO GOOGLE SHEETS
+
+- Adicionada integração manual com Google Sheets na Base de Dados (somente administradores).
+- Origem pré-preenchida com a planilha informada pelo usuário e GID 0.
+- Autenticação por Conta de Serviço com escopo somente de leitura.
+- Chave JSON instalada localmente no servidor; nunca enviada pelo navegador ou armazenada no Git.
+- Prévia classifica novas ordens, diferenças, ordens iguais, linhas inválidas e duplicidades.
+- Novas ordens podem ser incluídas; atualizações existentes exigem aprovação individual ou aprovação em massa.
+- Células vazias não apagam informações já existentes.
+- Ordens ausentes da planilha não são excluídas.
+- Prévia temporária (45 min) vinculada ao administrador que a criou.
+- Histórico da importação registrado em import_batches e service_edit_history.

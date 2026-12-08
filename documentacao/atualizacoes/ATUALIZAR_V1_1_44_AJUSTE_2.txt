@@ -1,0 +1,21 @@
+ATUALIZAR V1.1.44 — AJUSTE 2 (EXCLUIR CONTAS ANTIGAS)
+
+IMPORTANTE: este pacote NÃO contém dados/planejamento.db.
+
+1. No computador servidor, feche a janela do servidor V1.1.44 com Ctrl+C.
+2. Faça uma cópia de segurança de dados\planejamento.db.
+3. Extraia este ZIP sobre a pasta atual da V1.1.44 e aceite substituir os arquivos do programa.
+4. NÃO apague, renomeie ou substitua a pasta dados nem o arquivo planejamento.db.
+5. Execute PREPARAR_INTERFACE.bat para recompilar a interface.
+6. Execute INICIAR_SERVIDOR.bat.
+7. Entre com a conta de administrador e abra Gerenciamento de usuários.
+8. Em "Contas desativadas ou recusadas", use "Excluir definitivamente".
+9. Confirme a operação e digite exatamente o login exibido.
+
+REGRAS
+- Somente contas desativadas e solicitações recusadas podem ser excluídas.
+- Conta ativa deve ser desativada primeiro; solicitação pendente deve ser recusada primeiro.
+- A conta principal é protegida na interface, no servidor e no banco de dados.
+- O login é liberado para reutilização após a exclusão.
+- Os históricos operacionais existentes são preservados.
+- Os limites 2 administradores / 5 usuários comuns contam apenas contas ativas; contas inativas já não ocupam vagas.

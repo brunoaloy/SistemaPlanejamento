@@ -1,0 +1,23 @@
+SISTEMA DE PLANEJAMENTO — V1.1.44 — AJUSTE 3
+
+1. CÓPIA PARA WHATSAPP / ÁREA DE TRANSFERÊNCIA
+- A cópia tenta usar a Clipboard API quando disponível em contexto seguro.
+- Em acesso HTTP pela rede local, tenta o método compatível com navegadores que não liberam navigator.clipboard.
+- Se o navegador bloquear os dois métodos, o sistema exibe o conteúdo em uma caixa selecionável para Ctrl+A e Ctrl+C.
+- A ação de copiar uma ordem individual e copiar todos os serviços usam o mesmo mecanismo.
+
+2. DEMANDAS EXTRAS NO CALENDÁRIO
+- O cartão do calendário passou a mostrar Ordem, NDS, Barramento, Motivo e SI.
+- A lista detalhada da demanda no modal do dia permanece disponível.
+- Os dados são lidos dos campos já existentes na API; não houve alteração no banco.
+
+3. BASE DE DADOS — LEGENDA E COR DA ORDEM
+- O título da faixa de situação foi alterado para “Legenda”.
+- A cor correspondente à situação é aplicada somente ao botão/número da coluna “Ordem de Execução”.
+- Foram removidos os fundos de cor aplicados à linha inteira.
+- O filtro e a coluna de status permanecem disponíveis.
+
+SEGURANÇA E DADOS
+- Nenhuma migração de banco é necessária para este ajuste.
+- O pacote não contém dados/planejamento.db nem arquivos WAL/SHM.
+- Preserve a pasta dados e o banco existente durante a atualização.

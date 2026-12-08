@@ -1,0 +1,19 @@
+ATUALIZAÇÃO — V1.1.44 AJUSTE 6
+
+1. Pare o servidor V1.1.44 com Ctrl+C.
+2. Faça backup de dados\planejamento.db.
+3. Extraia este pacote sobre a pasta atual da V1.1.44, substituindo os arquivos do programa.
+4. Preserve integralmente a pasta dados\ e a pasta secrets\.
+5. Não substitua nem apague secrets\google_sheets_service_account.json.
+6. Execute PREPARAR_INTERFACE.bat no computador servidor.
+7. Inicie INICIAR_SERVIDOR.bat.
+8. Entre como administrador, abra Base de Dados e clique em Buscar e comparar.
+
+O pacote não contém banco de dados nem chave JSON. A credencial encontrada anteriormente deve continuar no mesmo local.
+
+NESTE AJUSTE
+- O Google Sheets é consultado em blocos, em vez de uma única leitura A:Z que pode expirar.
+- O sistema importa os valores calculados/exibidos das fórmulas, nunca o texto das fórmulas.
+- A leitura preserva datas e códigos conforme aparecem na planilha.
+- O botão Buscar e comparar continua sendo somente leitura; nada é gravado até a confirmação explícita.
+- Se um bloco exceder o tempo, o servidor reduz automaticamente o tamanho e tenta novamente.

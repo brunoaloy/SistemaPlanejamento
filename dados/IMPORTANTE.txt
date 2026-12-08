@@ -1,0 +1,11 @@
+BANCO DE DADOS — PACOTE DE TESTES V1.1.44
+
+Este pacote NÃO inclui o banco operacional.
+
+Na primeira execução, o SQLite criará automaticamente dados\planejamento.db vazio.
+
+Para um teste inicial de autenticação, use a base vazia: crie o primeiro administrador localmente e teste o cadastro/aprovação de contas.
+
+Para testar com dados atuais do V1.1.43, faça uma cópia de segurança e COPIE o arquivo dados\planejamento.db da V1.1.43 para a pasta dados desta instalação de TESTE, com os servidores parados. Nunca use o banco original diretamente nem execute esta versão sobre a pasta da instalação em produção.
+
+Mantenha a V1.1.43 e seu banco original intocados até a validação completa da V1.1.44.

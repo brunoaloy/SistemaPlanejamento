@@ -1,0 +1,15 @@
+V1.1.43 — Preparação inicial para acesso compartilhado
+
+1. API relativa no frontend (`/api`), eliminando endereço localhost fixo.
+2. Proxy de desenvolvimento do Vite para a API, evitando CORS durante testes.
+3. Backend ThreadingHTTPServer para processar requisições concorrentes.
+4. Backend atende a interface de produção a partir da pasta dist.
+5. Acesso à interface e API protegido por autenticação HTTP Basic.
+6. Servidor escuta em todas as interfaces de rede; restringir a porta 8765 à rede interna.
+7. Banco SQLite original incluído como cópia-base; não substituir base operacional sem backup e validação.
+
+Limitações:
+- Autenticação compartilhada (um usuário/senha para acesso ao site), sem contas individuais.
+- HTTP sem TLS; não expor à internet nem usar em rede não confiável.
+- Sincronização Google Sheets ainda não implementada.
+- Requer testes de rede, backup e simultaneidade antes de uso operacional.

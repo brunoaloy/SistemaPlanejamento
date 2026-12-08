@@ -1,0 +1,25 @@
+SISTEMA DE PLANEJAMENTO — V1.1.32
+
+1. CADASTRO DE SERVIÇOS — RETORNO DE CAMPO EM MASSA
+- A entrada de retorno agora é apresentada como grade com três colunas: M (Status), N (Motivo) e O (Observação).
+- A grade cria uma linha para cada ordem selecionada.
+- Permite colar diretamente do Excel um intervalo de três colunas e várias linhas (Ctrl+V).
+- A prévia continua associando cada linha à ordem correspondente, na sequência exibida.
+- A validação de status, a confirmação antes de gravar e o histórico de retornos foram mantidos.
+
+2. MODO PLANILHA — BASE DE DADOS E CADASTRO DE SERVIÇOS
+- A seleção de células impede a seleção acidental de texto.
+- Ctrl+clique adiciona/remove uma célula da seleção.
+- Shift+clique seleciona o intervalo entre a célula âncora e a célula clicada.
+- Clique e arraste seleciona um intervalo.
+- O clique isolado no botão da Ordem de Execução continua abrindo o detalhe da ordem.
+- A seleção continua destinada à cópia; não habilita edição direta.
+
+3. BASE DE DADOS
+- Removido o título secundário “Base de dados local” e seu subtítulo explicativo.
+- Os botões “Adicionar / editar em massa”, “Excel completo” e “Excel filtrado” foram posicionados ao lado do indicador “Registros originais”.
+
+4. PRESERVAÇÃO
+- Backend e estrutura SQLite mantidos.
+- Banco de dados incluído sem migração ou alteração de esquema nesta versão.
+- SIPROG não foi alterado nesta etapa.

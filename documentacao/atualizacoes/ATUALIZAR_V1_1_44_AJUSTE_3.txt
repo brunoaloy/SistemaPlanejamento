@@ -1,0 +1,20 @@
+ATUALIZAÇÃO V1.1.44 — AJUSTE 3
+
+ANTES DE COMEÇAR
+1. No computador servidor, pare a V1.1.44 com Ctrl+C.
+2. Faça uma cópia de segurança de dados\planejamento.db.
+3. Extraia este ZIP sobre a pasta atual da V1.1.44 e aceite substituir os arquivos do programa.
+4. NÃO apague nem substitua a pasta dados ou o arquivo planejamento.db. Este pacote não contém banco.
+5. Execute PREPARAR_INTERFACE.bat e aguarde a mensagem de compilação concluída.
+6. Execute INICIAR_SERVIDOR.bat.
+
+TESTES RECOMENDADOS
+A) Em um computador colega, abra um dia com serviços e clique em “Copiar todos para WhatsApp”. Se a cópia automática for bloqueada, use a caixa de texto exibida: clique nela, pressione Ctrl+A e Ctrl+C.
+B) Abra uma célula com demanda extra no calendário. O cartão deve exibir Ordem, NDS, Barramento, Motivo e SI.
+C) Abra Base de Dados. A faixa deve começar com “Legenda”. Na tabela, somente a célula/número da coluna “Ordem de Execução” deve receber a cor da situação; o restante da linha deve permanecer sem fundo de status.
+
+IMPORTANTE
+- A V1.1.43 na porta 8765 não é alterada.
+- A V1.1.44 permanece na porta 8766.
+- Nenhuma migração de banco é necessária neste ajuste visual/de interface.
+- Se PREPARAR_INTERFACE.bat solicitar npm ci, permita que as dependências sejam instaladas e só então execute novamente a preparação.

@@ -1,0 +1,5 @@
+V1.1.15 — Ajuste final da legenda do calendário
+- Serviço agendado: quadrado verde vivo preenchido (#24ff14), sem borda.
+- Sem retorno após o dia programado: quadrado laranja preenchido (#f97316), sem borda.
+- Sem agendamento: quadrado branco com contorno cinza claro.
+- Indisponibilidade: quadrado vermelho preenchido (#ff0000), sem borda.

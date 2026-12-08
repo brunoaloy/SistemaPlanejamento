@@ -1,0 +1,12 @@
+V1.1.25 — FILTROS, BLOQUEIOS DE PROGRAMAÇÃO E ROTA
+
+1. Menus de filtros da Base de Dados: rolagem interna protegida contra rolagem acidental da página; clique fora fecha o menu; botão OK / Pesquisar aplica a seleção.
+2. Selecionar todos respeita o texto digitado e adiciona somente as opções atualmente encontradas, preservando as seleções anteriores.
+3. Cadastro de serviços: filtros por equipe, data, status e origem agora permitem digitação, seleção múltipla, selecionar todos os resultados encontrados e confirmação por OK.
+4. Demandas Extras: o filtro de Localidade agora permite digitar para localizar a cidade.
+5. Lançamento de serviços: Executado retorna “Já finalizada”; agendamento ainda sem retorno retorna “Já programada”; ordem com retorno Não executado/Reprogramar ou primeira inserção retorna “Encontrada e disponível”.
+6. A regra de bloqueio é validada no backend tanto no lançamento individual quanto no lançamento em massa, evitando depender somente da interface.
+7. Calendário: controles de rota substituídos por campo numérico de posição e botão Mudar; a sequência é atualizada na tela e continua sendo gravada pelo botão Salvar ordem da rota.
+8. Banco SQLite preservado e consolidado em um único arquivo; nenhum registro foi excluído ou recriado.
+
+Validação técnica: backend Python compilado com py_compile; lógica de elegibilidade testada em banco temporário (nova ordem, programada sem retorno, retorno Não executado e retorno Executado); TSX transpila sem erros de sintaxe. A instalação npm/build Vite não foi concluída neste ambiente por indisponibilidade de download de dependências.

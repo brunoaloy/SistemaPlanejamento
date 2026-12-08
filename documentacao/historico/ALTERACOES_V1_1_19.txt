@@ -1,0 +1,9 @@
+V1.1.19 — Demandas Extras
+
+1. Pesquisa textual e filtros por localidade, equipe, status e mês.
+2. Exportação Excel da lista filtrada (ou completa quando nenhum filtro estiver ativo).
+3. Alteração em massa por Ocorrência + mês; resultados apresentados em lista para definir equipe e data de conclusão por registro.
+4. Demandas Extras entram na cópia para WhatsApp do dia, junto com os serviços.
+5. Cartão do calendário com borda externa azul forte.
+
+Banco SQLite preservado. Nenhuma migração de banco necessária.

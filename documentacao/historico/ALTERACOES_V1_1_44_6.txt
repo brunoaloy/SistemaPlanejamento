@@ -1,0 +1,19 @@
+SISTEMA DE PLANEJAMENTO — V1.1.44 AJUSTE 6
+GOOGLE SHEETS: IMPORTAÇÃO DE VALORES CALCULADOS E LEITURA EM BLOCOS
+
+- Importa valores calculados/exibidos, nunca expressões de fórmulas.
+- Usa FORMATTED_VALUE para preservar valores apresentados, datas e códigos conforme a formatação das células.
+- Divide a leitura A:Z em blocos de até 1.000 linhas com conexão HTTP reutilizada.
+- Em timeout, reduz automaticamente o bloco (até 125 linhas) e tenta novamente.
+- Mantém os números físicos das linhas para a prévia de importação.
+- Mantém o mapeamento oficial do Ajuste 5, a confirmação manual e todas as proteções da sincronização.
+- Nenhum dado é gravado durante Buscar e comparar.
+
+VALIDAÇÃO REAL
+- Sintaxe Python compilada.
+- Teste simulado de leitura com 1.200 linhas em dois blocos.
+- Confirmado FORMATTED_VALUE em todas as consultas.
+- Confirmada preservação dos números das linhas e mapeamento dos resultados calculados.
+- Teste simulado de redução de bloco após timeout.
+- Acesso real à planilha corporativa ainda precisa ser validado no servidor do usuário.
+- Build Vite completo não foi executado neste ambiente; executar PREPARAR_INTERFACE.bat no Windows.

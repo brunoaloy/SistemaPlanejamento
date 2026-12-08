@@ -1,0 +1,21 @@
+SISTEMA DE PLANEJAMENTO — V1.1.34
+
+1) Retorno de campo em massa (Cadastro de Serviços)
+- Grade de três colunas M (Status), N (Motivo) e O (Observação).
+- Colagem direta de intervalos TSV copiados do Excel, iniciando na célula selecionada.
+- Preserva espaços, células vazias e a ordem das linhas copiadas.
+- Mantém prévia, validação dos status e confirmação antes de gravar.
+- Navegação por Tab/Shift+Tab e Enter entre células.
+
+2) Cadastro de Serviços
+- A linha não abre mais o cadastro ao clicar em qualquer célula.
+- Somente o clique isolado no número da Ordem de Serviço (coluna D) abre o cadastro.
+- Seleção por checkbox e seleção de células com Ctrl/Shift/arraste permanecem disponíveis.
+
+3) Base de Dados
+- Sem alterações nesta versão.
+
+4) SIPROG
+- Sem alterações nesta versão.
+
+Banco SQLite e estrutura do backend preservados.

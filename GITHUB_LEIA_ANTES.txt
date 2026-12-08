@@ -1,0 +1,18 @@
+PACOTE PREPARADO PARA GITHUB — SISTEMA DE PLANEJAMENTO V1.1.44
+
+Este ZIP contém código-fonte e documentação. Foram removidos do pacote: banco SQLite operacional, backups, chave da Conta de Serviço Google, node_modules e build gerado.
+
+IMPORTANTE
+- Publique como repositório Private.
+- NÃO adicione a pasta secrets nem arquivos JSON de credenciais.
+- NÃO adicione dados/planejamento.db, arquivos -wal/-shm ou backups.
+- O .gitignore foi reforçado para bloquear esses itens.
+- O ID privado da planilha não foi mantido como padrão no código; configure a origem pelo painel administrativo após instalar sua credencial local.
+
+INICIALIZAÇÃO
+1. Instale Python 3 e Node.js LTS.
+2. Execute PREPARAR_INTERFACE.bat.
+3. Configure a credencial Google somente no computador servidor, em secrets/google_sheets_service_account.json.
+4. Execute INICIAR_SERVIDOR.bat.
+
+Veja README.md para instruções completas.

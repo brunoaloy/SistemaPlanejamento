@@ -1,0 +1,5 @@
+V1.1.16 — Indisponibilidade e serviços na mesma célula
+- Indisponibilidade tem prioridade visual na célula do calendário.
+- Indicador informa quantos serviços existem no dia, se houver.
+- Clique abre a visão do dia com indisponibilidades e serviços juntos.
+- Ações de rota e cópia para WhatsApp permanecem disponíveis quando há serviços.

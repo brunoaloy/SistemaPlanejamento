@@ -1,0 +1,2 @@
+V1.1.11 — Verde conforme referência enviada
+Célula de dia com agendamento e todos os retornos registrados: preenchimento verde #64F87E e contorno verde vivo #00FF2A. Cartão azul preservado. Regra laranja para retorno pendente e branco para dia sem agendamento mantidas.

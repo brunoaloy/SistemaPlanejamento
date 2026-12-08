@@ -1,0 +1,8 @@
+V1.1.40 — Retorno de campo em massa
+
+- Substituídas as células contentEditable por campos de texto nativos e controlados pelo React.
+- Digitação da esquerda para a direita, com suporte normal a espaços, acentos e texto livre.
+- Colagem TSV do Excel distribuída a partir da célula selecionada, preenchendo as colunas M, N e O e as linhas seguintes.
+- Navegação por Enter/Tab e setas entre células.
+- Mantidas as regras de validação de status e a confirmação antes de gravar.
+- Alterações restritas ao Retorno de campo em massa do menu Cadastro de Serviços. SIPROG não foi alterado.

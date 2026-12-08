@@ -1,0 +1,6 @@
+V1.1.26 — Ajustes solicitados
+
+1. Filtro da Base de Dados agora abre com uma camada transparente prioritária: impede rolagem e cliques no fundo. A rolagem permanece no menu; clicar fora fecha o filtro.
+2. Demandas Extras: placeholders dos filtros simplificados para Localidade, Equipe, Status e Mês.
+
+Demais funcionalidades da V1.1.25 preservadas. Banco SQLite não incluído no pacote.

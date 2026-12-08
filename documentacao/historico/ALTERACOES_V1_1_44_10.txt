@@ -1,0 +1,12 @@
+V1.1.44 - AJUSTE 10
+
+- Removida da tela de integração a explicação textual do mapeamento fixo da origem.
+- A coluna K, anteriormente apresentada como DESCRIÇÃO DA AÇÃO P/ DEF, passa a ser TEXTO ADICIONAL DEFEITO.
+- A coluna L (SITE na origem), anteriormente LOCALIZAÇÃO, passa a ser DESCRIÇÃO DA AÇÃO P/ DEF. O filtro LOCALIZAÇÃO deixa de existir.
+- A coluna M (GPS) passa a ser GEO ANTIGO.
+- Criado o campo GEO NOVO imediatamente ao lado de GEO ANTIGO, editável diretamente na Base de Dados.
+- GEO NOVO deixa de ser derivado de BARRAMENTO; os dois campos são independentes.
+- Alterações de GEO NOVO são registradas em service_edit_history com usuário e horário e aparecem no histórico da ordem.
+- A consulta do Cadastro de Serviços e do Calendário passa a retornar GEO ANTIGO e GEO NOVO dos campos corretos.
+- Compatibilidade retroativa: registros existentes são apresentados com os novos rótulos sem perder os valores originais.
+- A importação Google Sheets usa os novos nomes de campos mantendo as posições oficiais A:Z; campo GEO NOVO não vem da planilha e não apaga valores já editados quando a origem está vazia.

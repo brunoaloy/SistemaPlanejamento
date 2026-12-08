@@ -1,0 +1,51 @@
+V1.1.44 - AJUSTE 12
+BASE DE DADOS + SERVICOS EXECUTADOS
+
+OBJETIVO
+Separar visualmente as ordens por situacao operacional, sem mover ou apagar os registros do SQLite.
+
+REGRA
+- Cada Ordem de Execucao representa um defeito individual, conforme regra operacional definida.
+- Quando o retorno atual da ordem for "Executado", ela deixa de aparecer na pagina "Base de Dados" e passa a aparecer em "Servicos Executados".
+- Quando o retorno vigente for corrigido para "Nao executado" ou "Reprogramar", a ordem volta para "Base de Dados".
+- A separacao e feita por consulta; o registro original permanece na tabela services.
+- Cadastro de Servicos, Calendario e historico de retornos permanecem intactos.
+
+NOVA PAGINA: SERVICOS EXECUTADOS
+- Incluida no menu lateral e tambem como aba de navegacao junto da Base de Dados.
+- Exibe somente ordens cujo retorno vigente esta como Executado.
+- Mostra equipe responsavel, data da execucao, responsavel pelo retorno e data/hora do retorno.
+- Permite pesquisar, filtrar e exportar a relacao para Excel.
+- A integracao Google Sheets permanece na pagina Base de Dados.
+
+BASE DE DADOS
+- Passa a exibir somente ordens ainda nao executadas.
+- Ordens executadas nao sao apagadas nem excluidas; apenas deixam a listagem principal.
+- A exclusao administrativa excepcional da Base continua independente e preserva Calendario/Cadastro de Servicos.
+
+IMPLEMENTACAO TECNICA
+- A tabela-resumo service_returns e utilizada para separar as duas consultas de forma eficiente.
+- Incluido indice por status e ordem.
+- Na primeira inicializacao desta versao, o resumo e reconstruido uma unica vez a partir de service_return_history para compatibilidade com historicos antigos.
+- Endpoints de contagem, listagem, filtros e exportacao aceitam view=base ou view=executed.
+
+ATUALIZACAO
+1. Parar o servidor com Ctrl+C.
+2. Fazer copia de seguranca de dados/planejamento.db.
+3. Extrair o pacote Ajuste 12 sobre a pasta atual da V1.1.44.
+4. Preservar integralmente as pastas dados e secrets.
+5. Executar PREPARAR_INTERFACE.bat.
+6. Iniciar novamente com INICIAR_SERVIDOR.bat.
+
+NAO substituir o banco de dados. A migracao de compatibilidade e executada automaticamente na inicializacao.
+
+TESTES EXECUTADOS
+- Backend: ordem pendente aparece na Base e nao na pagina Executados.
+- Backend: ao registrar retorno Executado, ordem passa a aparecer em Servicos Executados.
+- Backend: ao corrigir o retorno para Nao executado, ordem volta para Base.
+- Contadores, filtros por visualizacao e metadados de execucao verificados em SQLite de teste.
+- Sintaxe Python compilada com sucesso.
+- Sintaxe TSX verificada por transpile TypeScript.
+
+OBSERVACAO
+Os testes foram executados em banco temporario de integracao; a validacao final deve ocorrer com a copia de seguranca do banco operacional no computador servidor. A compilacao Vite final e executada localmente pelo PREPARAR_INTERFACE.bat.

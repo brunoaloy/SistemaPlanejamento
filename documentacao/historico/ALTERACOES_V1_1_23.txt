@@ -1,0 +1,7 @@
+V1.1.23
+- Menu Elisandro para gerar a relação semanal do supervisor.
+- Consulta por semana ISO (segunda a domingo), sincronizada com o período do calendário.
+- Cruzamento de agendamentos com a Base de Dados pela Ordem de Serviço.
+- Tabela e exportação Excel com as 12 colunas e a ordem solicitada.
+- Cópia tabulada para colar diretamente no Excel.
+- Número/ano da semana exibido no calendário.

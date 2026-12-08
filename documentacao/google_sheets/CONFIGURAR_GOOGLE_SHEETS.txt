@@ -1,0 +1,46 @@
+INTEGRACAO GOOGLE SHEETS — V1.1.44
+
+ORIGEM PRECONFIGURADA
+Planilha: configure o link da planilha autorizada no painel administrativo do sistema.
+GID: informe o identificador da aba de origem.
+
+CONFIGURACAO SEGURA (NO COMPUTADOR SERVIDOR)
+1. Abra o [Google Cloud Console](https://console.cloud.google.com/) com uma conta corporativa autorizada.
+2. Crie ou selecione um projeto e habilite a [Google Sheets API](https://console.cloud.google.com/apis/library/sheets.googleapis.com).
+3. Em IAM e administrador > Contas de serviço, crie uma Conta de Serviço e gere uma chave JSON. Consulte também a [documentação oficial de credenciais](https://developers.google.com/workspace/guides/create-credentials) e de [chaves de Conta de Serviço](https://docs.cloud.google.com/iam/docs/keys-create-delete).
+4. Copie o arquivo JSON para a pasta secrets, na raiz deste projeto, com o nome exato:
+   secrets\google_sheets_service_account.json
+5. No JSON, localize o campo client_email.
+6. Compartilhe a planilha que será usada como origem com esse e-mail, somente como Leitor. Nao publique a planilha na web.
+7. Execute INSTALAR_DEPENDENCIAS_GOOGLE.bat no servidor.
+8. Reinicie o servidor. Entre no sistema com perfil Administrador > Base de Dados.
+9. Confira o link e o GID 0 e clique em Buscar e comparar.
+
+SEGURANCA
+- O JSON contém uma chave privada. Nunca envie pelo chat, e-mail aberto, GitHub ou pasta compartilhada.
+- O diretório secrets/ já está listado no .gitignore.
+- A integração usa escopo somente de leitura do Google Sheets.
+- As ações de sincronização são manuais; nada é importado sem clicar em Confirmar sincronização.
+- Novas ordens são adicionadas; dados diferentes exigem aprovação; dados iguais são ignorados.
+- Células vazias na planilha não limpam valores existentes.
+- Ordens ausentes na planilha nunca são apagadas do sistema.
+- A prévia expira após 45 minutos e fica vinculada à conta de administrador que a criou.
+
+ESTRUTURA DA ABA
+- A primeira linha deve conter os cabeçalhos das colunas.
+- Deve existir a coluna ORDEM DE EXECUÇÃO.
+- Cabeçalhos repetidos ou vazios são recusados.
+- A importação usa o mapeamento fixo por posição descrito abaixo.
+
+
+MAPEAMENTO FIXO DA ORIGEM (V1.1.44 AJUSTE 5)
+A importação usa as colunas A:Z por posição. A primeira linha deve ser cabeçalho e a coluna C precisa identificar ORDEM DE EXECUÇÃO.
+A PACOTE/MÊS; B INDEXAÇÃO; C ORDEM DE EXECUÇÃO; D ORDEM DE INSPEÇÃO; E NOTA DA ORDEM; F DATA INSPEÇÃO; G PRIO DEF; H CLASSE DO ALVO; I AL; J N° COMP INSPEÇÃO; K DESCRIÇÃO DA AÇÃO P/ DEF; L SITE (normalizado como LOCALIZAÇÃO); M GPS; N QTD_DEF; O EQUIPE APONTAMENTO INSPETOR; P EQUIPE PEP; Q ROTA; R QTD UPS; T OBSERVAÇÕES; U LATITUDE DEFEITO; V LONGITUDE DEFEITO; W BARRAMENTO; X CONJUNTO; Z ORIGEM.
+Colunas S e Y são ignoradas. TIPO ACESSO deixou de ser importado. QTD UPS substitui STATUS EXECUÇÃO.
+
+LEITURA DOS VALORES (INCLUSIVE CÉLULAS COM FÓRMULAS)
+- O sistema importa somente valores calculados/exibidos na planilha; não baixa nem armazena expressões de fórmula.
+- A consulta usa valueRenderOption=FORMATTED_VALUE. Exemplo: se uma célula contém =PROCV(...), o sistema recebe o resultado exibido, não o texto =PROCV(...).
+- A leitura é feita em blocos de até 1.000 linhas para evitar uma única resposta muito grande. Se um bloco exceder o tempo, o sistema reduz automaticamente o tamanho dos blocos e tenta novamente.
+- A leitura respeita a posição original da linha na planilha para que a prévia indique a linha correta.
+- A aba deve ter até 100.000 linhas configuradas. Remova linhas vazias/formatações excedentes se ultrapassar esse limite.

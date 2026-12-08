@@ -1,0 +1,8 @@
+V1.1.44 — AJUSTE 7 — ESPELHO DE VALORES DO GOOGLE SHEETS
+- Adicionado script Apps Script ATUALIZAR_EXPORTACAO_SISTEMA.gs para gerar/atualizar a aba EXPORT_SISTEMA.
+- O espelho usa getDisplayValues e grava conteúdo estático via setValues, sem transportar fórmulas.
+- Copia somente as colunas utilizadas (A:R, T:X e Z), mantendo as posições A:Z; S e Y permanecem vazias.
+- Identifica a última linha com valores exibidos e ignora fórmulas que retornem vazio no final da aba original.
+- Mantém a aba oficial intacta e utiliza o GID da nova aba no painel de integração já existente.
+- Incluídas instruções de configuração em CRIAR_ABA_ESPELHO_GOOGLE_SHEETS.txt.
+- Nenhum banco de dados, segredo ou credencial foi incluído no pacote.

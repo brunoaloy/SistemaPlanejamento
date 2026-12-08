@@ -1,0 +1,26 @@
+ORGANIZACAO DA PASTA - V1.1.44
+
+Os arquivos de execução permanecem na raiz para que os atalhos .bat e o npm funcionem sem ajustes.
+
+Pastas principais:
+- backend\ : servidor Python e interface compilada (dist).
+- src\ : código-fonte da interface.
+- dados\ : banco SQLite e backups. Não substituir ao atualizar.
+- secrets\ : credencial privada Google. Nunca enviar ao GitHub ou compartilhar.
+- documentacao\historico\ : arquivos ALTERACOES_V*.txt.
+- documentacao\atualizacoes\ : instruções ATUALIZAR_V*.txt.
+- documentacao\google_sheets\ : instruções da integração Google.
+- documentacao\testes\ : roteiro de testes.
+- integracoes\google_sheets\ : arquivos-fonte Apps Script (.gs).
+- ferramentas\ : utilitários locais, incluindo zerar_dados_teste.py.
+
+Na raiz ficam somente arquivos necessários para iniciar, preparar e configurar o projeto.
+
+RESETAR DADOS PARA TESTES
+1. Pare o servidor com Ctrl+C.
+2. Dê duplo clique em ZERAR_DADOS_TESTE.bat.
+3. Leia o resumo e digite exatamente ZERAR DADOS OPERACIONAIS.
+4. Um backup com data/hora será criado em dados\backups antes da limpeza.
+5. Após a confirmação, inicie novamente com INICIAR_SERVIDOR.bat.
+
+A limpeza preserva app_users, equipes, localidades de referência, configurações do Google Sheets e o arquivo JSON em secrets. Apaga ordens/importações, programações e históricos, retornos, exclusões da Base, edições, indisponibilidades e demandas extras. Todas as sessões são encerradas; cada pessoa deverá entrar novamente.

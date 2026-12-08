@@ -1,0 +1,8 @@
+V1.1.22
+- Alteração em massa de Demandas Extras: agora permite alterar Status em cada linha, individualmente.
+- Incluída opção para aplicar um Status a todos os registros selecionados, além de equipe e data.
+- A gravação em massa envia o registro completo ao endpoint de atualização existente.
+- A gravação não exige equipe e data novamente para permitir corrigir apenas o Status de registros já cadastrados.
+- Proteção contra saída acidental em Demandas Extras, Indisponibilidades, Cadastro de serviços e janela de organização do Calendário: se houver edição pendente, o fechamento pelo fundo, X ou Cancelar solicita confirmação.
+- A confirmação informa que existem alterações não salvas e permite continuar editando ou sair sem salvar.
+- Atualizada a identificação da versão para V1.1.22.

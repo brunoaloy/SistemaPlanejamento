@@ -1,0 +1,30 @@
+SISTEMA DE PLANEJAMENTO — V1.1.44 AJUSTE 4
+INTEGRACAO GOOGLE SHEETS
+
+ATUALIZACAO SEM PERDER DADOS
+1. Pare o servidor V1.1.44 com Ctrl+C.
+2. Faça uma cópia de segurança de dados\planejamento.db.
+3. Extraia o pacote Ajuste 4 sobre a pasta atual da V1.1.44, substituindo os arquivos do programa.
+4. Preserve a pasta dados\ e, se já existir, a pasta secrets\. O ZIP não contém banco nem chave Google.
+5. Execute PREPARAR_INTERFACE.bat para compilar a interface.
+6. Execute INSTALAR_DEPENDENCIAS_GOOGLE.bat uma única vez no computador servidor.
+7. Siga CONFIGURAR_GOOGLE_SHEETS.txt para criar e instalar a Conta de Serviço e compartilhar a planilha como Leitor.
+8. Inicie o servidor e entre com uma conta Administrador. Abra Base de Dados.
+9. Confira o link e GID 0 já preenchidos, clique em Salvar origem e depois em Buscar e comparar.
+10. Revise a prévia. Novas ordens entram automaticamente ao confirmar; atualizações existentes precisam ser aprovadas; iguais, duplicadas e inválidas são ignoradas.
+
+REGRAS DE PRESERVACAO
+- Nunca substitua dados\planejamento.db pelo conteúdo de outro pacote.
+- Nunca envie secrets\google_sheets_service_account.json para o GitHub, chat ou terceiros.
+- Não torne a planilha pública. Compartilhe-a somente com a Conta de Serviço como Leitor.
+- Células vazias não apagam informações da base.
+- Registros que não aparecem na planilha não são apagados.
+- A prévia fica válida por 45 minutos e é vinculada ao administrador que a iniciou.
+- Se qualquer registro mudar no sistema depois da prévia, a confirmação é bloqueada e será preciso consultar novamente.
+
+VALIDACAO DESTA ENTREGA
+- Backend: sintaxe Python validada.
+- Integração: rotas de configuração, prévia e confirmação testadas com resposta Google simulada, incluindo inclusão, atualização aprovada, dados iguais, duplicidade, linha inválida, preservação de células vazias e histórico de edição.
+- Acesso de administrador: rotas Google exigem perfil admin no servidor.
+- Google Sheets real: pendente de credencial e compartilhamento da planilha com a Conta de Serviço.
+- Build Vite: não executado neste ambiente por ausência das dependências npm em cache; executar PREPARAR_INTERFACE.bat no Windows.

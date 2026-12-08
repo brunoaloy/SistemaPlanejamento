@@ -1,0 +1,7 @@
+V1.1.9 — Alerta visual de retorno pendente
+Verde: dia com agendamento e retorno registrado para todos os serviços daquele dia.
+Laranja: dia passado com pelo menos um agendamento sem retorno de campo vinculado àquele agendamento.
+Branco: dia sem agendamento.
+O cartão azul do serviço permanece igual; somente o fundo/contorno da célula muda.
+A avaliação é individual por agendamento/data. Um retorno em outro dia da mesma OS não remove o alerta do dia sem retorno.
+Hoje e datas futuras não ficam laranja.

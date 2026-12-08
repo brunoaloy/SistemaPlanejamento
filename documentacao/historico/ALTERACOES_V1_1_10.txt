@@ -1,0 +1,2 @@
+V1.1.10 — Verde mais vivo no calendário
+A célula de dia com agendamentos e todos os retornos registrados agora usa verde mais visível (#C9F0D3), com borda verde (#8ED5A2). O cartão azul permanece inalterado. A regra de alerta laranja e células brancas permanece igual.

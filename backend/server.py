@@ -1,0 +1,1443 @@
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import urlparse, parse_qs, unquote, quote
+import mimetypes, os, secrets, hashlib, hmac, threading
+from http.cookies import SimpleCookie
+from pathlib import Path
+import sqlite3, json, datetime, re, unicodedata
+
+BASE=Path(__file__).resolve().parent
+DATA_DIR=BASE.parent/'dados'; DATA_DIR.mkdir(exist_ok=True)
+ADMIN_ONLY_FLAG=DATA_DIR/'somente_administradores.flag'
+ADMIN_ONLY_MESSAGE='Acesso temporariamente restrito aos administradores.'
+DB=DATA_DIR/'planejamento.db'; HOST,PORT='0.0.0.0',8766
+WEB_DIR=BASE/'dist'
+GOOGLE_SERVICE_ACCOUNT_FILE=BASE.parent/'secrets'/'google_sheets_service_account.json'
+DEFAULT_GOOGLE_SHEET_ID=''  # Configure a planilha pelo painel administrativo
+DEFAULT_GOOGLE_SHEET_GID='0'
+# Mapeamento oficial por posição fixa da planilha (A:Z). A coluna L, chamada
+# SITE na origem, é apresentada no sistema como DESCRIÇÃO DA AÇÃO P/ DEF.
+# GEO NOVO é um campo interno editável; S e Y são ignoradas.
+GOOGLE_SHEET_COLUMN_MAP=(
+ (0,'Pacote_Mês'),                 # A - PACOTE/MÊS
+ (1,'INDEXAÇÃO'),                 # B
+ (2,'ORDEM DE EXECUÇÃO'),         # C
+ (3,'ORDEM DE INSPEÇÃO'),         # D
+ (4,'NOTA DA ORDEM'),             # E
+ (5,'DATA INSPEÇÃO'),             # F
+ (6,'PRIO DEF'),                  # G
+ (7,'CLASSE DO ALVO'),            # H
+ (8,'AL'),                        # I
+ (9,'Nº COMP INSPEÇÃO'),          # J
+ (10,'TEXTO ADICIONAL DEFEITO'),   # K
+ (11,'DESCRIÇÃO DA AÇÃO P/ DEF'), # L - SITE, passa a ser descrição da ação
+ (12,'GEO ANTIGO'),                # M - GPS
+ (13,'qtd_def'),                  # N - QTD_DEF (compatibilidade interna)
+ (14,'EQUIPE APONTAMENTO INSPETOR'), # O
+ (15,'EQUIPE PEP'),               # P
+ (16,'ROTA'),                     # Q
+ (17,'QTD UPS'),                  # R - substitui STATUS EXECUÇÃO
+ (19,'OBSERVAÇÕES'),              # T
+ (20,'LATITUDE DEFEITO'),         # U
+ (21,'LONGITUDE DEFEITO'),        # V
+ (22,'BARRAMENTO'),               # W
+ (23,'CONJUNTO'),                 # X
+ (25,'ORIGEM'),                   # Z
+)
+GOOGLE_SHEET_PUBLIC_HEADERS=[field for _,field in GOOGLE_SHEET_COLUMN_MAP]
+# Campo interno editável no sistema; não vem da planilha de origem.
+GOOGLE_SHEET_PUBLIC_HEADERS.insert(GOOGLE_SHEET_PUBLIC_HEADERS.index('GEO ANTIGO')+1,'GEO NOVO')
+_google_previews={}
+_google_previews_lock=threading.Lock()
+SESSION_HOURS=12
+PASSWORD_ITERATIONS=310000
+_request_context=threading.local()
+PRIMARY_TEAMS=['RS-OSO-P001M','RS-OSO-P002M','RS-OSO-P005M','RS-OSO-P006M','RS-OSO-V002M','RS-OSO-V003M','RS-OSO-T001M','RS-OSO-T002M','RS-OSO-O001M','RS-OSO-O002M','RS-OSO-O003M','RS-OSO-O004M']
+SPECIAL_TEAMS=['Viabilizador','Emergencial']
+
+def connect():
+ c=sqlite3.connect(DB); c.row_factory=sqlite3.Row; c.execute('PRAGMA foreign_keys=ON'); c.execute('PRAGMA journal_mode=WAL'); return c
+
+def init_db():
+ with connect() as c:
+  c.executescript('''
+  CREATE TABLE IF NOT EXISTS import_batches(id INTEGER PRIMARY KEY AUTOINCREMENT,file_name TEXT NOT NULL,sheet_name TEXT,total_rows INTEGER NOT NULL,created_at TEXT NOT NULL,imported_by TEXT NOT NULL DEFAULT 'Registro anterior');
+  CREATE TABLE IF NOT EXISTS service_plan_links(id INTEGER PRIMARY KEY AUTOINCREMENT,execution_order TEXT NOT NULL,package_month TEXT NOT NULL,created_at TEXT NOT NULL,UNIQUE(execution_order,package_month));
+  CREATE TABLE IF NOT EXISTS service_edit_history(id INTEGER PRIMARY KEY AUTOINCREMENT,execution_order TEXT NOT NULL,old_payload TEXT NOT NULL,new_payload TEXT NOT NULL,changed_by TEXT NOT NULL,changed_at TEXT NOT NULL,change_type TEXT NOT NULL);
+  CREATE TABLE IF NOT EXISTS services(id INTEGER PRIMARY KEY AUTOINCREMENT,batch_id INTEGER NOT NULL REFERENCES import_batches(id),source_row INTEGER NOT NULL,source_payload TEXT NOT NULL,execution_order TEXT,inspection_order TEXT,indexing TEXT,inspection_date TEXT,busbar TEXT,district TEXT,execution_status TEXT,executed_status TEXT,imported_at TEXT NOT NULL,UNIQUE(batch_id,source_row));
+  CREATE INDEX IF NOT EXISTS idx_services_execution ON services(execution_order);
+  CREATE TABLE IF NOT EXISTS teams(id INTEGER PRIMARY KEY AUTOINCREMENT,code TEXT NOT NULL UNIQUE,name TEXT NOT NULL,category TEXT NOT NULL DEFAULT 'retorno',active INTEGER NOT NULL DEFAULT 1,created_by TEXT NOT NULL DEFAULT 'Registro anterior',updated_by TEXT NOT NULL DEFAULT 'Registro anterior');
+  CREATE TABLE IF NOT EXISTS program_services(id INTEGER PRIMARY KEY AUTOINCREMENT,execution_order TEXT NOT NULL,origin TEXT NOT NULL DEFAULT 'PLANO DE MANUTENÇÃO',team_code TEXT NOT NULL DEFAULT '',scheduled_date TEXT NOT NULL DEFAULT '',authorization TEXT NOT NULL DEFAULT '',status TEXT NOT NULL DEFAULT '',reason TEXT NOT NULL DEFAULT '',observation TEXT NOT NULL DEFAULT '',created_at TEXT NOT NULL,updated_at TEXT NOT NULL,sequence_no INTEGER NOT NULL DEFAULT 0);
+  CREATE TABLE IF NOT EXISTS schedule_history(id INTEGER PRIMARY KEY AUTOINCREMENT,program_service_id INTEGER NOT NULL REFERENCES program_services(id),team_code TEXT NOT NULL,scheduled_date TEXT NOT NULL,created_at TEXT NOT NULL);
+  CREATE TABLE IF NOT EXISTS service_returns(id INTEGER PRIMARY KEY AUTOINCREMENT,execution_order TEXT NOT NULL UNIQUE,status TEXT NOT NULL,reason TEXT NOT NULL DEFAULT '',observation TEXT NOT NULL DEFAULT '',changed_by TEXT NOT NULL,changed_at TEXT NOT NULL);
+  CREATE INDEX IF NOT EXISTS idx_service_returns_status ON service_returns(status,execution_order);
+  CREATE TABLE IF NOT EXISTS service_return_history(id INTEGER PRIMARY KEY AUTOINCREMENT,execution_order TEXT NOT NULL,status TEXT NOT NULL,reason TEXT NOT NULL DEFAULT '',observation TEXT NOT NULL DEFAULT '',changed_by TEXT NOT NULL,changed_at TEXT NOT NULL);
+  CREATE TABLE IF NOT EXISTS service_base_exclusions(id INTEGER PRIMARY KEY AUTOINCREMENT,execution_order TEXT NOT NULL UNIQUE,excluded_by TEXT NOT NULL,excluded_at TEXT NOT NULL,reason TEXT NOT NULL DEFAULT 'Exclusão administrativa da Base de Dados');
+  CREATE INDEX IF NOT EXISTS idx_service_base_exclusions_order ON service_base_exclusions(execution_order);
+  CREATE TABLE IF NOT EXISTS unavailabilities(id INTEGER PRIMARY KEY AUTOINCREMENT,group_id TEXT NOT NULL,start_date TEXT NOT NULL,end_date TEXT NOT NULL,team_code TEXT NOT NULL,type TEXT NOT NULL,description TEXT NOT NULL,observation TEXT NOT NULL DEFAULT '',created_by TEXT NOT NULL,created_at TEXT NOT NULL);
+  CREATE INDEX IF NOT EXISTS idx_return_order ON service_return_history(execution_order);
+  CREATE TABLE IF NOT EXISTS extra_demand_cities(id INTEGER PRIMARY KEY AUTOINCREMENT,name TEXT NOT NULL UNIQUE);
+  CREATE TABLE IF NOT EXISTS extra_demands(
+   id INTEGER PRIMARY KEY AUTOINCREMENT, locality TEXT NOT NULL DEFAULT '', occurrence TEXT NOT NULL DEFAULT '',
+   nds TEXT NOT NULL DEFAULT '', team_code TEXT NOT NULL DEFAULT '', completion_date TEXT NOT NULL DEFAULT '',
+   execution_order TEXT NOT NULL DEFAULT '', al TEXT NOT NULL DEFAULT '', component_no TEXT NOT NULL DEFAULT '',
+   busbar TEXT NOT NULL DEFAULT '', anomaly_description TEXT NOT NULL DEFAULT '', defect_qty TEXT NOT NULL DEFAULT '',
+   si TEXT NOT NULL DEFAULT '', reason_observation TEXT NOT NULL DEFAULT 'ACIONAMENTO EMERGENCIAL',
+   status TEXT NOT NULL DEFAULT 'Pendente', month TEXT NOT NULL DEFAULT '',
+   created_by TEXT NOT NULL, created_at TEXT NOT NULL, updated_by TEXT NOT NULL DEFAULT '', updated_at TEXT NOT NULL);
+  CREATE INDEX IF NOT EXISTS idx_extra_demand_calendar ON extra_demands(team_code,completion_date,status);
+  ''')
+  # Migração segura: remover unicidade da OS para permitir novos lançamentos, preservando IDs/histórico.
+  table_sql=c.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='program_services'").fetchone()
+  if table_sql and 'execution_order TEXT NOT NULL UNIQUE' in (table_sql['sql'] or ''):
+   c.execute('PRAGMA foreign_keys=OFF')
+   c.execute('''CREATE TABLE program_services_new(
+    id INTEGER PRIMARY KEY AUTOINCREMENT, execution_order TEXT NOT NULL,
+    origin TEXT NOT NULL DEFAULT 'PLANO DE MANUTENÇÃO', team_code TEXT NOT NULL DEFAULT '',
+    scheduled_date TEXT NOT NULL DEFAULT '', authorization TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT '', reason TEXT NOT NULL DEFAULT '', observation TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL, updated_at TEXT NOT NULL, sequence_no INTEGER NOT NULL DEFAULT 0)''')
+   c.execute('''INSERT INTO program_services_new(id,execution_order,origin,team_code,scheduled_date,authorization,status,reason,observation,created_at,updated_at,sequence_no)
+    SELECT id,execution_order,origin,team_code,scheduled_date,authorization,status,reason,observation,created_at,updated_at,sequence_no FROM program_services''')
+   c.execute('DROP TABLE program_services')
+   c.execute('ALTER TABLE program_services_new RENAME TO program_services')
+   c.execute('CREATE INDEX IF NOT EXISTS idx_program_execution ON program_services(execution_order)')
+   c.execute('PRAGMA foreign_keys=ON')
+  # Novos campos de autoria: valores legados são marcados como registros anteriores.
+  import_cols={r['name'] for r in c.execute('PRAGMA table_info(import_batches)').fetchall()}
+  if 'imported_by' not in import_cols: c.execute("ALTER TABLE import_batches ADD COLUMN imported_by TEXT NOT NULL DEFAULT 'Registro anterior'")
+  team_cols={r['name'] for r in c.execute('PRAGMA table_info(teams)').fetchall()}
+  if 'created_by' not in team_cols: c.execute("ALTER TABLE teams ADD COLUMN created_by TEXT NOT NULL DEFAULT 'Registro anterior'")
+  if 'updated_by' not in team_cols: c.execute("ALTER TABLE teams ADD COLUMN updated_by TEXT NOT NULL DEFAULT 'Registro anterior'")
+  c.execute('CREATE TABLE IF NOT EXISTS app_settings(key TEXT PRIMARY KEY,value TEXT NOT NULL)')
+  extra_cols={r['name'] for r in c.execute('PRAGMA table_info(extra_demands)').fetchall()}
+  if 'updated_by' not in extra_cols: c.execute("ALTER TABLE extra_demands ADD COLUMN updated_by TEXT NOT NULL DEFAULT 'Registro anterior'")
+  c.executescript('''
+   CREATE TABLE IF NOT EXISTS app_users(
+    id INTEGER PRIMARY KEY AUTOINCREMENT, display_name TEXT NOT NULL, username TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    password_hash TEXT NOT NULL, role TEXT CHECK(role IN ('admin','user')),
+    status TEXT NOT NULL CHECK(status IN ('pending','active','rejected','inactive')),
+    created_at TEXT NOT NULL, approved_at TEXT, approved_by INTEGER REFERENCES app_users(id),
+    is_primary INTEGER NOT NULL DEFAULT 0 CHECK(is_primary IN (0,1))
+   );
+   CREATE INDEX IF NOT EXISTS idx_app_users_status_role ON app_users(status,role);
+   CREATE TABLE IF NOT EXISTS app_sessions(
+    token_hash TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES app_users(id) ON DELETE CASCADE,
+    created_at TEXT NOT NULL, expires_at TEXT NOT NULL, last_seen_at TEXT NOT NULL
+   );
+   CREATE INDEX IF NOT EXISTS idx_app_sessions_user ON app_sessions(user_id);
+  ''')
+  user_cols={r['name'] for r in c.execute('PRAGMA table_info(app_users)').fetchall()}
+  if 'is_primary' not in user_cols:
+   c.execute('ALTER TABLE app_users ADD COLUMN is_primary INTEGER NOT NULL DEFAULT 0')
+  # Em bancos já inicializados na V1.1.44, preserva o primeiro administrador criado.
+  if c.execute('SELECT COUNT(*) n FROM app_users WHERE is_primary=1').fetchone()['n']==0:
+   primary=c.execute("SELECT id FROM app_users WHERE role='admin' ORDER BY id LIMIT 1").fetchone()
+   if primary: c.execute('UPDATE app_users SET is_primary=1 WHERE id=?',(primary['id'],))
+  c.execute('''CREATE TRIGGER IF NOT EXISTS protect_primary_admin_delete
+   BEFORE DELETE ON app_users WHEN OLD.is_primary=1
+   BEGIN SELECT RAISE(ABORT,'A conta principal do sistema não pode ser excluída.'); END''')
+  hcols={r['name'] for r in c.execute('PRAGMA table_info(schedule_history)').fetchall()}
+  for col,decl in [('status',"TEXT NOT NULL DEFAULT ''"),('reason',"TEXT NOT NULL DEFAULT ''"),('changed_by',"TEXT NOT NULL DEFAULT 'Registro anterior'"),('change_type',"TEXT NOT NULL DEFAULT 'Programação'")]:
+   if col not in hcols: c.execute(f'ALTER TABLE schedule_history ADD COLUMN {col} {decl}')
+  pscols={r['name'] for r in c.execute('PRAGMA table_info(program_services)').fetchall()}
+  if 'sequence_no' not in pscols: c.execute('ALTER TABLE program_services ADD COLUMN sequence_no INTEGER NOT NULL DEFAULT 0')
+  if 'revision' not in pscols: c.execute('ALTER TABLE program_services ADD COLUMN revision INTEGER NOT NULL DEFAULT 1')
+  c.execute('''CREATE TRIGGER IF NOT EXISTS program_services_revision
+   AFTER UPDATE OF team_code,scheduled_date,sequence_no,authorization,status,reason,observation ON program_services
+   WHEN NEW.team_code IS NOT OLD.team_code OR NEW.scheduled_date IS NOT OLD.scheduled_date
+    OR NEW.sequence_no IS NOT OLD.sequence_no OR NEW.authorization IS NOT OLD.authorization
+    OR NEW.status IS NOT OLD.status OR NEW.reason IS NOT OLD.reason OR NEW.observation IS NOT OLD.observation
+   BEGIN
+    UPDATE program_services SET revision=OLD.revision+1 WHERE id=NEW.id;
+   END''')
+  rhcols={r['name'] for r in c.execute('PRAGMA table_info(service_return_history)').fetchall()}
+  for col,decl in [('team_code',"TEXT NOT NULL DEFAULT ''"),('scheduled_date',"TEXT NOT NULL DEFAULT ''"),('program_service_id',"INTEGER"),('changed_at',"TEXT NOT NULL DEFAULT ''"),('changed_by',"TEXT NOT NULL DEFAULT 'Registro anterior'")]:
+   if col not in rhcols: c.execute(f'ALTER TABLE service_return_history ADD COLUMN {col} {decl}')
+  # Recupera equipe/data antigos pareando retornos e eventos de programação
+  # pela ordem em que foram registrados, dentro de cada OS/status/motivo.
+  c.execute("""WITH rh_ranked AS (
+    SELECT id,execution_order,status,reason,
+     ROW_NUMBER() OVER(PARTITION BY execution_order,status,reason ORDER BY id) AS rn
+    FROM service_return_history
+   ), sh_ranked AS (
+    SELECT sh.team_code,sh.scheduled_date,ps.execution_order,sh.status,sh.reason,
+     ROW_NUMBER() OVER(PARTITION BY ps.execution_order,sh.status,sh.reason ORDER BY sh.id) AS rn
+    FROM schedule_history sh JOIN program_services ps ON ps.id=sh.program_service_id
+    WHERE sh.change_type='Retorno de campo'
+   )
+   UPDATE service_return_history SET
+    team_code=COALESCE(NULLIF(team_code,''),(SELECT sh.team_code FROM rh_ranked rh
+     JOIN sh_ranked sh ON sh.execution_order=rh.execution_order AND sh.status=rh.status
+      AND COALESCE(sh.reason,'')=COALESCE(rh.reason,'') AND sh.rn=rh.rn
+     WHERE rh.id=service_return_history.id),team_code),
+    scheduled_date=COALESCE(NULLIF(scheduled_date,''),(SELECT sh.scheduled_date FROM rh_ranked rh
+     JOIN sh_ranked sh ON sh.execution_order=rh.execution_order AND sh.status=rh.status
+      AND COALESCE(sh.reason,'')=COALESCE(rh.reason,'') AND sh.rn=rh.rn
+     WHERE rh.id=service_return_history.id),scheduled_date)
+   WHERE scheduled_date='' OR team_code=''""")
+  # Vincula cada retorno ao agendamento correspondente somente quando equipe e data coincidem.
+  c.execute('CREATE INDEX IF NOT EXISTS idx_return_program ON service_return_history(program_service_id)')
+  c.execute("""UPDATE service_return_history AS rh SET program_service_id=(
+   SELECT ps.id FROM program_services ps
+   WHERE ps.execution_order=rh.execution_order AND ps.team_code=rh.team_code
+    AND ps.scheduled_date=rh.scheduled_date
+   ORDER BY ps.id DESC LIMIT 1)
+   WHERE rh.program_service_id IS NULL AND rh.team_code<>'' AND rh.scheduled_date<>''""")
+  # Preenche status individual dos agendamentos antigos a partir do último retorno vinculado.
+  c.execute("""UPDATE program_services AS ps SET
+   status=COALESCE((SELECT rh.status FROM service_return_history rh WHERE rh.program_service_id=ps.id ORDER BY rh.id DESC LIMIT 1),ps.status),
+   reason=COALESCE((SELECT rh.reason FROM service_return_history rh WHERE rh.program_service_id=ps.id ORDER BY rh.id DESC LIMIT 1),ps.reason),
+   observation=COALESCE((SELECT rh.observation FROM service_return_history rh WHERE rh.program_service_id=ps.id ORDER BY rh.id DESC LIMIT 1),ps.observation)
+   WHERE EXISTS(SELECT 1 FROM service_return_history rh WHERE rh.program_service_id=ps.id)""")
+
+
+  for city in ['TRAMANDAI','OSÓRIO','CAPÃO DA CANOA','TAVARES','CIDREIRA','TORRES','IMBÉ','CARAA','SANTO ANTONIO','ATLANTIDA SUL','ITATI','PALMARES DO SUL','MOSTARDAS','ARROIO DO SAL','XANGRI-LÁ','SÃO LOURENÇO DO SUL','MAGISTÉRIO','MORRINHOS DO SUL','MAQUINÉ','BALNEÁRIO PINHAL','TRÊS CACHOEIRAS','ALVORADA','CAPIVARI DO SUL']:
+   c.execute('INSERT OR IGNORE INTO extra_demand_cities(name) VALUES(?)',(city,))
+  cols={r['name'] for r in c.execute('PRAGMA table_info(teams)').fetchall()}
+  if 'category' not in cols: c.execute("ALTER TABLE teams ADD COLUMN category TEXT NOT NULL DEFAULT 'retorno'")
+  for t in PRIMARY_TEAMS: c.execute("INSERT OR IGNORE INTO teams(code,name,category) VALUES(?,?, 'primaria')",(t,t))
+  for t in SPECIAL_TEAMS: c.execute("INSERT OR IGNORE INTO teams(code,name,category) VALUES(?,?, 'especial')",(t,t))
+
+def payload(row):
+ if not row or not row['source_payload']:
+  return {}
+ raw=json.loads(row['source_payload'])
+ if not isinstance(raw,dict):
+  return {}
+ # Compatibilidade com registros gravados antes do novo layout da Base de Dados.
+ # O layout antigo tinha LOCALIZAÇÃO e GPS; nessa versão a descrição correta
+ # passa a vir de LOCALIZAÇÃO/SITE, enquanto o antigo K vira TEXTO ADICIONAL.
+ # Depois que o payload já foi normalizado, DESCRIÇÃO DA AÇÃO P/ DEF deve
+ # permanecer como está e não pode ser renomeado novamente.
+ legacy_layout=('LOCALIZAÇÃO' in raw) or ('GPS' in raw and 'GEO ANTIGO' not in raw)
+ result={}
+ explicit_geo_novo=raw.get('GEO NOVO')
+ for key,value in raw.items():
+  if legacy_layout and key=='DESCRIÇÃO DA AÇÃO P/ DEF':
+   target='TEXTO ADICIONAL DEFEITO'
+  elif key=='LOCALIZAÇÃO':
+   target='DESCRIÇÃO DA AÇÃO P/ DEF'
+  elif key=='GPS':
+   target='GEO ANTIGO'
+  else:
+   target=key
+  if target=='GEO NOVO':
+   explicit_geo_novo=value
+  else:
+   result[target]=value
+ # GEO NOVO é independente de BARRAMENTO e editável pela interface.
+ rebuilt={}
+ for key,value in result.items():
+  rebuilt[key]=value
+  if key=='GEO ANTIGO':
+   rebuilt['GEO NOVO']=explicit_geo_novo if explicit_geo_novo is not None else ''
+ if 'GEO ANTIGO' not in rebuilt:
+  rebuilt['GEO ANTIGO']=''
+  rebuilt['GEO NOVO']=explicit_geo_novo if explicit_geo_novo is not None else ''
+ elif 'GEO NOVO' not in rebuilt:
+  rebuilt['GEO NOVO']=explicit_geo_novo if explicit_geo_novo is not None else ''
+ return rebuilt
+def normalize_return_status(value):
+ s=str(value or '').strip()
+ if s in ('Reprogramar (Azul)','Reprogramar - Azul','Reprogramar · Azul'): return 'Reprogramar'
+ if s in ('Reprogramar (Vermelho)','Reprogramar - Vermelho','Reprogramar · Vermelho'): return 'Não executado'
+ return s
+
+def order_text(value):
+ s=str(value or '').strip()
+ if re.fullmatch(r'\d+\.0+',s): s=s.split('.')[0]
+ return s
+def current_program_return(c, os):
+ # Primeiro considera todos os agendamentos ainda existentes da ordem.
+ # Em cada agendamento, vale seu retorno/correção mais recente.
+ # Executado em qualquer agendamento ativo tem prioridade absoluta.
+ # Sem Executado, prevalece o agendamento com a data mais recente,
+ # independentemente da ordem em que os registros foram inseridos.
+ # Se esse agendamento ainda não tem retorno, a ordem volta a Programado.
+ # Histórico de agendamentos excluídos permanece auditável, mas não afeta a situação atual.
+ rows=c.execute('''SELECT ps.id AS program_service_id, ps.team_code AS team_code,
+   ps.scheduled_date AS scheduled_date, ps.created_at AS program_created_at,
+   rh.id AS history_id, rh.status, rh.reason, rh.observation, rh.changed_by, rh.changed_at
+  FROM program_services ps
+  LEFT JOIN service_return_history rh ON rh.id=(
+   SELECT MAX(r2.id) FROM service_return_history r2
+   WHERE r2.program_service_id=ps.id AND r2.execution_order=ps.execution_order)
+  WHERE ps.execution_order=?''',(os,)).fetchall()
+ if not rows: return None
+ programs=[dict(row) for row in rows]
+ returned=[]
+ for item in programs:
+  if item.get('history_id') is not None:
+   item['status']=normalize_return_status(item.get('status'))
+   returned.append(item)
+ executed=[x for x in returned if x['status']=='Executado']
+ if executed:
+  return max(executed,key=lambda x:(str(x.get('scheduled_date') or ''),str(x.get('changed_at') or ''),int(x.get('history_id') or 0)))
+ latest=max(programs,key=lambda x:(str(x.get('scheduled_date') or ''),str(x.get('program_created_at') or ''),int(x.get('program_service_id') or 0)))
+ return latest if latest.get('history_id') is not None else None
+
+def current_program_state_maps(c, execution_orders):
+ # Resolve o status de várias ordens em consultas agrupadas, evitando uma
+ # consulta SQL por registro quando a Base de Dados carrega milhares de linhas.
+ orders=list(dict.fromkeys(str(x or '').strip() for x in execution_orders if str(x or '').strip()))
+ returns={}; latest_programs={}
+ for start in range(0,len(orders),500):
+  chunk=orders[start:start+500]
+  placeholders=','.join('?' for _ in chunk)
+  rows=c.execute(f'''SELECT ps.id AS program_service_id, ps.execution_order,
+    ps.team_code, ps.scheduled_date, ps.created_at AS program_created_at,
+    rh.id AS history_id, rh.status, rh.reason, rh.observation,
+    rh.changed_by, rh.changed_at
+   FROM program_services ps
+   LEFT JOIN service_return_history rh ON rh.id=(
+    SELECT MAX(r2.id) FROM service_return_history r2
+    WHERE r2.program_service_id=ps.id AND r2.execution_order=ps.execution_order)
+   WHERE ps.execution_order IN ({placeholders})''',chunk).fetchall()
+  grouped={}
+  for row in rows:
+   item=dict(row); grouped.setdefault(item['execution_order'],[]).append(item)
+  for os in chunk:
+   programs=grouped.get(os,[])
+   if not programs:
+    latest_programs[os]=None; returns[os]=None; continue
+   latest_programs[os]=max(programs,key=lambda x:int(x.get('program_service_id') or 0))
+   returned=[]
+   for item in programs:
+    if item.get('history_id') is not None:
+     item['status']=normalize_return_status(item.get('status'))
+     returned.append(item)
+   executed=[x for x in returned if x.get('status')=='Executado']
+   if executed:
+    returns[os]=max(executed,key=lambda x:(str(x.get('scheduled_date') or ''),str(x.get('changed_at') or ''),int(x.get('history_id') or 0)))
+   else:
+    latest=latest_programs[os]
+    returns[os]=latest if latest and latest.get('history_id') is not None else None
+ return returns,latest_programs
+
+def refresh_current_return(c, os):
+ # Mantém a tabela-resumo sincronizada com o último agendamento ainda existente.
+ ret=current_program_return(c,os)
+ if ret:
+  c.execute('''INSERT INTO service_returns(execution_order,status,reason,observation,changed_by,changed_at)
+   VALUES(?,?,?,?,?,?) ON CONFLICT(execution_order) DO UPDATE SET
+   status=excluded.status,reason=excluded.reason,observation=excluded.observation,
+   changed_by=excluded.changed_by,changed_at=excluded.changed_at''',
+   (os,ret['status'],ret.get('reason',''),ret.get('observation',''),ret.get('changed_by',''),ret.get('changed_at','')))
+ else:
+  c.execute('DELETE FROM service_returns WHERE execution_order=?',(os,))
+
+
+def backfill_current_return_summaries():
+ # Uma única migração preenche a tabela-resumo a partir do histórico antigo.
+ # A listagem usa service_returns para separar rapidamente pendentes/executados,
+ # sem calcular o status individualmente para milhares de ordens a cada carga.
+ with connect() as c:
+  marker=c.execute("SELECT value FROM app_settings WHERE key='return_summary_backfill_v1'").fetchone()
+  if marker and marker['value']=='1':
+   return
+  orders=[r['execution_order'] for r in c.execute("SELECT DISTINCT execution_order FROM service_return_history WHERE TRIM(execution_order)<>''").fetchall()]
+  for execution_order in orders:
+   refresh_current_return(c,execution_order)
+  c.execute("INSERT INTO app_settings(key,value) VALUES('return_summary_backfill_v1','1') ON CONFLICT(key) DO UPDATE SET value='1'")
+
+def executed_order_set(c):
+ return {order_text(r['execution_order']) for r in c.execute("SELECT execution_order FROM service_returns WHERE status='Executado'").fetchall() if order_text(r['execution_order'])}
+
+def programming_state(c, os):
+ # Executado tem prioridade absoluta, tanto no retorno do sistema quanto
+ # no campo de execução importado da Base de Dados.
+ source=c.execute('SELECT source_payload FROM services WHERE TRIM(execution_order)=? ORDER BY id DESC LIMIT 1',(os,)).fetchone()
+ if source:
+  try: source_status=str(json.loads(source['source_payload']).get('Executado') or '').strip()
+  except (TypeError,ValueError): source_status=''
+  if normalize_return_status(source_status)=='Executado': return 'Já finalizada'
+ ret=current_program_return(c,os)
+ if ret and normalize_return_status(ret.get('status'))=='Executado':
+  return 'Já finalizada'
+ if ret and normalize_return_status(ret.get('status')) in ('Não executado','Reprogramar'):
+  return 'Encontrada e disponível'
+ latest=c.execute("SELECT team_code,scheduled_date FROM program_services WHERE execution_order=? ORDER BY scheduled_date DESC,created_at DESC,id DESC LIMIT 1",(os,)).fetchone()
+ if latest and str(latest['team_code'] or '').strip() and str(latest['scheduled_date'] or '').strip():
+  return 'Já programada'
+ return 'Encontrada e disponível'
+
+def service_lookup(c, os):
+ rows=c.execute('SELECT * FROM services WHERE TRIM(execution_order)=? ORDER BY id DESC',(os,)).fetchall()
+ if not rows: return None
+ r=rows[0]; p=payload(r)
+ # A consulta usa apenas o retorno do agendamento ativo mais recente.
+ ret=current_program_return(c,os)
+ retorno=dict(ret) if ret else None
+ return {'al':p.get('AL'),'comp':p.get('Nº COMP INSPEÇÃO'),'geo_antigo':p.get('GEO ANTIGO'),'geo_novo':p.get('GEO NOVO'),'descricao':p.get('DESCRIÇÃO DA AÇÃO P/ DEF'),'texto_adicional_defeito':p.get('TEXTO ADICIONAL DEFEITO'),'qtd_defeito':p.get('qtd_def'),'executado_origem':p.get('Executado'),'origem':p.get('ORIGEM'),'retorno':retorno}
+
+def setting(c,key,default=''):
+ r=c.execute('SELECT value FROM app_settings WHERE key=?',(key,)).fetchone(); return r['value'] if r else default
+def require_operator(c):
+ user=getattr(_request_context,'user',None)
+ if not user: raise ValueError('Sessão expirada. Entre novamente no sistema.')
+ return f"{user['display_name']} [{user['username']}]"
+
+def password_hash(password, salt=None):
+ salt=salt or secrets.token_bytes(16)
+ digest=hashlib.pbkdf2_hmac('sha256',password.encode('utf-8'),salt,PASSWORD_ITERATIONS)
+ return f'pbkdf2_sha256${PASSWORD_ITERATIONS}${salt.hex()}${digest.hex()}'
+
+def verify_password(password, encoded):
+ try:
+  algorithm,iterations,salt_hex,digest_hex=encoded.split('$',3)
+  if algorithm!='pbkdf2_sha256': return False
+  digest=hashlib.pbkdf2_hmac('sha256',password.encode('utf-8'),bytes.fromhex(salt_hex),int(iterations))
+  return hmac.compare_digest(digest.hex(),digest_hex)
+ except Exception: return False
+
+def public_user(row):
+ return {'id':row['id'],'display_name':row['display_name'],'username':row['username'],'role':row['role'],'status':row['status'],'created_at':row['created_at'],'approved_at':row['approved_at'],'is_primary':bool(row['is_primary']) if 'is_primary' in row.keys() else False}
+
+def valid_credentials(display_name,username,password):
+ if not display_name or len(display_name)>100: raise ValueError('Informe um nome válido (até 100 caracteres).')
+ if not re.fullmatch(r'[A-Za-z0-9_.-]{3,32}',username or ''): raise ValueError('O login deve ter de 3 a 32 caracteres: letras, números, ponto, hífen ou sublinhado.')
+ if len(password or '')<12: raise ValueError('A senha deve ter pelo menos 12 caracteres.')
+
+def create_session(c,user_id):
+ token=secrets.token_urlsafe(32); now=datetime.datetime.now(datetime.timezone.utc)
+ expires=now+datetime.timedelta(hours=SESSION_HOURS)
+ c.execute('INSERT INTO app_sessions(token_hash,user_id,created_at,expires_at,last_seen_at) VALUES(?,?,?,?,?)',
+  (hashlib.sha256(token.encode()).hexdigest(),user_id,now.isoformat(timespec='seconds'),expires.isoformat(timespec='seconds'),now.isoformat(timespec='seconds')))
+ return token,expires
+def add_history(c,sid,team,date,status,reason,actor,change_type):
+ c.execute('INSERT INTO schedule_history(program_service_id,team_code,scheduled_date,created_at,status,reason,changed_by,change_type) VALUES(?,?,?,?,?,?,?,?)',(sid,team or '',date or '',datetime.datetime.now().isoformat(timespec='seconds'),status or '',reason or '',actor,change_type))
+def service_order_audit_history(c, execution_order):
+ # Junta retornos operacionais e exclusões da Base de Dados apenas para exibição.
+ # A exclusão não entra em service_return_history, portanto nunca altera o status operacional.
+ history=[{**dict(x),'status':normalize_return_status(x['status']),'event_type':'return'}
+  for x in c.execute('SELECT id,status,reason,observation,changed_by,changed_at,team_code,scheduled_date,program_service_id FROM service_return_history WHERE execution_order=?',(execution_order,)).fetchall()]
+ history.extend([{
+  'id':f"base-exclusion-{x['id']}",'status':'Excluída da Base de Dados','reason':x['reason'],
+  'observation':'Registro ocultado somente na Base de Dados. Calendário e Cadastro de Serviços foram preservados.',
+  'changed_by':x['excluded_by'],'changed_at':x['excluded_at'],'team_code':'','scheduled_date':'',
+  'program_service_id':None,'event_type':'base_exclusion'
+ } for x in c.execute('SELECT id,reason,excluded_by,excluded_at FROM service_base_exclusions WHERE execution_order=?',(execution_order,)).fetchall()])
+ for edit in c.execute("SELECT id,old_payload,new_payload,changed_by,changed_at,change_type FROM service_edit_history WHERE execution_order=? AND change_type IN ('base_exclusion','base_restore') ORDER BY id",(execution_order,)).fetchall():
+  if edit['change_type']=='base_exclusion':
+   history.append({'id':f"base-exclusion-audit-{edit['id']}",'status':'Excluída da Base de Dados','reason':'Exclusão administrativa da listagem da Base de Dados.','observation':'Cadastro de Serviços e Calendário preservados.','changed_by':edit['changed_by'],'changed_at':edit['changed_at'],'team_code':'','scheduled_date':'','program_service_id':None,'event_type':'base_exclusion'})
+  else:
+   history.append({'id':f"base-restore-{edit['id']}",'status':'Restaurada à Base de Dados','reason':'Restauração administrativa da listagem da Base de Dados.','observation':'A ordem voltou a aparecer na Base de Dados.','changed_by':edit['changed_by'],'changed_at':edit['changed_at'],'team_code':'','scheduled_date':'','program_service_id':None,'event_type':'base_restore'})
+ for edit in c.execute("SELECT id,old_payload,new_payload,changed_by,changed_at FROM service_edit_history WHERE execution_order=? AND change_type='geo_novo' ORDER BY id",(execution_order,)).fetchall():
+  try: old_value=json.loads(edit['old_payload']).get('GEO NOVO','')
+  except Exception: old_value=''
+  try: new_value=json.loads(edit['new_payload']).get('GEO NOVO','')
+  except Exception: new_value=''
+  history.append({'id':f"geo-update-{edit['id']}",'status':'GEO NOVO atualizado','reason':f'Valor anterior: {old_value or "—"}','observation':f'Novo valor: {new_value or "—"}','changed_by':edit['changed_by'],'changed_at':edit['changed_at'],'team_code':'','scheduled_date':'','program_service_id':None,'event_type':'geo_update'})
+ def history_key(item):
+  try:
+   stamp=datetime.datetime.fromisoformat(str(item.get('changed_at') or ''))
+   if stamp.tzinfo: stamp=stamp.astimezone(datetime.timezone.utc).replace(tzinfo=None)
+  except Exception: stamp=datetime.datetime.min
+  # Em empates de segundo, mostra o evento administrativo antes do retorno.
+  return (stamp,1 if item.get('event_type')=='base_exclusion' else 0,int(str(item.get('id') or '0').split('-')[-1]) if str(item.get('id') or '0').split('-')[-1].isdigit() else 0)
+ return sorted(history,key=history_key,reverse=True)
+
+def out(c,row):
+ d=dict(row)
+ d['lookup']=service_lookup(c,d['execution_order'])
+ d['return_history']=service_order_audit_history(c,d['execution_order'])
+ d['program_return_history']=[x for x in d['return_history'] if x.get('event_type')=='return' and x.get('program_service_id')==d['id']]
+ return d
+
+def app_setting(c, key, default=''):
+ row=c.execute('SELECT value FROM app_settings WHERE key=?',(key,)).fetchone()
+ return str(row['value']) if row else default
+
+def set_app_setting(c, key, value):
+ c.execute('INSERT INTO app_settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',(key,str(value)))
+
+def google_sheet_config(c):
+ return {
+  'spreadsheet_id':app_setting(c,'google_sheets_spreadsheet_id',DEFAULT_GOOGLE_SHEET_ID),
+  'gid':app_setting(c,'google_sheets_gid',DEFAULT_GOOGLE_SHEET_GID)
+ }
+
+def normalize_sheet_header(value):
+ text=unicodedata.normalize('NFKD',str(value or '').strip())
+ text=''.join(ch for ch in text if not unicodedata.combining(ch))
+ return re.sub(r'[^A-Z0-9]','',text.upper())
+
+def map_google_sheet_values(values):
+ if len(values)<2:
+  raise ValueError('A aba não possui cabeçalho e linhas de dados suficientes.')
+ source_headers=list(values[0])+['']*max(0,26-len(values[0]))
+ order_header=normalize_sheet_header(source_headers[2])
+ if 'ORDEM' not in order_header or 'EXECUCAO' not in order_header:
+  raise ValueError(f'O mapeamento oficial espera ORDEM DE EXECUÇÃO na coluna C. Cabeçalho encontrado: "{source_headers[2] or '(vazio)'}".')
+ rows=[]
+ for physical_line, source_row in enumerate(values[1:],2):
+  padded=list(source_row)+['']*max(0,26-len(source_row))
+  mapped={field:str(padded[col] if padded[col] is not None else '').strip() for col,field in GOOGLE_SHEET_COLUMN_MAP}
+  mapped['GEO NOVO']=''
+  if any(mapped.values()):
+   mapped['_source_line']=physical_line
+   rows.append(mapped)
+ if not rows:
+  raise ValueError('A aba não possui linhas preenchidas nas colunas mapeadas A:Z.')
+ return GOOGLE_SHEET_PUBLIC_HEADERS, rows
+
+def google_sheet_rows(spreadsheet_id, gid):
+ if not GOOGLE_SERVICE_ACCOUNT_FILE.is_file():
+  raise ValueError('Credencial não encontrada. Coloque o JSON da Conta de Serviço em secrets\\google_sheets_service_account.json no computador servidor.')
+ try:
+  from google.oauth2 import service_account
+  from google.auth.transport.requests import Request
+  import requests
+ except ImportError as exc:
+  raise ValueError('Dependência Google ausente. Execute INSTALAR_DEPENDENCIAS_GOOGLE.bat no computador servidor.') from exc
+ try:
+  info=json.loads(GOOGLE_SERVICE_ACCOUNT_FILE.read_text(encoding='utf-8'))
+  if info.get('type')!='service_account' or not info.get('client_email'):
+   raise ValueError('O JSON informado não parece ser uma chave válida de Conta de Serviço do Google.')
+  creds=service_account.Credentials.from_service_account_file(
+   str(GOOGLE_SERVICE_ACCOUNT_FILE),
+   scopes=['https://www.googleapis.com/auth/spreadsheets.readonly'])
+  creds.refresh(Request())
+  headers={'Authorization':f'Bearer {creds.token}'}
+  base=f'https://sheets.googleapis.com/v4/spreadsheets/{spreadsheet_id}'
+  # Reutiliza a conexão HTTPS entre as chamadas e consulta também o limite
+  # de linhas da aba para evitar uma única resposta A:Z gigantesca.
+  with requests.Session() as http:
+   meta_resp=http.get(base,headers=headers,params={'fields':'sheets.properties(sheetId,title,gridProperties(rowCount))'},timeout=(10,45))
+   if meta_resp.status_code>=400:
+    try: detail=meta_resp.json().get('error',{}).get('message','')
+    except Exception: detail=meta_resp.text[:300]
+    if meta_resp.status_code==403:
+     raise ValueError('Google recusou a leitura. Confira se a Sheets API está ativa e se a planilha foi compartilhada como Leitor com '+info['client_email']+'.')
+    raise ValueError(f'Falha ao consultar a planilha (HTTP {meta_resp.status_code}): {detail}')
+   meta=meta_resp.json()
+   target=None; row_count=0
+   for item in meta.get('sheets',[]):
+    props=item.get('properties',{})
+    if str(props.get('sheetId'))==str(gid):
+     target=props.get('title')
+     row_count=int((props.get('gridProperties') or {}).get('rowCount') or 1000)
+     break
+   if not target:
+    gids=', '.join(f"{x.get('properties',{}).get('title')} (gid {x.get('properties',{}).get('sheetId')})" for x in meta.get('sheets',[]))
+    raise ValueError(f'A aba gid={gid} não foi encontrada. Abas disponíveis: {gids or "nenhuma"}.')
+   if row_count>100000:
+    raise ValueError(f'A aba possui {row_count:,} linhas configuradas. Reduza as linhas vazias/formatações excedentes no Google Sheets para até 100.000 e tente novamente.')
+   escaped_title=target.replace("'","''")
+   values=[]; start_row=1; page_size=1000
+   while start_row<=max(1,row_count):
+    end_row=min(start_row+page_size-1,max(1,row_count))
+    range_name=f"'{escaped_title}'!A{start_row}:Z{end_row}"
+    # FORMATTED_VALUE retorna o resultado calculado/exibido das fórmulas,
+    # não o texto das fórmulas. Assim preservamos datas e códigos formatados.
+    params={'valueRenderOption':'FORMATTED_VALUE','majorDimension':'ROWS'}
+    try:
+     value_resp=http.get(base+'/values/'+quote(range_name,safe="'!:"),headers=headers,params=params,timeout=(10,45))
+    except requests.exceptions.Timeout:
+     if page_size>125:
+      page_size=max(125,page_size//2)
+      continue
+     raise ValueError(f'A leitura da aba {target} excedeu o tempo mesmo em blocos de {page_size} linhas. Tente novamente ou verifique se há fórmulas excessivas na aba.')
+    if value_resp.status_code>=400:
+     try: detail=value_resp.json().get('error',{}).get('message','')
+     except Exception: detail=value_resp.text[:300]
+     if value_resp.status_code==403:
+      raise ValueError('Google recusou a leitura. Confira se a planilha foi compartilhada como Leitor com '+info['client_email']+'.')
+     raise ValueError(f'Falha ao ler a aba {target}, linhas {start_row}-{end_row} (HTTP {value_resp.status_code}): {detail}')
+    page=value_resp.json().get('values',[])
+    expected=end_row-start_row+1
+    # Preenche as linhas vazias omitidas pela API para manter o número real
+    # da linha de origem exibido na prévia de importação.
+    for offset in range(expected):
+     values.append(page[offset] if offset<len(page) else [])
+    start_row=end_row+1
+  mapped_headers, rows=map_google_sheet_values(values)
+  return target, mapped_headers, rows, info.get('client_email','')
+ except ValueError:
+  raise
+ except Exception as exc:
+  raise ValueError(f'Não foi possível conectar ao Google Sheets: {exc}') from exc
+
+def build_google_preview(c, rows):
+ results=[]; seen=set(); counts={'new_count':0,'changed_count':0,'same_count':0,'invalid_count':0,'duplicate_count':0}
+ for idx,data_in in enumerate(rows,2):
+  line=int(data_in.get('_source_line',idx)) if isinstance(data_in,dict) else idx
+  data={str(k):str(v or '').strip() for k,v in data_in.items() if not str(k).startswith('_')}
+  os=order_text(data.get('ORDEM DE EXECUÇÃO',''))
+  if not os:
+   results.append({'line':line,'execution_order':'','kind':'invalid','issue':'ORDEM DE EXECUÇÃO vazia','data':data,'differences':{}}); counts['invalid_count']+=1; continue
+  if os in seen:
+   results.append({'line':line,'execution_order':os,'kind':'duplicate-paste','issue':'Ordem repetida na própria planilha','data':data,'differences':{}}); counts['duplicate_count']+=1; continue
+  seen.add(os)
+  oldrow=c.execute('SELECT * FROM services WHERE TRIM(execution_order)=? ORDER BY id DESC LIMIT 1',(os,)).fetchone()
+  if not oldrow:
+   results.append({'line':line,'execution_order':os,'kind':'new','issue':'Nova ordem','data':data,'differences':{},'_old_snapshot':None}); counts['new_count']+=1; continue
+  old=payload(oldrow)
+  # Célula vazia na origem não apaga um dado já existente; apenas valores preenchidos são comparados.
+  diffs={k:{'old':str(old.get(k,'') or ''),'new':str(v or '')} for k,v in data.items() if str(v or '').strip() and str(old.get(k,'') or '').strip()!=str(v or '').strip()}
+  if diffs:
+   results.append({'line':line,'execution_order':os,'kind':'update','issue':'Dados diferentes — requer confirmação','data':data,'differences':diffs,'_old_snapshot':{k:str(old.get(k,'') or '') for k,v in data.items() if str(v or '').strip()}}); counts['changed_count']+=1
+  else:
+   counts['same_count']+=1
+ return results, counts
+
+def send(self,status,data):
+ b=json.dumps(data,ensure_ascii=False,default=str).encode(); self.send_response(status); self.send_header('Content-Type','application/json; charset=utf-8'); self.send_header('Content-Length',str(len(b))); self.send_header('Cache-Control','no-store')
+ for key,value in getattr(self,'_extra_headers',[]): self.send_header(key,value)
+ self.end_headers(); self.wfile.write(b)
+class Handler(BaseHTTPRequestHandler):
+ def parse_request(self):
+  return super().parse_request()
+ def _json(self):
+  n=int(self.headers.get('Content-Length','0')); return json.loads(self.rfile.read(n).decode()) if n else {}
+ def _cookie_token(self):
+  try:
+   cookies=SimpleCookie(); cookies.load(self.headers.get('Cookie',''))
+   return cookies['sp_session'].value if 'sp_session' in cookies else ''
+  except Exception: return ''
+ def _set_session_cookie(self,token,max_age=SESSION_HOURS*3600):
+  self._extra_headers=[('Set-Cookie',f'sp_session={token}; HttpOnly; SameSite=Strict; Path=/; Max-Age={max_age}')]
+ def _clear_session_cookie(self):
+  self._extra_headers=[('Set-Cookie','sp_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0')]
+ def _load_user(self):
+  token=self._cookie_token()
+  if not token: return None
+  token_hash=hashlib.sha256(token.encode()).hexdigest()
+  now=datetime.datetime.now(datetime.timezone.utc).isoformat(timespec='seconds')
+  with connect() as c:
+   row=c.execute('''SELECT u.id,u.display_name,u.username,u.role,u.status,s.token_hash,s.expires_at
+    FROM app_sessions s JOIN app_users u ON u.id=s.user_id WHERE s.token_hash=?''',(token_hash,)).fetchone()
+   if not row: return None
+   if row['status']!='active' or row['expires_at']<now:
+    c.execute('DELETE FROM app_sessions WHERE token_hash=?',(token_hash,)); return None
+   c.execute('UPDATE app_sessions SET last_seen_at=? WHERE token_hash=?',(now,token_hash))
+   user={'id':row['id'],'display_name':row['display_name'],'username':row['username'],'role':row['role']}
+   self.session_token_hash=token_hash
+   return user
+ def _authorize(self,allow_public=False):
+  self.user=self._load_user()
+  _request_context.user=self.user
+  if self.user:
+   if ADMIN_ONLY_FLAG.is_file() and self.user['role']!='admin':
+    send(self,403,{'error':ADMIN_ONLY_MESSAGE}); return False
+   return True
+  if allow_public: return True
+  send(self,401,{'error':'Sessão não autenticada ou expirada. Entre novamente.'})
+  return False
+ def _require_admin(self):
+  if not self.user or self.user.get('role')!='admin':
+   send(self,403,{'error':'Acesso restrito aos administradores.'}); return False
+  return True
+ def _static(self):
+  rel=unquote(urlparse(self.path).path).lstrip('/') or 'index.html'
+  target=(WEB_DIR/rel).resolve()
+  try: target.relative_to(WEB_DIR.resolve())
+  except ValueError: self.send_error(403); return
+  if target.is_dir(): target=target/'index.html'
+  if not target.is_file(): target=WEB_DIR/'index.html'
+  if not target.is_file(): self.send_error(503,'Interface não compilada. Execute npm run build.'); return
+  data=target.read_bytes(); ctype=mimetypes.guess_type(str(target))[0] or 'application/octet-stream'
+  self.send_response(200); self.send_header('Content-Type',ctype); self.send_header('Content-Length',str(len(data))); self.send_header('X-Content-Type-Options','nosniff'); self.end_headers(); self.wfile.write(data)
+ def do_OPTIONS(self): send(self,200,{'ok':True})
+ def do_GET(self):
+  path=urlparse(self.path).path; q=parse_qs(urlparse(self.path).query)
+  if not path.startswith('/api/'): return self._static()
+  if path=='/api/health': return send(self,200,{'ok':True,'storage':'local','database':DB.name})
+  if path=='/api/auth/status':
+   with connect() as c: count=c.execute('SELECT COUNT(*) n FROM app_users').fetchone()['n']
+   return send(self,200,{'setup_required':count==0})
+  if not self._authorize(): return
+  if path=='/api/auth/me': return send(self,200,{'user':self.user})
+  if path=='/api/admin/users':
+   if not self._require_admin(): return
+   with connect() as c: rows=c.execute("SELECT id,display_name,username,role,status,created_at,approved_at,is_primary FROM app_users ORDER BY CASE status WHEN 'pending' THEN 0 WHEN 'active' THEN 1 ELSE 2 END,display_name COLLATE NOCASE").fetchall()
+   return send(self,200,{'users':[public_user(x) for x in rows],'limits':{'admins':2,'users':5},'active_admins':sum(1 for x in rows if x['status']=='active' and x['role']=='admin'),'active_users':sum(1 for x in rows if x['status']=='active' and x['role']=='user')})
+  if path=='/api/google-sheets/status':
+   if not self._require_admin(): return
+   with connect() as c:
+    cfg=google_sheet_config(c); last_sync=app_setting(c,'google_sheets_last_sync_at',''); last_actor=app_setting(c,'google_sheets_last_sync_by',''); last_counts=app_setting(c,'google_sheets_last_sync_counts','')
+   email=''
+   if GOOGLE_SERVICE_ACCOUNT_FILE.is_file():
+    try: email=json.loads(GOOGLE_SERVICE_ACCOUNT_FILE.read_text(encoding='utf-8')).get('client_email','')
+    except Exception: email=''
+   return send(self,200,{'credential_found':GOOGLE_SERVICE_ACCOUNT_FILE.is_file(),'service_account_email':email,'spreadsheet_id':cfg['spreadsheet_id'],'gid':cfg['gid'],'last_sync_at':last_sync,'last_sync_by':last_actor,'last_sync_counts':json.loads(last_counts) if last_counts else None})
+  with connect() as c:
+   if path=='/api/settings': send(self,200,{'operator_name':self.user['display_name'],'locked':True})
+   elif path=='/api/teams': send(self,200,{'teams':[dict(x) for x in c.execute("SELECT * FROM teams WHERE active=1 AND code NOT LIKE 'EQ__' ORDER BY CASE category WHEN 'primaria' THEN 0 ELSE 1 END,id") ]})
+   elif path=='/api/extra-demands':
+    rows=c.execute('SELECT * FROM extra_demands ORDER BY COALESCE(NULLIF(completion_date,\'\'),\'9999-99-99\'),id DESC').fetchall()
+    send(self,200,{'items':[dict(x) for x in rows]})
+   elif path=='/api/extra-demands/cities':
+    send(self,200,{'cities':[x['name'] for x in c.execute('SELECT name FROM extra_demand_cities ORDER BY name COLLATE NOCASE').fetchall()]})
+   elif path=='/api/unavailabilities':
+    rows=c.execute('SELECT * FROM unavailabilities ORDER BY start_date,end_date,group_id,team_code').fetchall(); send(self,200,{'items':[dict(x) for x in rows]})
+   elif path=='/api/services':
+    view=q.get('view',['base'])[0]
+    executed_clause="EXISTS(SELECT 1 FROM service_returns sr WHERE TRIM(sr.execution_order)=TRIM(s.execution_order) AND sr.status='Executado')"
+    predicate=executed_clause if view=='executed' else f'NOT {executed_clause}'
+    n=c.execute(f"SELECT COUNT(DISTINCT s.execution_order) n FROM services s WHERE s.execution_order IS NOT NULL AND TRIM(s.execution_order)<>'' AND NOT EXISTS(SELECT 1 FROM service_base_exclusions e WHERE e.execution_order=TRIM(s.execution_order)) AND {predicate}").fetchone()['n']
+    send(self,200,{'count':n,'view':view})
+   elif path=='/api/services/schema':
+    all_rows=c.execute('SELECT source_payload FROM services ORDER BY batch_id,source_row,id').fetchall()
+    schema=[]
+    for schema_row in all_rows:
+     for key in payload(schema_row).keys():
+      if not key.startswith('_') and key not in schema: schema.append(key)
+    send(self,200,{'headers':schema})
+   elif path=='/api/services/filter-options':
+    view=q.get('view',['base'])[0]
+    executed_clause="EXISTS(SELECT 1 FROM service_returns sr WHERE TRIM(sr.execution_order)=TRIM(s.execution_order) AND sr.status='Executado')"
+    predicate=executed_clause if view=='executed' else f'NOT {executed_clause}'
+    rows=c.execute(f'SELECT s.source_payload FROM services s WHERE NOT EXISTS(SELECT 1 FROM service_base_exclusions e WHERE e.execution_order=TRIM(s.execution_order)) AND {predicate} ORDER BY s.batch_id,s.source_row,s.id').fetchall()
+    options={}
+    for row in rows:
+     for key,value in payload(row).items():
+      value=str(value or '').strip()
+      if value:
+       options.setdefault(key,set()).add(value)
+    options['Status']={'Executado'} if view=='executed' else {'Não programado','Programado','Não executado','Reprogramar'}
+    send(self,200,{'options':{k:sorted(v,key=lambda x:x.casefold()) for k,v in options.items()},'view':view})
+   elif path=='/api/services/excluded':
+    if not self._require_admin(): return
+    try: limit=max(20,min(250,int(q.get('limit',['100'])[0]))); offset=max(0,int(q.get('offset',['0'])[0]))
+    except ValueError: limit,offset=100,0
+    filters=json.loads(q.get('filters',['{}'])[0] or '{}')
+    search=str(filters.get('_search','') or '').strip().casefold()
+    all_rows=c.execute('''SELECT e.execution_order,e.excluded_by,e.excluded_at,e.reason,s.source_payload,s.source_row
+      FROM service_base_exclusions e
+      LEFT JOIN services s ON s.id=(SELECT s2.id FROM services s2 WHERE TRIM(s2.execution_order)=TRIM(e.execution_order) ORDER BY s2.id DESC LIMIT 1)
+      ORDER BY e.excluded_at DESC,e.id DESC''').fetchall()
+    matched=[]
+    for item in all_rows:
+     data=payload(item) if item['source_payload'] else {}
+     os=order_text(item['execution_order'])
+     haystack=' '.join([os,item['excluded_by'] or '',item['reason'] or '',json.dumps(data,ensure_ascii=False,default=str)]).casefold()
+     if search and search not in haystack: continue
+     data['_ordem_execucao']=os
+     data['_exclusion']={'excluded_by':item['excluded_by'],'excluded_at':item['excluded_at'],'reason':item['reason']}
+     matched.append(data)
+    total=len(matched); page=matched[offset:offset+limit]
+    send(self,200,{'rows':page,'total':total,'offset':offset,'limit':limit,'view':'excluded','diagnostics':{'excluded_orders':total,'returned_rows':len(page)}})
+   elif path=='/api/services/data':
+    try: limit=max(20,min(250,int(q.get('limit',['100'])[0]))); offset=max(0,int(q.get('offset',['0'])[0]))
+    except ValueError: limit,offset=100,0
+    filters=json.loads(q.get('filters',['{}'])[0] or '{}')
+    view=q.get('view',['base'])[0]
+    rows=c.execute('SELECT execution_order,source_payload,source_row FROM services ORDER BY batch_id,source_row,id').fetchall()
+    excluded_orders={str(x['execution_order']).strip() for x in c.execute('SELECT execution_order FROM service_base_exclusions').fetchall()}
+    executed_orders=executed_order_set(c)
+    stored_rows=c.execute('SELECT COUNT(*) n FROM services').fetchone()['n']
+    stored_orders=c.execute("SELECT COUNT(DISTINCT TRIM(execution_order)) n FROM services WHERE execution_order IS NOT NULL AND TRIM(execution_order)<>''").fetchone()['n']
+    def belongs_to_view(order):
+     is_executed=order in executed_orders
+     return is_executed if view=='executed' else not is_executed
+    visible_source_rows=[r for r in rows if order_text(r['execution_order'] or '') not in excluded_orders and belongs_to_view(order_text(r['execution_order'] or ''))]
+    db_rows=len(visible_source_rows)
+    db_orders=len({order_text(r['execution_order'] or '') for r in visible_source_rows if order_text(r['execution_order'] or '')})
+    candidates=[]
+    for r in rows:
+     data=payload(r); os=order_text(r['execution_order'] or '')
+     if os in excluded_orders or not belongs_to_view(os): continue
+     ok=True
+     for key,value in filters.items():
+      if key=='_status': continue
+      if key=='_search':
+       needle=str(value or '').strip().lower()
+       if needle and needle not in json.dumps(data,ensure_ascii=False,default=str).lower(): ok=False; break
+      else:
+       selected=value if isinstance(value,list) else ([value] if value else [])
+       selected_norm={str(x).strip().lower() for x in selected if str(x).strip()}
+       if selected_norm and str(data.get(key,'') or '').strip().lower() not in selected_norm: ok=False; break
+     if ok: candidates.append((r,data,os))
+    selected_status=filters.get('_status',[])
+    selected_status=selected_status if isinstance(selected_status,list) else ([selected_status] if selected_status else [])
+    selected_status_norm={str(x).strip().lower() for x in selected_status if str(x).strip()}
+    state_cache={}; return_cache={}; program_cache={}
+    if selected_status_norm and candidates:
+     return_cache,program_cache=current_program_state_maps(c,[x[2] for x in candidates])
+     filtered=[]
+     for item in candidates:
+      r,data,os=item; ret=return_cache.get(os); program=program_cache.get(os)
+      state=ret['status'] if ret else ('Programado' if program and program.get('scheduled_date') else 'Não programado')
+      if state.strip().lower() in selected_status_norm:
+       filtered.append(item); state_cache[os]=state
+     candidates=filtered
+    total=len(candidates); page=candidates[offset:offset+limit]
+    if page:
+     page_orders=[x[2] for x in page]
+     if not return_cache:
+      return_cache,program_cache=current_program_state_maps(c,page_orders)
+     result_rows=[]
+     for r,data,os in page:
+      ret=return_cache.get(os); program=program_cache.get(os)
+      state=state_cache.get(os) or (ret['status'] if ret else ('Programado' if program and program.get('scheduled_date') else 'Não programado'))
+      data=dict(data)
+      data['_ordem_execucao']=os; data['_linha_fonte']=r['source_row']; data['_situacao_sistema']=state; data['_retorno']=ret
+      result_rows.append(data)
+    else:
+     result_rows=[]
+    headers=[]
+    for page_row in result_rows:
+     for key in page_row.keys():
+      if not key.startswith('_') and key not in headers: headers.append(key)
+    if not headers:
+     sample=c.execute('SELECT source_payload FROM services ORDER BY id DESC LIMIT 1').fetchone()
+     headers=[h for h in payload(sample).keys() if not h.startswith('_')] if sample else []
+    send(self,200,{'rows':result_rows,'headers':headers,'total':total,'offset':offset,'limit':limit,'view':view,
+     'diagnostics':{'database_rows':db_rows,'database_orders':db_orders,'stored_rows':stored_rows,'stored_orders':stored_orders,'excluded_orders':len(excluded_orders),'executed_orders':len(executed_orders),'view':view,'filtered_rows':total,'returned_rows':len(result_rows)}})
+   elif path=='/api/services/export':
+    filters=json.loads(q.get('filters',['{}'])[0] or '{}')
+    view=q.get('view',['base'])[0]
+    executed_orders=executed_order_set(c)
+    rows=c.execute('SELECT execution_order,source_payload,source_row FROM services ORDER BY batch_id,source_row,id').fetchall()
+    excluded_orders={str(x['execution_order']).strip() for x in c.execute('SELECT execution_order FROM service_base_exclusions').fetchall()}
+    programs={x['execution_order']:dict(x) for x in c.execute("SELECT ps.* FROM program_services ps WHERE ps.id=(SELECT MAX(p2.id) FROM program_services p2 WHERE p2.execution_order=ps.execution_order)").fetchall()}
+    matched=[]
+    for r in rows:
+     data=payload(r); os=order_text(r['execution_order'] or '')
+     if os in excluded_orders: continue
+     if (view=='executed') != (os in executed_orders): continue
+     bad=False
+     for k,v in filters.items():
+      if k=='_status': continue
+      if k=='_search':
+       needle=str(v or '').strip().lower()
+       if needle and needle not in json.dumps(data,ensure_ascii=False,default=str).lower(): bad=True; break
+      else:
+       selected=v if isinstance(v,list) else ([v] if v else [])
+       selected_norm={str(x).strip().lower() for x in selected if str(x).strip()}
+       if selected_norm and str(data.get(k,'') or '').strip().lower() not in selected_norm: bad=True; break
+     if bad: continue
+     program=programs.get(os)
+     program_ret=current_program_return(c,os)
+     if program_ret: state=program_ret['status']
+     elif program and program['scheduled_date']: state='Programado'
+     else: state='Não programado'
+     selected_status=filters.get('_status',[]); selected_status=selected_status if isinstance(selected_status,list) else ([selected_status] if selected_status else [])
+     if selected_status and state.strip().lower() not in {str(x).strip().lower() for x in selected_status}: continue
+     data['Situação no sistema']=state
+     data['Já apareceu no cadastro']='Sim' if program else 'Não'
+     matched.append(data)
+    send(self,200,{'rows':matched,'total':len(matched)})
+   elif path=='/api/services/return-history':
+    os=order_text(q.get('os',[''])[0]); send(self,200,{'history':service_order_audit_history(c,os)})
+   elif path=='/api/program-services':
+    term=q.get('q',[''])[0].strip(); rows=c.execute("SELECT * FROM program_services WHERE (?='' OR execution_order LIKE '%'||?||'%' OR team_code LIKE '%'||?||'%') ORDER BY scheduled_date,team_code,CASE WHEN sequence_no=0 THEN 999999 ELSE sequence_no END,updated_at DESC",(term,term,term)).fetchall(); send(self,200,{'services':[out(c,r) for r in rows]})
+   elif path=='/api/calendar':
+    start=q.get('start',[''])[0]; end=q.get('end',['']); end=end[0] if end else ''
+    rows=c.execute("SELECT * FROM program_services WHERE scheduled_date<>'' AND scheduled_date>=? AND scheduled_date<=? AND team_code IN (%s) ORDER BY scheduled_date,team_code,CASE WHEN sequence_no=0 THEN 999999 ELSE sequence_no END,id" % ','.join('?'*len(PRIMARY_TEAMS)),[start,end,*PRIMARY_TEAMS]).fetchall(); send(self,200,{'services':[out(c,r) for r in rows]})
+   elif path=='/api/elisandro':
+    start=q.get('start',[''])[0]; end=q.get('end',[''])[0]
+    if not re.fullmatch(r'\d{4}-\d{2}-\d{2}',start) or not re.fullmatch(r'\d{4}-\d{2}-\d{2}',end) or start>end:
+     send(self,400,{'error':'Informe um período semanal válido.'})
+    else:
+     scheduled=c.execute("SELECT * FROM program_services WHERE scheduled_date>=? AND scheduled_date<=? AND scheduled_date<>'' ORDER BY scheduled_date,team_code,CASE WHEN sequence_no=0 THEN 999999 ELSE sequence_no END,id",(start,end)).fetchall()
+     source_rows=c.execute("SELECT execution_order,source_payload FROM services WHERE execution_order IS NOT NULL AND TRIM(execution_order)<>'' ORDER BY id DESC").fetchall()
+     source={}
+     for sr in source_rows:
+      key=order_text(sr['execution_order'])
+      if key not in source: source[key]=payload(sr)
+     result=[]
+     for program in scheduled:
+      os=order_text(program['execution_order'])
+      data=source.get(os,{})
+      def date_br(value):
+       try: return datetime.date.fromisoformat(value).strftime('%d/%m/%Y')
+       except (TypeError,ValueError): return value or ''
+      result.append({
+       'PLANO_MES':data.get('Pacote_Mês',''),
+       'Data de inspeção':data.get('DATA INSPEÇÃO',''),
+       'Ordem de inspeção':order_text(data.get('ORDEM DE INSPEÇÃO','')),
+       'Prio def':data.get('PRIO DEF','') or '',
+       'Classe do alvo':data.get('CLASSE DO ALVO','') or '',
+       'Ordem de serviço':os,
+       'Data de programação':date_br(program['scheduled_date']),
+       'Equipe':program['team_code'],
+       'AL':data.get('AL','') or '',
+       'N° Comp':order_text(data.get('Nº COMP INSPEÇÃO','')),
+       'Descrição de anomalia':data.get('DESCRIÇÃO DA AÇÃO P/ DEF','') or '',
+       'Barramento':order_text(data.get('BARRAMENTO',''))
+      })
+     send(self,200,{'rows':result,'total':len(result),'start':start,'end':end})
+   elif path=='/api/program-services/lookup':
+    os=order_text(q.get('os',[''])[0]); found=service_lookup(c,os); state=programming_state(c,os) if found else 'Não encontrada na Base de dados'; send(self,200,{'found':bool(found),'data':found,'state':state,'already_registered':state=='Já programada','eligible':bool(found and state=='Encontrada e disponível')})
+   elif path=='/api/program-services/bulk-preview':
+    raw=q.get('orders',[''])[0]; orders=[]; seen=set()
+    for line in raw.splitlines():
+     os=order_text(line)
+     if os and os not in seen: seen.add(os); orders.append(os)
+    results=[]
+    for os in orders:
+     data=service_lookup(c,os); state=programming_state(c,os) if data else 'Não encontrada na Base de dados'; registered=state=='Já programada'; eligible=bool(data and state=='Encontrada e disponível')
+     results.append({'execution_order':os,'found':bool(data),'already_registered':registered,'eligible':eligible,'state':state,'data':data,'issue':state})
+    send(self,200,{'items':results,'total':len(results),'duplicates_in_paste':len(raw.splitlines())-len(orders)})
+   else: send(self,404,{'error':'Rota não encontrada.'})
+ def do_POST(self):
+  path=urlparse(self.path).path
+  try:
+   p=self._json()
+   if path=='/api/auth/setup':
+    if self.client_address[0] not in ('127.0.0.1','::1'): return send(self,403,{'error':'A criação do primeiro administrador só pode ser feita no próprio computador servidor, usando http://localhost:8766.'})
+    name=str(p.get('display_name','')).strip(); username=str(p.get('username','')).strip(); password=str(p.get('password','')); confirm=str(p.get('confirm_password',''))
+    try: valid_credentials(name,username,password)
+    except ValueError as e: return send(self,400,{'error':str(e)})
+    if password!=confirm: return send(self,400,{'error':'As senhas não conferem.'})
+    with connect() as c:
+     c.execute('BEGIN IMMEDIATE')
+     if c.execute('SELECT COUNT(*) n FROM app_users').fetchone()['n']:
+      c.rollback(); return send(self,409,{'error':'A configuração inicial já foi concluída.'})
+     cur=c.execute("INSERT INTO app_users(display_name,username,password_hash,role,status,created_at,approved_at,is_primary) VALUES(?,?,?,'admin','active',?,?,1)",(name,username,password_hash(password),datetime.datetime.now(datetime.timezone.utc).isoformat(timespec='seconds'),datetime.datetime.now(datetime.timezone.utc).isoformat(timespec='seconds')))
+     user_id=cur.lastrowid; token,expires=create_session(c,user_id)
+    self._set_session_cookie(token)
+    return send(self,201,{'ok':True,'user':{'id':user_id,'display_name':name,'username':username,'role':'admin'}})
+   if path=='/api/auth/register':
+    if ADMIN_ONLY_FLAG.is_file(): return send(self,403,{'error':'Solicitações de cadastro pausadas. Procure um administrador.'})
+    name=str(p.get('display_name','')).strip(); username=str(p.get('username','')).strip(); password=str(p.get('password','')); confirm=str(p.get('confirm_password',''))
+    try: valid_credentials(name,username,password)
+    except ValueError as e: return send(self,400,{'error':str(e)})
+    if password!=confirm: return send(self,400,{'error':'As senhas não conferem.'})
+    with connect() as c:
+     if c.execute('SELECT COUNT(*) n FROM app_users').fetchone()['n']==0:
+      return send(self,409,{'error':'O primeiro administrador ainda precisa ser configurado localmente no servidor.'})
+     try: c.execute("INSERT INTO app_users(display_name,username,password_hash,role,status,created_at) VALUES(?,?,?,NULL,'pending',?)",(name,username,password_hash(password),datetime.datetime.now(datetime.timezone.utc).isoformat(timespec='seconds')))
+     except sqlite3.IntegrityError: return send(self,409,{'error':'Esse login já está cadastrado ou possui uma solicitação pendente.'})
+    return send(self,201,{'ok':True,'pending':True,'message':'Solicitação enviada. Aguarde a aprovação de um administrador.'})
+   if path=='/api/auth/login':
+    username=str(p.get('username','')).strip(); password=str(p.get('password',''))
+    with connect() as c:
+     row=c.execute('SELECT * FROM app_users WHERE username=? COLLATE NOCASE',(username,)).fetchone()
+     if not row or not verify_password(password,row['password_hash']): return send(self,401,{'error':'Login ou senha incorretos.'})
+     if row['status']=='pending': return send(self,403,{'error':'Seu cadastro ainda está aguardando aprovação de um administrador.'})
+     if row['status']!='active': return send(self,403,{'error':'Esta conta está desativada ou não foi aprovada. Procure um administrador.'})
+     if ADMIN_ONLY_FLAG.is_file() and row['role']!='admin':
+      return send(self,403,{'error':ADMIN_ONLY_MESSAGE})
+     token,expires=create_session(c,row['id']); user={'id':row['id'],'display_name':row['display_name'],'username':row['username'],'role':row['role']}
+    self._set_session_cookie(token)
+    return send(self,200,{'ok':True,'user':user})
+   if path=='/api/auth/logout':
+    token_hash=getattr(self,'session_token_hash',None) or hashlib.sha256(self._cookie_token().encode()).hexdigest()
+    with connect() as c: c.execute('DELETE FROM app_sessions WHERE token_hash=?',(token_hash,))
+    self._clear_session_cookie(); return send(self,200,{'ok':True})
+   if not self._authorize(): return
+   if path in ('/api/services/exclude','/api/services/restore') and not self._require_admin(): return
+   if path=='/api/auth/change-password':
+    current=str(p.get('current_password','')); new=str(p.get('new_password','')); confirm=str(p.get('confirm_password',''))
+    if len(new)<12: return send(self,400,{'error':'A nova senha deve ter pelo menos 12 caracteres.'})
+    if new!=confirm: return send(self,400,{'error':'As novas senhas não conferem.'})
+    with connect() as c:
+     row=c.execute('SELECT password_hash FROM app_users WHERE id=?',(self.user['id'],)).fetchone()
+     if not row or not verify_password(current,row['password_hash']): return send(self,400,{'error':'A senha atual está incorreta.'})
+     c.execute('UPDATE app_users SET password_hash=? WHERE id=?',(password_hash(new),self.user['id']))
+     c.execute('DELETE FROM app_sessions WHERE user_id=? AND token_hash<>?',(self.user['id'],getattr(self,'session_token_hash','')))
+    return send(self,200,{'ok':True})
+   if path.startswith('/api/admin/') and not self._require_admin(): return
+   if path.startswith('/api/google-sheets/') and not self._require_admin(): return
+   if path=='/api/services/geo-novo':
+    os=order_text(p.get('execution_order',''))
+    value=str(p.get('geo_novo','') or '').strip()
+    if not os: return send(self,400,{'error':'Informe uma Ordem de Execução válida.'})
+    try:
+     with connect() as c:
+      actor=require_operator(c)
+      source_rows=c.execute('SELECT id,source_payload FROM services WHERE TRIM(execution_order)=? ORDER BY id DESC',(os,)).fetchall()
+      if not source_rows: return send(self,404,{'error':'Ordem não encontrada na Base de Dados.'})
+      latest=payload(source_rows[0]); old_value=str(latest.get('GEO NOVO') or '').strip()
+      if old_value==value:
+       return send(self,200,{'ok':True,'execution_order':os,'geo_novo':value,'changed':False})
+      old_snapshot={'GEO NOVO':old_value}; new_snapshot={'GEO NOVO':value}
+      for source_row in source_rows:
+       data=payload(source_row); data['GEO NOVO']=value
+       c.execute('UPDATE services SET source_payload=? WHERE id=?',(json.dumps(data,ensure_ascii=False),source_row['id']))
+      now=datetime.datetime.now().isoformat(timespec='seconds')
+      c.execute('INSERT INTO service_edit_history(execution_order,old_payload,new_payload,changed_by,changed_at,change_type) VALUES(?,?,?,?,?,?)',(os,json.dumps(old_snapshot,ensure_ascii=False),json.dumps(new_snapshot,ensure_ascii=False),actor,now,'geo_novo'))
+     return send(self,200,{'ok':True,'execution_order':os,'geo_novo':value,'changed':True,'changed_by':actor,'changed_at':now})
+    except Exception as e:
+     return send(self,500,{'error':str(e)})
+   if path=='/api/services/exclude':
+    os=order_text(p.get('execution_order',''))
+    if not os: return send(self,400,{'error':'Informe uma Ordem de Execução válida.'})
+    try:
+     with connect() as c:
+      actor=require_operator(c)
+      exists=c.execute("SELECT 1 FROM services WHERE TRIM(execution_order)=? LIMIT 1",(os,)).fetchone()
+      if not exists: return send(self,404,{'error':'Ordem não encontrada na Base de Dados.'})
+      if c.execute('SELECT 1 FROM service_base_exclusions WHERE execution_order=?',(os,)).fetchone():
+       return send(self,409,{'error':'Esta ordem já foi excluída da Base de Dados.'})
+      now=datetime.datetime.now().isoformat(timespec='seconds')
+      reason='Exclusão administrativa da listagem da Base de Dados. Cadastro de Serviços e Calendário preservados.'
+      c.execute('INSERT INTO service_base_exclusions(execution_order,excluded_by,excluded_at,reason) VALUES(?,?,?,?)',(os,actor,now,reason))
+     return send(self,200,{'ok':True,'execution_order':os,'excluded_by':actor,'excluded_at':now,'message':'Ordem excluída somente da Base de Dados. Cadastro de Serviços e Calendário foram preservados.'})
+    except sqlite3.IntegrityError:
+     return send(self,409,{'error':'Esta ordem já foi excluída da Base de Dados.'})
+    except Exception as e:
+     return send(self,500,{'error':str(e)})
+   if path=='/api/services/restore':
+    os=order_text(p.get('execution_order',''))
+    if not os: return send(self,400,{'error':'Informe uma Ordem de Execução válida.'})
+    try:
+     with connect() as c:
+      actor=require_operator(c)
+      exclusion=c.execute('SELECT * FROM service_base_exclusions WHERE execution_order=?',(os,)).fetchone()
+      if not exclusion: return send(self,404,{'error':'Esta ordem não consta entre as excluídas da Base de Dados.'})
+      now=datetime.datetime.now().isoformat(timespec='seconds')
+      old_snapshot={'base_status':'Excluída','reason':exclusion['reason']}
+      new_snapshot={'base_status':'Ativa','reason':'Restaurada à Base de Dados'}
+      # Preserve both sides of the administrative event in the permanent order history.
+      c.execute('INSERT INTO service_edit_history(execution_order,old_payload,new_payload,changed_by,changed_at,change_type) VALUES(?,?,?,?,?,?)',(os,json.dumps({'base_status':'Ativa'},ensure_ascii=False),json.dumps(old_snapshot,ensure_ascii=False),exclusion['excluded_by'],exclusion['excluded_at'],'base_exclusion'))
+      c.execute('INSERT INTO service_edit_history(execution_order,old_payload,new_payload,changed_by,changed_at,change_type) VALUES(?,?,?,?,?,?)',(os,json.dumps(old_snapshot,ensure_ascii=False),json.dumps(new_snapshot,ensure_ascii=False),actor,now,'base_restore'))
+      c.execute('DELETE FROM service_base_exclusions WHERE execution_order=?',(os,))
+     return send(self,200,{'ok':True,'execution_order':os,'restored_by':actor,'restored_at':now,'message':'Ordem restaurada à Base de Dados. Cadastro de Serviços e Calendário foram preservados.'})
+    except Exception as e:
+     return send(self,500,{'error':str(e)})
+   if path=='/api/google-sheets/configure':
+    source=str(p.get('spreadsheet_url','')).strip(); gid=str(p.get('gid','0')).strip()
+    match=re.search(r'/spreadsheets/d/([A-Za-z0-9_-]+)',source)
+    sid=match.group(1) if match else (source if re.fullmatch(r'[A-Za-z0-9_-]{20,}',source) else '')
+    if not sid: return send(self,400,{'error':'Informe o link completo do Google Sheets ou o ID da planilha.'})
+    if not re.fullmatch(r'\d{1,12}',gid): return send(self,400,{'error':'O gid da aba deve ser numérico.'})
+    with connect() as c:
+     set_app_setting(c,'google_sheets_spreadsheet_id',sid); set_app_setting(c,'google_sheets_gid',gid)
+    return send(self,200,{'ok':True,'spreadsheet_id':sid,'gid':gid})
+   if path=='/api/google-sheets/preview':
+    with connect() as c: cfg=google_sheet_config(c)
+    if not GOOGLE_SERVICE_ACCOUNT_FILE.is_file(): return send(self,400,{'error':'Credencial não encontrada. Coloque o JSON da Conta de Serviço em secrets\\google_sheets_service_account.json no computador servidor.'})
+    try: title,headers,source_rows,email=google_sheet_rows(cfg['spreadsheet_id'],cfg['gid'])
+    except ValueError as exc: return send(self,400,{'error':str(exc)})
+    with connect() as c: items,counts=build_google_preview(c,source_rows)
+    token=secrets.token_urlsafe(24); now=datetime.datetime.now(datetime.timezone.utc).isoformat(timespec='seconds')
+    entry={'user_id':self.user['id'],'created_at':now,'sheet_title':title,'headers':headers,'items':items,'counts':counts,'spreadsheet_id':cfg['spreadsheet_id'],'gid':cfg['gid'],'service_account_email':email}
+    with _google_previews_lock:
+     cutoff=datetime.datetime.now(datetime.timezone.utc)-datetime.timedelta(minutes=45)
+     for key,value in list(_google_previews.items()):
+      try: created=datetime.datetime.fromisoformat(value['created_at'])
+      except Exception: created=cutoff-datetime.timedelta(seconds=1)
+      if created<cutoff: _google_previews.pop(key,None)
+     _google_previews[token]=entry
+    public_items=[{k:v for k,v in item.items() if not k.startswith('_')} for item in items]
+    return send(self,200,{'ok':True,'preview_id':token,'sheet_title':title,'headers':headers,'total_rows':len(source_rows),'counts':counts,'items':public_items,'expires_in_minutes':45})
+   if path=='/api/google-sheets/commit':
+    preview_id=str(p.get('preview_id','')).strip(); approved=set(order_text(x) for x in p.get('approved_updates',[]) if str(x).strip())
+    with _google_previews_lock: preview=_google_previews.get(preview_id)
+    if not preview: return send(self,410,{'error':'A prévia expirou ou não existe. Faça uma nova consulta ao Google Sheets.'})
+    if preview['user_id']!=self.user['id']: return send(self,403,{'error':'Esta prévia foi criada por outra conta.'})
+    available_updates={x['execution_order'] for x in preview['items'] if x['kind']=='update'}
+    if not approved.issubset(available_updates): return send(self,400,{'error':'A lista de atualizações aprovadas não corresponde à prévia.'})
+    selected=[x for x in preview['items'] if x['kind']=='new' or (x['kind']=='update' and x['execution_order'] in approved)]
+    if not selected: return send(self,400,{'error':'Não há novas ordens ou alterações aprovadas para gravar.'})
+    now=datetime.datetime.now().isoformat(timespec='seconds'); inserted=updated=linked=0
+    try:
+     with connect() as c:
+      actor=require_operator(c)
+      # Confere se nenhum registro foi alterado entre a prévia e a confirmação.
+      for item in selected:
+       if item['kind']!='update': continue
+       current=c.execute('SELECT * FROM services WHERE TRIM(execution_order)=? ORDER BY id DESC LIMIT 1',(item['execution_order'],)).fetchone()
+       if not current: raise ValueError(f"A ordem {item['execution_order']} mudou desde a prévia. Consulte novamente.")
+       current_payload=payload(current)
+       for key,expected in item.get('_old_snapshot',{}).items():
+        if str(current_payload.get(key,'') or '')!=expected: raise ValueError(f"A ordem {item['execution_order']} foi alterada por outra pessoa após a prévia. Consulte novamente antes de gravar.")
+      cur=c.execute('INSERT INTO import_batches(file_name,sheet_name,total_rows,created_at,imported_by) VALUES(?,?,?,?,?)',(f"Google Sheets — {preview['spreadsheet_id'][:12]}",preview['sheet_title'],len(selected),now,actor)); bid=cur.lastrowid
+      for item in selected:
+       data={str(k):str(v or '').strip() for k,v in item['data'].items()}; os=order_text(item['execution_order']); data['ORDEM DE EXECUÇÃO']=os
+       oldrow=c.execute('SELECT * FROM services WHERE TRIM(execution_order)=? ORDER BY id DESC LIMIT 1',(os,)).fetchone()
+       if oldrow:
+        old=payload(oldrow); merged=dict(old); merged.update({k:v for k,v in data.items() if v!=''})
+        # QTD UPS é um campo quantitativo novo; não deve ser confundido com
+        # o antigo STATUS EXECUÇÃO nem gravado no campo legado execution_status.
+        c.execute('UPDATE services SET source_payload=?,execution_order=?,inspection_order=?,indexing=?,inspection_date=?,busbar=?,district=? WHERE id=?',(json.dumps(merged,ensure_ascii=False),os,str(merged.get('ORDEM DE INSPEÇÃO') or ''),str(merged.get('INDEXAÇÃO') or ''),str(merged.get('DATA INSPEÇÃO') or ''),str(merged.get('BARRAMENTO') or ''),str(merged.get('CONJUNTO') or ''),oldrow['id']))
+        c.execute('INSERT INTO service_edit_history(execution_order,old_payload,new_payload,changed_by,changed_at,change_type) VALUES(?,?,?,?,?,?)',(os,json.dumps(old,ensure_ascii=False),json.dumps(merged,ensure_ascii=False),actor,now,'Atualização confirmada do Google Sheets')); updated+=1
+       else:
+        c.execute('INSERT INTO services(batch_id,source_row,source_payload,execution_order,inspection_order,indexing,inspection_date,busbar,district,imported_at) VALUES(?,?,?,?,?,?,?,?,?,?)',(bid,inserted+1,json.dumps(data,ensure_ascii=False),os,str(data.get('ORDEM DE INSPEÇÃO') or ''),str(data.get('INDEXAÇÃO') or ''),str(data.get('DATA INSPEÇÃO') or ''),str(data.get('BARRAMENTO') or ''),str(data.get('CONJUNTO') or ''),now)); inserted+=1
+       pkg=str(data.get('Pacote_Mês') or '').strip()
+       if pkg:
+        c.execute('INSERT OR IGNORE INTO service_plan_links(execution_order,package_month,created_at) VALUES(?,?,?)',(os,pkg,now)); linked+=c.execute('SELECT changes()').fetchone()[0]
+      c.execute('UPDATE import_batches SET total_rows=? WHERE id=?',(inserted+updated,bid))
+      counts={'inserted':inserted,'updated':updated,'same':preview['counts']['same_count'],'invalid':preview['counts']['invalid_count'],'duplicates':preview['counts']['duplicate_count'],'skipped_updates':preview['counts']['changed_count']-updated,'plan_links_added':linked}
+      set_app_setting(c,'google_sheets_last_sync_at',now); set_app_setting(c,'google_sheets_last_sync_by',actor); set_app_setting(c,'google_sheets_last_sync_counts',json.dumps(counts,ensure_ascii=False))
+    except ValueError as exc: return send(self,409,{'error':str(exc)})
+    with _google_previews_lock: _google_previews.pop(preview_id,None)
+    return send(self,200,{'ok':True,**counts,'batch_id':bid,'sheet_title':preview['sheet_title']})
+   admin_match=re.match(r'^/api/admin/users/(\d+)/(approve|reject|status|role|reset-password)$',path)
+   if admin_match:
+    uid=int(admin_match.group(1)); action=admin_match.group(2)
+    with connect() as c:
+     row=c.execute('SELECT * FROM app_users WHERE id=?',(uid,)).fetchone()
+     if not row: return send(self,404,{'error':'Usuário não encontrado.'})
+     if row['is_primary'] and action in ('reject','status','role'):
+      if action=='role' and str(p.get('role',''))=='admin':
+       return send(self,200,{'ok':True,'message':'A conta principal já possui perfil de administrador.'})
+      return send(self,409,{'error':'Esta é a conta principal do sistema. Ela não pode ser desativada, recusada ou rebaixada de perfil.'})
+     if action=='approve':
+      role=str(p.get('role','user'))
+      if row['status']!='pending': return send(self,409,{'error':'Somente solicitações pendentes podem ser aprovadas.'})
+      if role not in ('admin','user'): return send(self,400,{'error':'Perfil inválido.'})
+      active=c.execute("SELECT COUNT(*) n FROM app_users WHERE status='active' AND role=?",(role,)).fetchone()['n']
+      limit=2 if role=='admin' else 5
+      if active>=limit: return send(self,409,{'error':f'Limite de {limit} contas ativas para esse perfil atingido.'})
+      now=datetime.datetime.now(datetime.timezone.utc).isoformat(timespec='seconds')
+      c.execute("UPDATE app_users SET role=?,status='active',approved_at=?,approved_by=? WHERE id=?",(role,now,self.user['id'],uid))
+      return send(self,200,{'ok':True,'message':'Usuário aprovado.'})
+     if action=='reject':
+      if row['status']!='pending': return send(self,409,{'error':'Somente solicitações pendentes podem ser recusadas.'})
+      c.execute("UPDATE app_users SET status='rejected' WHERE id=?",(uid,)); return send(self,200,{'ok':True})
+     if action=='status':
+      active=bool(p.get('active'))
+      if uid==self.user['id'] and not active: return send(self,400,{'error':'Você não pode desativar a própria conta.'})
+      if not active and row['role']=='admin' and row['status']=='active':
+       n=c.execute("SELECT COUNT(*) n FROM app_users WHERE status='active' AND role='admin'").fetchone()['n']
+       if n<=1: return send(self,409,{'error':'Não é possível desativar o último administrador ativo.'})
+      if active:
+       role=row['role']; n=c.execute("SELECT COUNT(*) n FROM app_users WHERE status='active' AND role=? AND id<>?",(role,uid)).fetchone()['n']
+       limit=2 if role=='admin' else 5
+       if n>=limit: return send(self,409,{'error':f'Limite de {limit} contas ativas para esse perfil atingido.'})
+       c.execute("UPDATE app_users SET status='active' WHERE id=?",(uid,))
+      else:
+       c.execute("UPDATE app_users SET status='inactive' WHERE id=?",(uid,)); c.execute('DELETE FROM app_sessions WHERE user_id=?',(uid,))
+      return send(self,200,{'ok':True})
+     if action=='role':
+      role=str(p.get('role',''))
+      if role not in ('admin','user') or row['status']!='active': return send(self,400,{'error':'Perfil inválido ou conta não ativa.'})
+      if row['role']=='admin' and role=='user':
+       n=c.execute("SELECT COUNT(*) n FROM app_users WHERE status='active' AND role='admin'").fetchone()['n']
+       if n<=1: return send(self,409,{'error':'O sistema precisa manter ao menos um administrador ativo.'})
+      n=c.execute("SELECT COUNT(*) n FROM app_users WHERE status='active' AND role=? AND id<>?",(role,uid)).fetchone()['n']; limit=2 if role=='admin' else 5
+      if n>=limit: return send(self,409,{'error':f'Limite de {limit} contas ativas para esse perfil atingido.'})
+      c.execute('UPDATE app_users SET role=? WHERE id=?',(role,uid)); return send(self,200,{'ok':True})
+     if action=='reset-password':
+      new=str(p.get('new_password',''))
+      if len(new)<12: return send(self,400,{'error':'A nova senha deve ter pelo menos 12 caracteres.'})
+      c.execute('UPDATE app_users SET password_hash=? WHERE id=?',(password_hash(new),uid)); c.execute('DELETE FROM app_sessions WHERE user_id=?',(uid,))
+      return send(self,200,{'ok':True,'message':'Senha redefinida. As sessões anteriores foram encerradas.'})
+   if path=='/api/admin/users':
+    name=str(p.get('display_name','')).strip(); username=str(p.get('username','')).strip(); password=str(p.get('password','')); role=str(p.get('role','user'))
+    try: valid_credentials(name,username,password)
+    except ValueError as e: return send(self,400,{'error':str(e)})
+    if role not in ('admin','user'): return send(self,400,{'error':'Perfil inválido.'})
+    with connect() as c:
+     count=c.execute("SELECT COUNT(*) n FROM app_users WHERE status='active' AND role=?",(role,)).fetchone()['n']; limit=2 if role=='admin' else 5
+     if count>=limit: return send(self,409,{'error':f'Limite de {limit} contas ativas para esse perfil atingido.'})
+     try: c.execute("INSERT INTO app_users(display_name,username,password_hash,role,status,created_at,approved_at,approved_by) VALUES(?,?,?,?,'active',?,?,?)",(name,username,password_hash(password),role,datetime.datetime.now(datetime.timezone.utc).isoformat(timespec='seconds'),datetime.datetime.now(datetime.timezone.utc).isoformat(timespec='seconds'),self.user['id']))
+     except sqlite3.IntegrityError: return send(self,409,{'error':'Esse login já está cadastrado.'})
+    return send(self,201,{'ok':True})
+   if path=='/api/extra-demands':
+    fields=['locality','occurrence','nds','team_code','completion_date','execution_order','al','component_no','busbar','anomaly_description','defect_qty','si','reason_observation','status','month']
+    data={k:str(p.get(k,'') or '').strip() for k in fields}
+    allowed_status={'Executado','Pendente','Reprogramada','N/A'}
+    if data['status'] not in allowed_status: data['status']='Pendente'
+    with connect() as c:
+     actor=require_operator(c); now=datetime.datetime.now().isoformat(timespec='seconds')
+     if data['locality']: c.execute('INSERT OR IGNORE INTO extra_demand_cities(name) VALUES(?)',(data['locality'],))
+     cur=c.execute('INSERT INTO extra_demands('+','.join(fields)+',created_by,created_at,updated_by,updated_at) VALUES('+','.join('?' for _ in range(len(fields)+4))+')',tuple(data[k] for k in fields)+(actor,now,actor,now))
+     return send(self,201,{'ok':True,'id':cur.lastrowid,'created_by':actor})
+   if path=='/api/extra-demands/cities':
+    name=str(p.get('name','')).strip()
+    if not name: return send(self,400,{'error':'Informe o nome da localidade.'})
+    with connect() as c:
+     require_operator(c)
+     try: c.execute('INSERT INTO extra_demand_cities(name) VALUES(?)',(name,))
+     except sqlite3.IntegrityError: pass
+     return send(self,201,{'ok':True,'name':name})
+   if path=='/api/unavailabilities':
+    start=str(p.get('start_date','')).strip(); end=str(p.get('end_date','')).strip()
+    teams=p.get('teams',[]); kind=str(p.get('type','')).strip(); description=str(p.get('description','')).strip(); observation=str(p.get('observation','')).strip()
+    allowed_types={'Folga','Sobreaviso','Férias','Afastamento','Indisponível'}
+    allowed_desc={'Turno Inteiro','Meio Turno'}
+    if not start or not end or end<start: return send(self,400,{'error':'Informe um período válido: a data final não pode ser anterior à inicial.'})
+    if not isinstance(teams,list) or not teams: return send(self,400,{'error':'Selecione ao menos uma equipe.'})
+    if kind not in allowed_types or description not in allowed_desc: return send(self,400,{'error':'Selecione um tipo e uma descrição válidos.'})
+    teams=list(dict.fromkeys(str(t).strip() for t in teams if str(t).strip()))
+    if not teams: return send(self,400,{'error':'Selecione ao menos uma equipe.'})
+    import uuid
+    group_id=uuid.uuid4().hex; now=datetime.datetime.now().isoformat(timespec='seconds')
+    with connect() as c:
+     actor=require_operator(c)
+     known={r['code'] for r in c.execute('SELECT code FROM teams WHERE active=1').fetchall()}
+     invalid=[t for t in teams if t not in known]
+     if invalid: return send(self,400,{'error':'Equipe(s) inválida(s): '+', '.join(invalid)})
+     for team in teams:
+      c.execute('INSERT INTO unavailabilities(group_id,start_date,end_date,team_code,type,description,observation,created_by,created_at) VALUES(?,?,?,?,?,?,?,?,?)',(group_id,start,end,team,kind,description,observation,actor,now))
+    return send(self,201,{'ok':True,'group_id':group_id,'teams':teams,'created_by':actor})
+   if path=='/api/calendar/reorder':
+    team=str(p.get('team_code','')).strip(); date=str(p.get('scheduled_date','')).strip(); ids=p.get('ids',[])
+    if not team or not date or not isinstance(ids,list) or not ids: return send(self,400,{'error':'Informe equipe, data e sequência dos serviços.'})
+    try: ids=[int(x) for x in ids]
+    except (TypeError,ValueError): return send(self,400,{'error':'A sequência contém identificadores inválidos.'})
+    if len(ids)!=len(set(ids)): return send(self,400,{'error':'A sequência contém serviços repetidos.'})
+    with connect() as c:
+     actor=require_operator(c)
+     rows=c.execute('SELECT id FROM program_services WHERE team_code=? AND scheduled_date=? ORDER BY id',(team,date)).fetchall()
+     current={int(x['id']) for x in rows}
+     if current!=set(ids): return send(self,409,{'error':'A lista de serviços mudou. Atualize o calendário e tente organizar novamente.'})
+     now=datetime.datetime.now().isoformat(timespec='seconds')
+     c.execute('BEGIN IMMEDIATE')
+     for seq,sid in enumerate(ids,1): c.execute('UPDATE program_services SET sequence_no=?,updated_at=? WHERE id=?',(seq,now,sid))
+    return send(self,200,{'ok':True,'count':len(ids),'changed_by':actor})
+   if path=='/api/base/bulk-preview':
+    headers=p.get('headers',[]); rows=p.get('rows',[])
+    if not isinstance(headers,list) or not isinstance(rows,list) or not rows: return send(self,400,{'error':'Cole ao menos uma linha com cabeçalho e dados.'})
+    results=[]; seen=set()
+    with connect() as c:
+     for idx,raw in enumerate(rows,1):
+      data={str(k):str(v or '').strip() for k,v in raw.items() if str(k) in headers}
+      os=order_text(data.get('ORDEM DE EXECUÇÃO',''))
+      if not os: results.append({'line':idx,'execution_order':'','kind':'invalid','issue':'ORDEM DE EXECUÇÃO vazia','data':data,'differences':{}}); continue
+      if os in seen: results.append({'line':idx,'execution_order':os,'kind':'duplicate-paste','issue':'Ordem repetida na colagem','data':data,'differences':{}}); continue
+      seen.add(os)
+      oldrow=c.execute('SELECT * FROM services WHERE TRIM(execution_order)=? ORDER BY id DESC LIMIT 1',(os,)).fetchone()
+      if not oldrow: results.append({'line':idx,'execution_order':os,'kind':'new','issue':'Nova ordem','data':data,'differences':{}}); continue
+      old=payload(oldrow); diffs={k:{'old':str(old.get(k,'') or ''),'new':str(v or '')} for k,v in data.items() if str(old.get(k,'') or '').strip()!=str(v or '').strip()}
+      results.append({'line':idx,'execution_order':os,'kind':'update' if diffs else 'same','issue':'Dados diferentes — requer confirmação' if diffs else 'Já existe e está igual','data':data,'differences':diffs})
+    send(self,200,{'items':results,'new_count':sum(x['kind']=='new' for x in results),'changed_count':sum(x['kind']=='update' for x in results),'same_count':sum(x['kind']=='same' for x in results),'invalid_count':sum(x['kind'] in ('invalid','duplicate-paste') for x in results)})
+   if path=='/api/settings': return send(self,405,{'error':'A identificação agora vem da conta autenticada.'})
+   if path=='/api/base/bulk-save':
+    items=p.get('items',[]); approved=set(order_text(x) for x in p.get('approved_updates',[])); month=str(p.get('package_month','')).strip()
+    if not isinstance(items,list) or not items: return send(self,400,{'error':'Nenhuma linha para gravar.'})
+    now=datetime.datetime.now().isoformat(timespec='seconds'); inserted=updated=linked=0
+    with connect() as c:
+     actor=require_operator(c)
+     cur=c.execute('INSERT INTO import_batches(file_name,sheet_name,total_rows,created_at,imported_by) VALUES(?,?,?,?,?)',('Cadastro manual em massa','Base de dados',len(items),now,actor)); bid=cur.lastrowid
+     for item in items:
+      data={str(k):str(v or '').strip() for k,v in item.items()}; os=order_text(data.get('ORDEM DE EXECUÇÃO',''))
+      if not os: continue
+      data['ORDEM DE EXECUÇÃO']=os
+      oldrow=c.execute('SELECT * FROM services WHERE TRIM(execution_order)=? ORDER BY id DESC LIMIT 1',(os,)).fetchone()
+      if oldrow:
+       old=payload(oldrow)
+       if os in approved:
+        merged=dict(old); merged.update(data)
+        c.execute('UPDATE services SET source_payload=?,execution_order=?,inspection_order=?,indexing=?,inspection_date=?,busbar=?,district=?,execution_status=?,executed_status=? WHERE id=?',(json.dumps(merged,ensure_ascii=False),os,str(merged.get('ORDEM DE INSPEÇÃO') or ''),str(merged.get('INDEXAÇÃO') or ''),str(merged.get('DATA INSPEÇÃO') or ''),str(merged.get('BARRAMENTO') or ''),str(merged.get('CONJUNTO') or ''),str(merged.get('STATUS EXECUÇÃO') or ''),str(merged.get('Executado') or ''),oldrow['id']))
+        c.execute('INSERT INTO service_edit_history(execution_order,old_payload,new_payload,changed_by,changed_at,change_type) VALUES(?,?,?,?,?,?)',(os,json.dumps(old,ensure_ascii=False),json.dumps(merged,ensure_ascii=False),actor,now,'Atualização confirmada em massa')); updated+=1
+      else:
+       c.execute('INSERT INTO services(batch_id,source_row,source_payload,execution_order,inspection_order,indexing,inspection_date,busbar,district,execution_status,executed_status,imported_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',(bid,inserted+1,json.dumps(data,ensure_ascii=False),os,str(data.get('ORDEM DE INSPEÇÃO') or ''),str(data.get('INDEXAÇÃO') or ''),str(data.get('DATA INSPEÇÃO') or ''),str(data.get('BARRAMENTO') or ''),str(data.get('CONJUNTO') or ''),str(data.get('STATUS EXECUÇÃO') or ''),str(data.get('Executado') or ''),now)); inserted+=1
+      pkg=str(data.get('Pacote_Mês') or month).strip()
+      if pkg:
+       c.execute('INSERT OR IGNORE INTO service_plan_links(execution_order,package_month,created_at) VALUES(?,?,?)',(os,pkg,now)); linked+=c.execute('SELECT changes()').fetchone()[0]
+     c.execute('UPDATE import_batches SET total_rows=? WHERE id=?',(inserted,bid))
+    return send(self,200,{'ok':True,'inserted':inserted,'updated':updated,'plan_links_added':linked,'skipped_existing':len(items)-inserted-updated})
+   if path=='/api/import':
+    rows=p.get('rows',[])
+    if not isinstance(rows,list) or not rows: return send(self,400,{'error':'Nenhum registro para importar.'})
+    now=datetime.datetime.now().isoformat(timespec='seconds')
+    with connect() as c:
+     actor=require_operator(c)
+     cur=c.execute('INSERT INTO import_batches(file_name,sheet_name,total_rows,created_at,imported_by) VALUES(?,?,?,?,?)',(str(p.get('fileName','arquivo.xlsx'))[:255],str(p.get('sheetName','Planilha1'))[:120],len(rows),now,actor)); bid=cur.lastrowid
+     for idx,r in enumerate(rows,2):
+      get=lambda k: r.get(k)
+      c.execute('INSERT INTO services(batch_id,source_row,source_payload,execution_order,inspection_order,indexing,inspection_date,busbar,district,execution_status,executed_status,imported_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',(bid,idx,json.dumps(r,ensure_ascii=False,default=str),order_text(get('ORDEM DE EXECUÇÃO')) or None,str(get('ORDEM DE INSPEÇÃO') or '') or None,str(get('INDEXAÇÃO') or '') or None,str(get('DATA INSPEÇÃO') or '') or None,str(get('BARRAMENTO') or '') or None,str(get('CONJUNTO') or '') or None,str(get('STATUS EXECUÇÃO') or '') or None,str(get('Executado') or '') or None,now))
+    return send(self,200,{'ok':True,'batchId':bid,'imported':len(rows)})
+   if path=='/api/teams':
+    code=str(p.get('code','')).strip().upper()
+    if not code: return send(self,400,{'error':'Informe o código da equipe.'})
+    with connect() as c:
+     actor=require_operator(c)
+     c.execute("INSERT INTO teams(code,name,category,created_by,updated_by) VALUES(?,?,'retorno',?,?) ON CONFLICT(code) DO UPDATE SET active=1,updated_by=excluded.updated_by",(code,code,actor,actor))
+    return send(self,200,{'ok':True,'code':code})
+   if path=='/api/services/return':
+    os=order_text(p.get('execution_order','')); status=normalize_return_status(str(p.get('status','')).strip()); reason=str(p.get('reason','')).strip(); observation=str(p.get('observation','')).strip()
+    try: program_id=int(p.get('program_service_id') or 0)
+    except (TypeError,ValueError): program_id=0
+    allowed={'Executado','Não executado','Reprogramar'}
+    if not os or status not in allowed or not program_id: return send(self,400,{'error':'Informe a ordem, o agendamento e um status de retorno válido.'})
+    with connect() as c:
+     actor=require_operator(c)
+     if not service_lookup(c,os): return send(self,404,{'error':'Ordem não encontrada na Base de dados.'})
+     ps=c.execute('SELECT * FROM program_services WHERE id=? AND execution_order=?',(program_id,os)).fetchone()
+     if not ps: return send(self,404,{'error':'Agendamento não encontrado. Atualize a tela e tente novamente.'})
+     now=datetime.datetime.now().isoformat(timespec='seconds')
+     cur=c.execute('INSERT INTO service_return_history(execution_order,status,reason,observation,changed_by,changed_at,team_code,scheduled_date,program_service_id) VALUES(?,?,?,?,?,?,?,?,?)',(os,status,reason,observation,actor,now,ps['team_code'],ps['scheduled_date'],program_id))
+     history_id=cur.lastrowid
+     c.execute('UPDATE program_services SET status=?,reason=?,observation=?,updated_at=? WHERE id=?',(status,reason,observation,now,program_id))
+     add_history(c,program_id,ps['team_code'],ps['scheduled_date'],status,reason,actor,'Retorno de campo')
+     refresh_current_return(c,os)
+    return send(self,200,{'ok':True,'history_id':history_id,'program_service_id':program_id,'execution_order':os,'status':status,'changed_by':actor,'changed_at':now})
+   if path=='/api/services/return-bulk':
+    items=p.get('items',[])
+    allowed={'Executado','Não executado','Reprogramar'}
+    if not isinstance(items,list) or not items: return send(self,400,{'error':'Selecione ao menos uma ordem e informe os retornos.'})
+    now=datetime.datetime.now().isoformat(timespec='seconds')
+    with connect() as c:
+     try:
+      c.execute('BEGIN IMMEDIATE')
+      actor=require_operator(c)
+      prepared=[]
+      seen=set()
+      for item in items:
+       os=order_text(item.get('execution_order',''))
+       try: program_id=int(item.get('program_service_id') or 0)
+       except (TypeError,ValueError): program_id=0
+       status=normalize_return_status(str(item.get('status','')).strip())
+       reason=str(item.get('reason','')).strip(); observation=str(item.get('observation','')).strip()
+       if not os or not program_id or status not in allowed: raise ValueError('Há uma linha com Ordem, agendamento ou Status inválido. Nenhum retorno foi gravado.')
+       if program_id in seen: raise ValueError(f'A ordem {os} foi selecionada mais de uma vez. Nenhum retorno foi gravado.')
+       seen.add(program_id)
+       if not service_lookup(c,os): raise ValueError(f'Ordem {os} não encontrada na Base de Dados. Nenhum retorno foi gravado.')
+       ps=c.execute('SELECT * FROM program_services WHERE id=? AND execution_order=?',(program_id,os)).fetchone()
+       if not ps: raise ValueError(f'Agendamento da ordem {os} não encontrado. Atualize a tela. Nenhum retorno foi gravado.')
+       prepared.append((os,program_id,status,reason,observation,ps))
+      for os,program_id,status,reason,observation,ps in prepared:
+       c.execute('INSERT INTO service_return_history(execution_order,status,reason,observation,changed_by,changed_at,team_code,scheduled_date,program_service_id) VALUES(?,?,?,?,?,?,?,?,?)',(os,status,reason,observation,actor,now,ps['team_code'],ps['scheduled_date'],program_id))
+       c.execute('UPDATE program_services SET status=?,reason=?,observation=?,updated_at=? WHERE id=?',(status,reason,observation,now,program_id))
+       add_history(c,program_id,ps['team_code'],ps['scheduled_date'],status,reason,actor,'Retorno de campo em massa')
+       refresh_current_return(c,os)
+     except Exception as e:
+      c.rollback()
+      if isinstance(e,ValueError): return send(self,400,{'error':str(e)})
+      raise
+    return send(self,200,{'ok':True,'updated':len(items),'changed_by':actor,'changed_at':now})
+   if path=='/api/program-services/bulk':
+    items=p.get('items',[]); team=str(p.get('team_code','')); date=str(p.get('scheduled_date',''))
+    if not isinstance(items,list) or not items: return send(self,400,{'error':'Nenhuma ordem válida para lançar.'})
+    now=datetime.datetime.now().isoformat(timespec='seconds'); created=[]
+    with connect() as c:
+     try:
+      c.execute('BEGIN IMMEDIATE')
+      actor=require_operator(c)
+      for idx,item in enumerate(items,1):
+       os=order_text(item.get('execution_order','')); found=service_lookup(c,os)
+       if not found: raise ValueError(f'Ordem {os}: não encontrada na Base de dados.')
+       state=programming_state(c,os)
+       if state!='Encontrada e disponível': raise ValueError(f'Ordem {os}: {state}.')
+       next_seq=c.execute('SELECT COALESCE(MAX(sequence_no),0)+1 AS n FROM program_services WHERE team_code=? AND scheduled_date=?',(team,date)).fetchone()['n']
+       cur=c.execute('INSERT INTO program_services(execution_order,origin,team_code,scheduled_date,authorization,status,reason,observation,created_at,updated_at,sequence_no) VALUES(?,?,?,?,?,?,?,?,?,?,?)',(os,'PLANO DE MANUTENÇÃO',team,date,str(item.get('authorization','')),str(item.get('status','')),str(item.get('reason','')),str(item.get('observation','')),now,now,next_seq))
+       sid=cur.lastrowid
+       if date and team: add_history(c,sid,team,date,str(item.get('status','')),str(item.get('reason','')),actor,'Cadastro')
+       refresh_current_return(c,os)
+       created.append(sid)
+      rows=[out(c,c.execute('SELECT * FROM program_services WHERE id=?',(sid,)).fetchone()) for sid in created]
+      c.commit()
+      return send(self,201,{'ok':True,'created':len(rows),'services':rows})
+     except (ValueError,sqlite3.IntegrityError) as e:
+      c.rollback(); return send(self,409,{'error':str(e),'created':0})
+   if path=='/api/program-services':
+    os=order_text(p.get('execution_order',''))
+    if not os: return send(self,400,{'error':'Informe a Ordem de Serviço.'})
+    now=datetime.datetime.now().isoformat(timespec='seconds')
+    with connect() as c:
+     actor=require_operator(c)
+     found=service_lookup(c,os)
+     if not found: return send(self,404,{'error':'Ordem não encontrada na Base de dados. Confira o número informado.'})
+     state=programming_state(c,os)
+     if state!='Encontrada e disponível': return send(self,409,{'error':f'{state}. Esta ordem só poderá ser programada novamente após retorno de campo, exceto quando já finalizada.'})
+     try:
+      team=str(p.get('team_code','')); date=str(p.get('scheduled_date','')); next_seq=c.execute('SELECT COALESCE(MAX(sequence_no),0)+1 AS n FROM program_services WHERE team_code=? AND scheduled_date=?',(team,date)).fetchone()['n']
+      cur=c.execute('INSERT INTO program_services(execution_order,origin,team_code,scheduled_date,authorization,status,reason,observation,created_at,updated_at,sequence_no) VALUES(?,?,?,?,?,?,?,?,?,?,?)',(os,'PLANO DE MANUTENÇÃO',team,date,str(p.get('authorization','')),str(p.get('status','')),str(p.get('reason','')),str(p.get('observation','')),now,now,next_seq))
+     except sqlite3.IntegrityError: return send(self,409,{'error':'Esta Ordem de Serviço já está cadastrada. Edite o cadastro existente para reprogramar.'})
+     sid=cur.lastrowid
+     if p.get('scheduled_date') and p.get('team_code'): add_history(c,sid,p['team_code'],p['scheduled_date'],p.get('status',''),p.get('reason',''),actor,'Cadastro')
+     refresh_current_return(c,os)
+     return send(self,201,out(c,c.execute('SELECT * FROM program_services WHERE id=?',(sid,)).fetchone()))
+   return send(self,404,{'error':'Rota não encontrada.'})
+  except Exception as e: return send(self,500,{'error':str(e)})
+ def do_PUT(self):
+  if not self._authorize(): return
+  em=re.match(r'^/api/extra-demands/(\d+)$',urlparse(self.path).path)
+  if em:
+   try:
+    p=self._json(); fields=['locality','occurrence','nds','team_code','completion_date','execution_order','al','component_no','busbar','anomaly_description','defect_qty','si','reason_observation','status','month']
+    data={k:str(p.get(k,'') or '').strip() for k in fields}
+    if data['status'] not in {'Executado','Pendente','Reprogramada','N/A'}: return send(self,400,{'error':'Status inválido.'})
+    with connect() as c:
+     actor=require_operator(c); now=datetime.datetime.now().isoformat(timespec='seconds')
+     if data['locality']: c.execute('INSERT OR IGNORE INTO extra_demand_cities(name) VALUES(?)',(data['locality'],))
+     cur=c.execute('UPDATE extra_demands SET '+','.join(k+'=?' for k in fields)+',updated_by=?,updated_at=? WHERE id=?',tuple(data[k] for k in fields)+(actor,now,int(em.group(1))))
+     if not cur.rowcount: return send(self,404,{'error':'Demanda extra não encontrada.'})
+    return send(self,200,{'ok':True,'id':int(em.group(1)),'updated_by':actor})
+   except Exception as e: return send(self,500,{'error':str(e)})
+  m=re.match(r'^/api/program-services/(\d+)$',urlparse(self.path).path)
+  if not m: return send(self,404,{'error':'Rota não encontrada.'})
+  try:
+   p=self._json(); sid=int(m.group(1)); now=datetime.datetime.now().isoformat(timespec='seconds')
+   with connect() as c:
+    c.execute('BEGIN IMMEDIATE')
+    actor=require_operator(c)
+    old=c.execute('SELECT * FROM program_services WHERE id=?',(sid,)).fetchone()
+    if not old: return send(self,404,{'error':'Cadastro não encontrado.'})
+    revision=p.get('revision')
+    if type(revision) is not int or revision!=old['revision']:
+     return send(self,409,{'code':'program_version_conflict','error':'Esta programação mudou ou foi aberta em uma versão anterior do sistema. Recarregue o cadastro e revise antes de salvar.'})
+    team=str(p.get('team_code',old['team_code'])); date=str(p.get('scheduled_date',old['scheduled_date']))
+    ret=current_program_return(c,old['execution_order'])
+    if ret and ret['status']=='Executado' and (date!=old['scheduled_date'] or team!=old['team_code']):
+     return send(self,409,{'error':'Este serviço já recebeu retorno Executado. A programação está bloqueada definitivamente.'})
+    sequence_no=old['sequence_no']
+    if team!=old['team_code'] or date!=old['scheduled_date']:
+     sequence_no=c.execute('SELECT COALESCE(MAX(sequence_no),0)+1 AS n FROM program_services WHERE team_code=? AND scheduled_date=? AND id<>?',(team,date,sid)).fetchone()['n']
+    c.execute('UPDATE program_services SET team_code=?,scheduled_date=?,sequence_no=?,authorization=?,status=?,reason=?,observation=?,updated_at=? WHERE id=?',(team,date,sequence_no,str(p.get('authorization',old['authorization'])),str(p.get('status',old['status'])),str(p.get('reason',old['reason'])),str(p.get('observation',old['observation'])),now,sid))
+    new_status=str(p.get('status',old['status'])); new_reason=str(p.get('reason',old['reason']))
+    if date!=old['scheduled_date'] or team!=old['team_code'] or new_status!=old['status'] or new_reason!=old['reason']:
+     change_type='Alteração de planejamento' if date!=old['scheduled_date'] or team!=old['team_code'] else 'Atualização de status/motivo'
+     add_history(c,sid,team,date,new_status,new_reason,actor,change_type)
+    refresh_current_return(c,old['execution_order'])
+    result=out(c,c.execute('SELECT * FROM program_services WHERE id=?',(sid,)).fetchone())
+   return send(self,200,result)
+  except Exception as e: return send(self,500,{'error':str(e)})
+
+ def do_DELETE(self):
+  if not self._authorize(): return
+  # Exclusão definitiva de contas antigas: somente contas inativas ou recusadas.
+  # O login fica liberado para reutilização; os registros históricos de operação
+  # permanecem preservados como texto (nome/login), sem vínculo com a conta removida.
+  user_match=re.match(r'^/api/admin/users/(\d+)$',urlparse(self.path).path)
+  if user_match:
+   if not self._require_admin(): return
+   uid=int(user_match.group(1))
+   try:
+    with connect() as c:
+     row=c.execute('SELECT id,display_name,username,status,is_primary FROM app_users WHERE id=?',(uid,)).fetchone()
+     if not row: return send(self,404,{'error':'Conta não encontrada ou já excluída.'})
+     if row['is_primary']:
+      return send(self,409,{'error':'A conta principal do sistema é protegida e não pode ser excluída.'})
+     if row['status'] not in ('inactive','rejected'):
+      return send(self,409,{'error':'Por segurança, somente contas desativadas ou solicitações recusadas podem ser excluídas. Desative a conta primeiro.'})
+     # approved_by referencia app_users sem ON DELETE SET NULL.
+     # Limpa apenas a referência administrativa; trilhas de auditoria textuais são mantidas.
+     c.execute('UPDATE app_users SET approved_by=NULL WHERE approved_by=?',(uid,))
+     c.execute('DELETE FROM app_sessions WHERE user_id=?',(uid,))
+     cur=c.execute('DELETE FROM app_users WHERE id=? AND is_primary=0',(uid,))
+     if not cur.rowcount: return send(self,409,{'error':'A conta não pôde ser excluída.'})
+    return send(self,200,{'ok':True,'deleted_user':{'id':uid,'display_name':row['display_name'],'username':row['username']},'message':'Conta excluída. O login está liberado para reutilização.'})
+   except sqlite3.IntegrityError:
+    return send(self,409,{'error':'Esta conta possui vínculos que impedem a exclusão. Nenhum registro operacional foi removido.'})
+   except Exception as e:
+    return send(self,500,{'error':str(e)})
+  em=re.match(r'^/api/extra-demands/(\d+)$',urlparse(self.path).path)
+  if em:
+   try:
+    with connect() as c:
+     actor=require_operator(c); cur=c.execute('DELETE FROM extra_demands WHERE id=?',(int(em.group(1)),))
+     if not cur.rowcount: return send(self,404,{'error':'Demanda extra não encontrada.'})
+    return send(self,200,{'ok':True,'deleted_by':actor})
+   except Exception as e: return send(self,500,{'error':str(e)})
+  um=re.match(r'^/api/unavailabilities/([a-fA-F0-9]+)$',urlparse(self.path).path)
+  if um:
+   group_id=um.group(1)
+   try:
+    with connect() as c:
+     actor=require_operator(c)
+     cur=c.execute('DELETE FROM unavailabilities WHERE group_id=?',(group_id,))
+     if not cur.rowcount: return send(self,404,{'error':'Indisponibilidade não encontrada ou já excluída.'})
+    return send(self,200,{'ok':True,'group_id':group_id,'deleted_by':actor})
+   except Exception as e: return send(self,500,{'error':str(e)})
+  m=re.match(r'^/api/program-services/(\d+)$',urlparse(self.path).path)
+  if not m: return send(self,404,{'error':'Rota não encontrada.'})
+  try:
+   sid=int(m.group(1))
+   with connect() as c:
+    actor=require_operator(c)
+    row=c.execute('SELECT id,execution_order FROM program_services WHERE id=?',(sid,)).fetchone()
+    if not row: return send(self,404,{'error':'Cadastro não encontrado ou já excluído.'})
+    # Exclusão definitiva do cadastro e do histórico exclusivo daquela programação.
+    c.execute('DELETE FROM schedule_history WHERE program_service_id=?',(sid,))
+    c.execute('DELETE FROM program_services WHERE id=?',(sid,))
+    refresh_current_return(c,row['execution_order'])
+    return send(self,200,{'ok':True,'id':sid,'execution_order':row['execution_order'],'deleted_by':actor})
+  except Exception as e: return send(self,500,{'error':str(e)})
+ def log_message(self,fmt,*args): print('[API local] '+fmt%args)
+if __name__=='__main__':
+ init_db()
+ backfill_current_return_summaries()
+ print(f'Sistema de Planejamento - servidor em http://localhost:{PORT}')
+ print(f'Acesso pela rede: http://IP-DESTE-COMPUTADOR:{PORT}')
+ print(f'Banco SQLite: {DB}')
+ print('Autenticacao individual por sessao habilitada; o primeiro administrador deve ser configurado em localhost.')
+ ThreadingHTTPServer((HOST,PORT),Handler).serve_forever()

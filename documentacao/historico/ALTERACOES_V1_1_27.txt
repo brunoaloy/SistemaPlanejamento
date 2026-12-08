@@ -1,0 +1,6 @@
+V1.1.27 — Correções de filtros
+
+1. Base de Dados: ao abrir um filtro, a rolagem do documento de fundo fica bloqueada. A rolagem permanece disponível somente na lista de opções do filtro. Ao fechar pelo clique fora ou confirmar a pesquisa, a rolagem normal da página é restaurada.
+2. Demandas Extras: filtros reorganizados em grade responsiva com largura mínima, quebra de linha quando necessário e menu de Localidade limitado à largura do próprio controle, evitando sobreposição horizontal com os demais filtros.
+
+O banco SQLite não acompanha este pacote. Preserve e copie o arquivo dados/planejamento.db da instalação atual para a nova pasta dados/.

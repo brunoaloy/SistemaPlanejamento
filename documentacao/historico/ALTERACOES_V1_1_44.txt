@@ -1,0 +1,27 @@
+V1.1.44 — AUTENTICAÇÃO INDIVIDUAL E PERFIS
+
+- Substituída a autenticação compartilhada HTTP Basic por login individual e sessão com cookie.
+- Criado bootstrap local do primeiro administrador, limitado a requisições originadas no próprio servidor.
+- Criado fluxo de solicitação de cadastro pendente e aprovação por administrador.
+- Implementados limites de 2 administradores ativos e 5 usuários comuns ativos.
+- Criado painel administrativo de contas: aprovação, recusa, criação direta, troca de perfil, ativação/desativação e redefinição de senha.
+- Adicionada alteração da própria senha.
+- Senhas armazenadas com PBKDF2-HMAC-SHA256, salt individual e 310.000 iterações.
+- Tokens de sessão aleatórios; somente o SHA-256 do token é armazenado no SQLite.
+- Todas as APIs operacionais exigem sessão autenticada e as APIs administrativas exigem perfil admin no servidor.
+- Histórico operacional passa a usar Nome [login] do usuário autenticado.
+- Demandas Extras passam a registrar created_by/updated_by; import_batches registra imported_by; teams registra created_by/updated_by.
+- Valores de autoria de registros antigos são marcados como Registro anterior, sem atribuição retroativa.
+- Migração aditiva; preserva IDs e registros já existentes.
+- Saída do Vite ajustada para backend/dist, diretório servido pelo backend.
+- Banco operacional não é incluído no pacote de desenvolvimento/teste.
+
+
+## Ajustes após primeiro teste — V1.1.44.1
+- Corrigido o feedback do formulário de criação direta: validação de nome, login e senha ocorre de forma explícita e apresenta a mensagem dentro do formulário.
+- O botão informa quando está criando a conta e evita envio repetido.
+- Erros retornados pelo servidor, como login duplicado e limite de vagas, agora ficam visíveis junto ao formulário.
+- A primeira conta administrativa é marcada como conta principal.
+- A conta principal não pode ser desativada, recusada ou rebaixada de perfil; o painel mostra que ela está protegida.
+- O banco impede a exclusão direta da conta principal por meio de uma proteção no SQLite.
+- Em instalações já iniciadas, a migração identifica o administrador mais antigo como conta principal sem alterar registros operacionais.

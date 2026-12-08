@@ -1,0 +1,10 @@
+V1.1.41 — Cadastro de Serviços / Retorno de campo em massa
+
+1. Navegação horizontal:
+   - Seta esquerda/direita muda para a célula anterior/seguinte quando o cursor está no início/fim do conteúdo.
+   - Dentro do texto, as setas continuam movimentando o cursor normalmente.
+2. Preenchimento de uma coluna:
+   - Copiar um único valor e colar em uma célula replica o valor daquela linha até a última ordem selecionada, na mesma coluna.
+3. Colagem em grade:
+   - Colagens com tabulações e múltiplas linhas continuam sendo distribuídas nas colunas M, N e O.
+4. Nenhuma alteração no SIPROG ou nas demais páginas.

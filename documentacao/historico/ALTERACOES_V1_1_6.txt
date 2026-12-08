@@ -1,0 +1,1 @@
+V1.1.7 - Correção de status vigente após exclusão/reagendamento; histórico preservado; modal do histórico acima da tabela.

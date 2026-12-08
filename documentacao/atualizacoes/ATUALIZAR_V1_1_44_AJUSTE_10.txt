@@ -1,0 +1,29 @@
+SISTEMA DE PLANEJAMENTO — V1.1.44 / AJUSTE 10
+
+OBJETIVO
+Atualizar a apresentação dos campos da Base de Dados e criar GEO NOVO editável dentro do site.
+
+ALTERAÇÕES
+1. Na Base de Dados, a antiga coluna DESCRIÇÃO DA AÇÃO P/ DEF (origem K) passa a se chamar TEXTO ADICIONAL DEFEITO.
+2. A antiga coluna LOCALIZAÇÃO (origem L, cujo cabeçalho é SITE) passa a se chamar DESCRIÇÃO DA AÇÃO P/ DEF. O cabeçalho/filtro LOCALIZAÇÃO deixa de ser exibido.
+3. A antiga coluna GPS (origem M) passa a se chamar GEO ANTIGO.
+4. GEO NOVO é criado imediatamente ao lado de GEO ANTIGO, como campo independente e editável diretamente na célula da Base de Dados. Digite o valor e clique em Salvar (ou pressione Enter).
+5. GEO NOVO é persistido em todos os registros da mesma Ordem de Execução e fica registrado no histórico da ordem com usuário e data/hora.
+6. Cadastro de Serviços, Calendário e texto de compartilhamento passam a consultar GEO ANTIGO e GEO NOVO pelos campos corretos.
+7. GEO NOVO não é mais derivado de BARRAMENTO. Os campos são independentes. Registros antigos sem GEO NOVO começam vazios e podem ser preenchidos manualmente.
+8. Removida da tela de Integração Google Sheets a explicação extensa do mapeamento fixo da origem.
+9. O mapeamento de importação permanece por posição: K -> TEXTO ADICIONAL DEFEITO; L/SITE -> DESCRIÇÃO DA AÇÃO P/ DEF; M/GPS -> GEO ANTIGO. GEO NOVO não vem da planilha e células vazias da origem não apagam um GEO NOVO preenchido no site.
+10. Compatibilidade retroativa: os payloads antigos com LOCALIZAÇÃO/GPS são apresentados com os novos nomes sem perda de valores.
+
+ATUALIZAÇÃO
+1. Pare o servidor atual com Ctrl+C.
+2. Faça uma cópia de segurança de dados\planejamento.db.
+3. Extraia o ZIP sobre a pasta atual do Sistema de Planejamento V1.1.44 e aceite substituir os arquivos do programa.
+4. NÃO apague nem substitua dados\planejamento.db.
+5. Preserve secrets\google_sheets_service_account.json. O pacote não inclui credenciais.
+6. Execute PREPARAR_INTERFACE.bat e aguarde a compilação terminar.
+7. Execute INICIAR_SERVIDOR.bat.
+8. Abra a Base de Dados. Confirme os novos títulos. Para editar GEO NOVO, preencha a célula correspondente e clique em Salvar.
+9. Abra uma Ordem de Serviço no Cadastro de Serviços para conferir o evento GEO NOVO atualizado no histórico.
+
+O pacote não contém banco de dados, credenciais, node_modules ou dist. A compilação final do Vite deve ser realizada no Windows pelo PREPARAR_INTERFACE.bat.

@@ -1,0 +1,10 @@
+SISTEMA DE PLANEJAMENTO — V1.1.28
+
+1. SIPROG (antiga página Elisandro): renomeado no menu e no título da página para SIPROG; título do quadro alterado para “Relação da semana SIPROG”.
+2. SIPROG: filtros por coluna no cabeçalho, com pesquisa dentro da lista, selecionar todos respeitando a pesquisa, seleção múltipla e filtros combinados. Copiar e exportar respeitam os filtros ativos.
+3. Base de dados: filtros migrados para os cabeçalhos das colunas, no estilo Excel; pesquisa geral e limpeza de filtros permanecem disponíveis.
+4. Demandas Extras: descrição movida para abaixo do título principal; removido título duplicado; filtros compactados; ações Exportar Excel, Alteração em massa e Nova demanda extra movidas para abaixo dos filtros.
+5. Indisponibilidades: descrição movida para abaixo do título principal; removido título duplicado; botão Nova indisponibilidade movido para a esquerda.
+6. Menu lateral: fixado à altura da janela com rolagem própria, mantendo Configurações e Adicionar equipe de retorno acessíveis nas páginas mais longas.
+
+Observação: não inclui o banco SQLite. Preserve e copie a pasta dados/planejamento.db da instalação atual para a nova pasta.

@@ -1,0 +1,15 @@
+ATUALIZAÇÃO CORRETIVA V1.1.44.1 — PRESERVANDO SEU PRIMEIRO ADMINISTRADOR
+
+1) Feche a janela do servidor V1.1.44 com Ctrl+C. Não é necessário parar a V1.1.43.
+2) Faça uma cópia de segurança do arquivo dados\planejamento.db da pasta atual de teste V1.1.44.
+3) Extraia este ZIP sobre a pasta atual SistemaPlanejamento_V1_1_44 e aceite substituir os arquivos do programa. Este ZIP NÃO contém planejamento.db, então o banco de teste existente será preservado.
+4) Execute PREPARAR_INTERFACE.bat para recompilar a interface com as correções.
+5) Execute INICIAR_SERVIDOR.bat.
+6) Entre com o MESMO login e senha de administrador que você já criou. A atualização não redefine a senha nem troca a conta.
+7) Abra Usuários. Sua conta deverá aparecer identificada como “Conta principal” e “Administrador principal”, sem opção de desativar. A API e o SQLite também bloqueiam a exclusão e o rebaixamento dessa conta.
+8) Em “Criar conta diretamente”, informe nome, login de 3 a 32 caracteres (letras sem acento, números, ponto, hífen ou sublinhado) e senha de pelo menos 12 caracteres. Clique em “Criar e liberar acesso”. O botão mostrará “Criando conta...” e o próprio formulário exibirá sucesso ou a razão da falha.
+9) Teste criar um segundo usuário comum. Para validar limite, tente cadastrar o sexto usuário comum: o servidor deverá negar e explicar que o limite foi atingido.
+
+O banco de produção V1.1.43 não deve ser usado diretamente no teste. Para este pacote, mantenha a mesma base de teste que já contém seu primeiro usuário. A migração identifica o administrador mais antigo como conta principal, sem alterar os registros operacionais existentes.
+
+Segurança: esta versão usa HTTP sem TLS; mantenha o teste somente na rede corporativa aprovada pela TI e não exponha a porta 8766 à internet.

@@ -1,0 +1,14 @@
+SISTEMA DE PLANEJAMENTO — V1.1.33
+
+1. RETORNO DE CAMPO EM MASSA — CADASTRO DE SERVIÇOS
+- A colagem de intervalos do Excel (M, N e O) mantém espaços digitados no Motivo e na Observação.
+- A colagem em bloco preserva células vazias e a posição relativa de cada coluna/linha.
+- A grade continua exibindo uma linha por ordem selecionada e mantém a prévia e a confirmação antes de gravar.
+
+2. SELEÇÃO EM MODO PLANILHA — CADASTRO DE SERVIÇOS E BASE DE DADOS
+- Ctrl+clique e Shift+clique selecionam células sem abrir o detalhe da ordem.
+- Arrastar o mouse para selecionar células não dispara a abertura da ordem ao soltar.
+- O clique isolado permanece como ação para abrir o detalhe da ordem.
+
+3. PRESERVAÇÃO
+- Banco SQLite, backend, estrutura de dados, demais páginas e SIPROG preservados.

@@ -1,0 +1,18 @@
+SISTEMA DE PLANEJAMENTO — V1.1.44 — AJUSTE 2
+
+GERENCIAMENTO DE CONTAS
+- Adicionada a ação "Excluir definitivamente" para contas desativadas e solicitações recusadas.
+- A exclusão exige confirmação e a digitação exata do login da conta.
+- Depois da exclusão, o login pode ser reutilizado em um novo cadastro.
+- Contas ativas ou pendentes não podem ser apagadas diretamente: primeiro devem ser desativadas ou recusadas.
+- A conta principal permanece protegida contra exclusão, inclusive por chamadas diretas à API.
+- Referências de aprovador são desvinculadas para evitar inconsistência; históricos operacionais textuais são preservados.
+- A exclusão é validada no servidor e não depende apenas da interface.
+
+OBSERVAÇÃO SOBRE LIMITES
+- Os limites 2 administradores / 5 usuários comuns contam apenas contas ativas.
+- Contas inativas já não ocupam vagas ativas; excluir uma conta antiga libera o nome de login para reutilização.
+
+ATUALIZAÇÃO
+- Faça cópia de segurança do banco de teste antes de substituir os arquivos.
+- Preserve dados/planejamento.db; este pacote não inclui banco de dados.

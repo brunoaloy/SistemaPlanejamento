@@ -1,0 +1,33 @@
+SISTEMA DE PLANEJAMENTO — ABA-ESPELHO EXPORT_SISTEMA
+
+POR QUE USAR ESTA ABA?
+A API do Google Sheets já solicita valores calculados, e não fórmulas. Porém, o próprio Google precisa processar fórmulas para disponibilizar seus resultados. Se a aba original for muito complexa, essa avaliação pode exceder o tempo da API.
+
+A solução é gerar uma aba simples com valores exibidos (texto/números/datas como aparecem na planilha), sem copiar fórmulas. O site lerá essa aba em vez da aba original. A aba original não será modificada.
+
+PASSO A PASSO
+1. Abra a planilha oficial no Google Sheets com uma conta que tenha permissão de edição.
+2. Abra Extensões > Apps Script.
+3. No editor, abra o arquivo Code.gs. Se houver código existente que você usa, não o apague: crie um novo arquivo de script pelo botão + > Script e dê o nome ExportacaoSistema.
+4. Abra o arquivo ATUALIZAR_EXPORTACAO_SISTEMA.gs que acompanha este pacote, copie todo o conteúdo e cole no novo arquivo do Apps Script.
+5. Salve o projeto.
+6. No seletor de funções, escolha atualizarExportacaoSistema e clique em Executar.
+7. Na primeira execução, o Google solicitará autorização para ler a planilha atual e criar/atualizar a aba EXPORT_SISTEMA. Revise e autorize com a conta proprietária/autorizada da planilha.
+8. Quando terminar, a aba EXPORT_SISTEMA será criada/atualizada com valores exibidos, sem fórmulas. A aba original não é alterada.
+9. Clique na aba EXPORT_SISTEMA. Na URL do navegador, copie o número depois de gid=. Esse será o novo GID.
+10. No site, Base de Dados > Integração Google Sheets, mantenha o mesmo link da planilha, troque o GID 0 pelo GID da aba EXPORT_SISTEMA, clique em Salvar origem e depois em Buscar e comparar.
+
+ATUALIZAÇÃO FUTURA
+Sempre que a planilha oficial tiver novos dados, abra Extensões > Apps Script e execute atualizarExportacaoSistema antes de clicar em Buscar e comparar no site. O menu "Sistema de Planejamento" também aparece ao recarregar a planilha e permite executar a atualização com um clique.
+
+MAPEAMENTO PRESERVADO
+A:R, T:X e Z são copiadas nas posições originais. S e Y ficam vazias/ignoradas. O cabeçalho precisa continuar na linha 1 e ORDEM DE EXECUÇÃO na coluna C.
+
+LIMITES E CUIDADOS
+- A rotina permite até 100.000 linhas com conteúdo/fórmulas na aba de origem.
+- A rotina procura a última linha que tenha valor exibido em alguma coluna utilizada (A:R, T:X, Z), ignorando fórmulas que exibam vazio no final.
+- A cópia é feita em blocos e como valores exibidos (getDisplayValues/setValues).
+- A aba EXPORT_SISTEMA contém um retrato dos dados no momento da execução. Execute novamente para atualizar o retrato.
+- Não compartilhe a planilha publicamente.
+- Não altere nem substitua a chave JSON da Conta de Serviço do site. O site continuará usando a mesma credencial de Leitor.
+- Não envie chaves JSON pelo chat, e-mail aberto ou GitHub.

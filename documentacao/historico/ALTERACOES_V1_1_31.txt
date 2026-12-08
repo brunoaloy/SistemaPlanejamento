@@ -1,0 +1,13 @@
+V1.1.31 — Seleção e cópia em estilo planilha
+
+1. Base de Dados: tabela de consulta com seleção de células por clique e arraste.
+2. Base de Dados: Ctrl+C copia o intervalo selecionado em formato tabulado, pronto para colar no Excel.
+3. Base de Dados permanece somente para consulta: não permite editar nem colar dados na grade.
+4. Cadastro de Serviços: seleção de células por clique e arraste e cópia de intervalos com Ctrl+C.
+5. A edição continua sendo feita pelos fluxos próprios do sistema, incluindo retorno em massa nas colunas M, N e O.
+6. Mantidos os fluxos de lançamento e reprogramação; SIPROG não foi alterado.
+
+Como usar:
+- Clique em uma célula e arraste para selecionar um intervalo.
+- Pressione Ctrl+C e cole no Excel.
+- Na Base de Dados, a seleção é somente para consulta; não há edição direta.

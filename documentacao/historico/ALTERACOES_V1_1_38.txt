@@ -1,0 +1,4 @@
+V1.1.38 - Retorno em massa em grade editavel.
+- Baseada na V1.1.34 fornecida pelo usuario (ultima versao funcional).
+- Navegacao por Tab/Shift+Tab/Enter movida para handler tipado fora do JSX.
+- Ctrl+V distribui dados TSV na grade M/N/O.

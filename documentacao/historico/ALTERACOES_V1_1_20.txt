@@ -1,0 +1,29 @@
+V1.1.20 — AJUSTES EM DEMANDAS EXTRAS
+
+1. Pesquisa da alteração em massa
+- A busca passou a exigir somente a Ocorrência.
+- A busca retorna todos os registros daquela ocorrência, sem exigir mês.
+
+2. Seleção para alteração em massa
+- Cada registro encontrado possui caixa de seleção.
+- Há comandos para selecionar todos ou limpar a seleção.
+- Equipe e data de conclusão podem ser aplicadas em conjunto aos registros selecionados.
+- Os campos de equipe e data também podem ser ajustados individualmente em cada linha.
+- Somente registros selecionados são gravados.
+
+3. Filtros da listagem
+- Localidade
+- Nome da equipe
+- Status
+- Mês
+- Data de conclusão
+- A pesquisa textual existente continua disponível.
+
+4. Exportação Excel
+- A exportação utiliza a lista efetivamente visível após pesquisa e filtros ativos.
+- Sem filtros, exporta todas as demandas extras; com filtros, exporta somente o resultado exibido.
+
+5. Persistência e calendário
+- Mantida a API existente de edição e exclusão.
+- Mantida a integração já funcional com o calendário e a cópia para WhatsApp.
+- Nenhuma alteração na estrutura do SQLite é necessária.

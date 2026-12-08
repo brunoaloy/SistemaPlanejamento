@@ -1,0 +1,10 @@
+ATUALIZAÇÃO V1.1.44 — AJUSTE 9
+
+1. Pare o servidor com Ctrl+C.
+2. Faça backup de dados\planejamento.db.
+3. Extraia este ZIP sobre a pasta atual da V1.1.44, substituindo os arquivos solicitados.
+4. Preserve integralmente dados\ e secrets\. Não copie nem substitua o banco de dados.
+5. Execute PREPARAR_INTERFACE.bat.
+6. Execute INICIAR_SERVIDOR.bat.
+
+A migração cria apenas a tabela de exclusões; os registros existentes não são apagados. A exclusão pela Base de Dados é somente lógica: a ordem continua disponível no Cadastro de Serviços e no Calendário. Somente administradores veem e conseguem usar o botão.

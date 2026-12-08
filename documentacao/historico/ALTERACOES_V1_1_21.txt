@@ -1,0 +1,6 @@
+V1.1.21
+- A pesquisa por ocorrência na alteração em massa agora acumula resultados: registros encontrados anteriormente permanecem na tabela e continuam selecionados.
+- Novos resultados são acrescentados sem duplicar registros já listados; edições individuais feitas nas linhas anteriores são preservadas.
+- Se uma nova pesquisa não encontrar registros, a lista atual não é apagada.
+- Filtros de Demandas Extras reorganizados para caber na largura disponível, com quebra responsiva em telas menores.
+- Modal de alteração em massa limitado à viewport, com rolagem interna e tabela horizontal quando necessário.

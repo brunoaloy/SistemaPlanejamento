@@ -1,0 +1,19 @@
+V1.1.44 — AJUSTE 11: VISUALIZAÇÃO DE SENHAS
+
+- Adicionado botão de visualização (ícone de olho) nos campos de senha do primeiro acesso, login e solicitação de cadastro.
+- Adicionado botão de visualização no campo de senha inicial ao criar usuários pelo painel administrativo.
+- Adicionado botão de visualização nos campos de senha atual, nova senha e confirmação em Minha conta.
+- A redefinição de senha de outros usuários passou dos prompts nativos para um formulário próprio, com visualização individual dos campos, validação de 12 caracteres e confirmação da senha.
+- Todos os campos iniciam ocultos (type=password); a senha só é exibida após ação explícita do usuário.
+- Os botões de visualização não enviam formulários e possuem rótulos acessíveis para leitores de tela.
+
+SEGURANÇA
+- A visualização ocorre somente no navegador e apenas enquanto o usuário solicita.
+- Não altera o armazenamento das senhas, que continua usando hash no servidor.
+- Não modifica o banco de dados.
+
+ATUALIZAÇÃO
+- Parar o servidor com Ctrl+C.
+- Fazer backup de dados/planejamento.db.
+- Extrair este pacote sobre a pasta atual da V1.1.44, preservando dados/ e secrets/.
+- Executar PREPARAR_INTERFACE.bat e depois INICIAR_SERVIDOR.bat.

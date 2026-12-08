@@ -1,0 +1,6 @@
+V1.1.42 — Simplificação da janela de Retorno de campo em massa
+
+1. Substituído o subtítulo pela instrução: “Clique na primeira célula e pressione Ctrl+V para preencher a grade inteira.”
+2. Removida a faixa amarela de aviso.
+3. Removido o bloco de prévia da colagem e a mensagem de quantidade de linhas.
+4. Mantidos a tabela de preenchimento, os controles Cancelar e Confirmar retornos e as validações/lógica de gravação existentes.

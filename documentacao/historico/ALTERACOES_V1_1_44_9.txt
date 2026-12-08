@@ -1,0 +1,8 @@
+V1.1.44 — AJUSTE 9
+
+- Exclusão lógica e exclusiva da Base de Dados, restrita a administradores.
+- O registro original permanece armazenado; Cadastro de Serviços e Calendário continuam consultando o registro normalmente.
+- A Base de Dados, seus filtros, contadores e exportações deixam de exibir ordens excluídas.
+- Evento de auditoria com administrador e data/hora aparece no histórico da ordem, junto aos retornos operacionais. O evento de exclusão não altera o status Executado/Não executado/Reprogramar.
+- Rótulos do resumo no modal de Cadastro de Serviços simplificados, sem letras das colunas.
+- Migração não destrutiva: cria a tabela service_base_exclusions, sem apagar/reescrever serviços existentes.

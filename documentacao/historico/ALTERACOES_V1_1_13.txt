@@ -1,0 +1,9 @@
+V1.1.13 — Indisponibilidades
+- Novo menu independente para cadastrar Folga, Sobreaviso, Férias, Afastamento e Indisponível.
+- Período com data inicial e final.
+- Seleção múltipla das 12 equipes primárias no mesmo lançamento.
+- Descrição Turno Inteiro ou Meio Turno e campo de observação.
+- Lançamentos salvos no SQLite local, com responsável e data de criação.
+- A indisponibilidade aparece automaticamente em cada dia abrangido no calendário, com fundo vermelho e borda vermelha, preservando o cartão azul do serviço quando houver.
+- Exclusão definitiva do lançamento (todas as equipes associadas).
+- Nenhum dado do banco de serviços é alterado.
