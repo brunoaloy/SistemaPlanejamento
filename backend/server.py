@@ -10,7 +10,7 @@ from decimal import Decimal
 from io import BytesIO
 from xml.sax.saxutils import escape
 from zipfile import ZipFile, ZIP_DEFLATED
-import sqlite3, json, datetime, re, unicodedata
+import sqlite3, json, datetime, re, unicodedata, uuid
 
 BASE=Path(__file__).resolve().parent
 DATA_DIR=BASE.parent/'dados'; DATA_DIR.mkdir(exist_ok=True)
@@ -104,6 +104,12 @@ def init_db():
    si TEXT NOT NULL DEFAULT '', reason_observation TEXT NOT NULL DEFAULT 'ACIONAMENTO EMERGENCIAL',
    status TEXT NOT NULL DEFAULT 'Pendente', month TEXT NOT NULL DEFAULT '',
    created_by TEXT NOT NULL, created_at TEXT NOT NULL, updated_by TEXT NOT NULL DEFAULT '', updated_at TEXT NOT NULL);
+  CREATE TABLE IF NOT EXISTS bulk_change_audit(
+   id INTEGER PRIMARY KEY AUTOINCREMENT,batch_id TEXT NOT NULL,operation TEXT NOT NULL,actor TEXT NOT NULL,
+   changed_at TEXT NOT NULL,record_id INTEGER NOT NULL,execution_order TEXT NOT NULL,occurrence TEXT NOT NULL DEFAULT '',
+   team_before TEXT NOT NULL,team_after TEXT NOT NULL,before_json TEXT NOT NULL,after_json TEXT NOT NULL);
+  CREATE INDEX IF NOT EXISTS idx_bulk_audit_batch ON bulk_change_audit(batch_id,id);
+  CREATE INDEX IF NOT EXISTS idx_bulk_audit_date ON bulk_change_audit(changed_at);
   CREATE INDEX IF NOT EXISTS idx_extra_demand_calendar ON extra_demands(team_code,completion_date,status);
   ''')
   # Migração segura: remover unicidade da OS para permitir novos lançamentos, preservando IDs/histórico.
@@ -633,6 +639,46 @@ def send(self,status,data):
  b=json.dumps(data,ensure_ascii=False,default=str).encode(); self.send_response(status); self.send_header('Content-Type','application/json; charset=utf-8'); self.send_header('Content-Length',str(len(b))); self.send_header('Cache-Control','no-store')
  for key,value in getattr(self,'_extra_headers',[]): self.send_header(key,value)
  self.end_headers(); self.wfile.write(b)
+def record_bulk_change(c,batch,operation,actor,stamp,row,changes):
+ before={field:row[field] for field in changes}
+ occurrence=row['occurrence'] if operation=='Demandas extras' else ''
+ c.execute("""INSERT INTO bulk_change_audit(batch_id,operation,actor,changed_at,record_id,execution_order,
+  occurrence,team_before,team_after,before_json,after_json) VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
+  (batch,operation,actor,stamp,row['id'],row['execution_order'],occurrence,row['team_code'],
+   changes.get('team_code',row['team_code']),json.dumps(before,ensure_ascii=False),json.dumps(changes,ensure_ascii=False)))
+
+def list_bulk_changes(c,q):
+ order=q.get('order',[''])[0].strip()
+ team=q.get('team',[''])[0].strip()
+ start=q.get('start',[''])[0]
+ end=q.get('end',[''])[0]
+ try:
+  page=max(0,min(1000000,int(q.get('page',['0'])[0])))
+  for date in (start,end):
+   if date and datetime.date.fromisoformat(date).isoformat()!=date: raise ValueError()
+  if start and end and start>end: raise ValueError()
+ except ValueError:
+  raise InvalidRequest('Informe um período válido para o histórico.') from None
+ where="""WHERE (?='' OR instr(execution_order,?)>0 OR instr(lower(occurrence),lower(?))>0)
+  AND (?='' OR instr(upper(team_before),upper(?))>0 OR instr(upper(team_after),upper(?))>0)
+  AND (?='' OR changed_at>=?) AND (?='' OR changed_at<?||'T24')"""
+ args=(order,order,order,team,team,team,start,start,end,end)
+ total=c.execute(f'SELECT count(DISTINCT batch_id) FROM bulk_change_audit {where}',args).fetchone()[0]
+ size=10
+ page=min(page,max(0,(total-1)//size))
+ batches=c.execute(f"""SELECT batch_id,operation,actor,changed_at,max(id) AS last_id
+  FROM bulk_change_audit {where} GROUP BY batch_id ORDER BY changed_at DESC,last_id DESC LIMIT ? OFFSET ?""",
+  (*args,size,page*size)).fetchall()
+ result=[]
+ for batch in batches:
+  bid=batch['batch_id']
+  count=c.execute('SELECT count(*) FROM bulk_change_audit WHERE batch_id=?',(bid,)).fetchone()[0]
+  rows=c.execute(f'SELECT * FROM bulk_change_audit {where} AND batch_id=? ORDER BY id',(*args,bid)).fetchall()
+  changes=[{'id':row['id'],'order':row['execution_order'],'occurrence':row['occurrence'],'team':row['team_after'],
+   'before':json.loads(row['before_json']),'after':json.loads(row['after_json'])} for row in rows]
+  result.append({**dict(batch),'count':count,'changes':changes})
+ return {'batches':result,'page':page,'total':total,'page_size':size}
+
 def siprog_week(start,end):
  try:
   first=datetime.date.fromisoformat(start)
@@ -898,6 +944,12 @@ class Handler(BaseHTTPRequestHandler):
   with database() as c:
    if path=='/api/settings': send(self,200,{'operator_name':self.user['display_name'],'locked':True})
    elif path=='/api/teams': send(self,200,{'teams':[dict(x) for x in c.execute("SELECT * FROM teams WHERE active=1 AND code NOT LIKE 'EQ__' ORDER BY CASE category WHEN 'primaria' THEN 0 ELSE 1 END,id") ]})
+   elif path=='/api/bulk-change-audit':
+    try:
+     c.execute('BEGIN')
+     return send(self,200,list_bulk_changes(c,q))
+    except InvalidRequest as error:
+     return send(self,400,{'error':str(error)})
    elif path=='/api/extra-demands':
     rows=c.execute('SELECT * FROM extra_demands ORDER BY COALESCE(NULLIF(completion_date,\'\'),\'9999-99-99\'),id DESC').fetchall()
     send(self,200,{'items':[dict(x) for x in rows]})
@@ -1457,15 +1509,24 @@ class Handler(BaseHTTPRequestHandler):
        changes['month']=''
      updates[item['id']]=changes
     with database() as c:
+     c.execute('BEGIN IMMEDIATE')
      actor=require_operator(c)
      now=datetime.datetime.now().isoformat(timespec='seconds')
+     batch=uuid.uuid4().hex
+     updated=0
      for item_id,changes in updates.items():
-      assignments=','.join(key+'=?' for key in changes)
-      cursor=c.execute(f'UPDATE extra_demands SET {assignments},updated_by=?,updated_at=? WHERE id=?',(*changes.values(),actor,now,item_id))
-      if not cursor.rowcount:
+      old=c.execute('SELECT * FROM extra_demands WHERE id=?',(item_id,)).fetchone()
+      if not old:
        c.rollback()
        return send(self,404,{'error':'Uma demanda da seleção foi excluída. Atualize a lista e tente novamente.'})
-    return send(self,200,{'ok':True,'updated':len(updates)})
+      changes={field:value for field,value in changes.items() if value!=old[field]}
+      if not changes:
+       continue
+      assignments=','.join(key+'=?' for key in changes)
+      c.execute(f'UPDATE extra_demands SET {assignments},updated_by=?,updated_at=? WHERE id=?',(*changes.values(),actor,now,item_id))
+      record_bulk_change(c,batch,'Demandas extras',actor,now,old,changes)
+      updated+=1
+    return send(self,200,{'ok':True,'updated':updated})
    if path=='/api/extra-demands':
     fields=['locality','occurrence','nds','team_code','completion_date','execution_order','al','component_no','busbar','anomaly_description','defect_qty','si','reason_observation','status','month']
     data={k:str(p.get(k,'') or '').strip() for k in fields}
@@ -1494,7 +1555,6 @@ class Handler(BaseHTTPRequestHandler):
     if kind not in allowed_types or description not in allowed_desc: return send(self,400,{'error':'Selecione um tipo e uma descrição válidos.'})
     teams=list(dict.fromkeys(str(t).strip() for t in teams if str(t).strip()))
     if not teams: return send(self,400,{'error':'Selecione ao menos uma equipe.'})
-    import uuid
     group_id=uuid.uuid4().hex; now=datetime.datetime.now().isoformat(timespec='seconds')
     with database() as c:
      actor=require_operator(c)
@@ -1698,11 +1758,13 @@ class Handler(BaseHTTPRequestHandler):
      if conflict: return send(self,409,conflict)
      sequence={team:c.execute('SELECT COALESCE(MAX(sequence_no),0) FROM program_services WHERE team_code=? AND scheduled_date=?',(team,date)).fetchone()[0] for team in teams}
      now=datetime.datetime.now().isoformat(timespec='seconds')
+     batch=uuid.uuid4().hex
      for row in changed:
       team=row['team_code']
       sequence[team]+=1
       c.execute('UPDATE program_services SET scheduled_date=?,sequence_no=?,updated_at=? WHERE id=?',(date,sequence[team],now,row['id']))
       add_history(c,row['id'],team,date,row['status'],row['reason'],actor,'Alteração de data em massa')
+      record_bulk_change(c,batch,'Troca de data',actor,now,row,{'scheduled_date':date})
      for order in dict.fromkeys(row['execution_order'] for row in changed):
       refresh_current_return(c,order)
     return send(self,200,{'ok':True,'updated':len(changed)})
