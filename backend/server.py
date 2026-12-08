@@ -881,6 +881,34 @@ class Handler(BaseHTTPRequestHandler):
     os=order_text(q.get('os',[''])[0]); send(self,200,{'history':service_order_audit_history(c,os)})
    elif path=='/api/program-services':
     term=q.get('q',[''])[0].strip(); rows=c.execute("SELECT * FROM program_services WHERE (?='' OR execution_order LIKE '%'||?||'%' OR team_code LIKE '%'||?||'%') ORDER BY scheduled_date,team_code,CASE WHEN sequence_no=0 THEN 999999 ELSE sequence_no END,updated_at DESC",(term,term,term)).fetchall(); send(self,200,{'services':[out(c,r) for r in rows]})
+   elif path=='/api/overview':
+    try:
+     day=datetime.date.fromisoformat(q.get('date',[datetime.date.today().isoformat()])[0])
+     first=day-datetime.timedelta(days=day.weekday())
+     dates=[(first+datetime.timedelta(days=i)).isoformat() for i in range(7)]
+    except (ValueError,OverflowError):
+     return send(self,400,{'error':'Informe uma data válida.'})
+    today=datetime.date.today().isoformat()
+    teams=','.join('?'*len(PRIMARY_TEAMS))
+    programs=c.execute(f"""SELECT id,execution_order,scheduled_date,team_code,sequence_no,status
+     FROM program_services WHERE scheduled_date BETWEEN ? AND ? AND team_code IN ({teams})
+     ORDER BY scheduled_date,team_code,CASE WHEN sequence_no=0 THEN 999999 ELSE sequence_no END,id""",
+     (dates[0],dates[-1],*PRIMARY_TEAMS)).fetchall()
+    days={value:0 for value in dates}
+    by_status={'Executado':0,'Não executado':0,'Reprogramar':0,'Sem retorno':0,'Outro':0}
+    selected=[]; overdue=0
+    for entry in programs:
+     scheduled=entry['scheduled_date']
+     days[scheduled]+=1
+     status=normalize_return_status(entry['status'])
+     label=status if status in by_status else ('Outro' if status else 'Sem retorno')
+     by_status[label]+=1
+     overdue+=not status and scheduled<today
+     if scheduled==day.isoformat() and len(selected)<8:
+      selected.append({'id':entry['id'],'order':entry['execution_order'],'team':entry['team_code'],'status':label})
+    return send(self,200,{'today':today,'days':[{'date':value,'count':count} for value,count in days.items()],
+     'scheduled':len(programs),'executed':by_status['Executado'],'overdue':overdue,'day_count':days[day.isoformat()],
+     'status':by_status,'services':selected})
    elif path=='/api/calendar':
     start=q.get('start',[''])[0]; end=q.get('end',['']); end=end[0] if end else ''
     rows=c.execute("SELECT * FROM program_services WHERE scheduled_date<>'' AND scheduled_date>=? AND scheduled_date<=? AND team_code IN (%s) ORDER BY scheduled_date,team_code,CASE WHEN sequence_no=0 THEN 999999 ELSE sequence_no END,id" % ','.join('?'*len(PRIMARY_TEAMS)),[start,end,*PRIMARY_TEAMS]).fetchall(); send(self,200,{'services':[out(c,r) for r in rows]})

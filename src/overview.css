@@ -1,0 +1,132 @@
+/* Visão Geral integrada ao sistema e à paleta local. */
+.shell .side {
+  --surface: #112036;
+  --surface-muted: #192b44;
+  --surface-hover: #233c64;
+  --border: #2d405b;
+  --text: #f1f5fc;
+  --muted: #c0cee1;
+  --accent-text: #bdd4ff;
+  --focus-ring: #a9c8ff;
+  color: var(--text);
+}
+.shell .side .brand b { background: #2563d8; }
+.shell .side .profile-info b { color: var(--text); }
+
+.overview {
+  display: grid;
+  gap: 15px;
+  margin-top: 18px;
+  font-variant-numeric: tabular-nums;
+}
+.overview-card {
+  min-width: 0;
+  padding: 17px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-panel);
+}
+.overview-metrics {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+}
+.overview-metric { display: flex; align-items: flex-start; gap: 11px; }
+.overview-metric h2 { margin: 1px 0 5px; font-size: 13px; color: var(--muted); font-weight: 650; }
+.overview-metric strong { display: block; font-size: 29px; line-height: 1; font-weight: 780; letter-spacing: -.035em; }
+.overview-metric small { display: block; margin-top: 6px; font-size: 11px; color: var(--muted); }
+.overview-icon {
+  display: grid;
+  place-items: center;
+  flex: 0 0 37px;
+  height: 37px;
+  border-radius: 9px;
+}
+.overview [data-tone="blue"] { --tone-bg: var(--info-bg); --tone-text: var(--info-text); }
+.overview [data-tone="success"] { --tone-bg: var(--positive-bg); --tone-text: var(--positive-text); }
+.overview [data-tone="warning"] { --tone-bg: var(--warning-bg); --tone-text: var(--warning-text); }
+.overview [data-tone="danger"] { --tone-bg: var(--negative-bg); --tone-text: var(--negative-text); }
+.overview [data-tone="neutral"] { --tone-bg: var(--surface-muted); --tone-text: var(--muted); }
+.overview :is(.overview-icon, .overview-status) { background: var(--tone-bg); color: var(--tone-text); }
+.overview-work {
+  display: grid;
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
+  grid-template-areas: "week services" "breakdown services";
+  gap: 15px;
+  align-items: start;
+}
+.overview-week { grid-area: week; }
+.overview-services { grid-area: services; }
+.overview-breakdown { grid-area: breakdown; }
+.overview-section-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.overview-section-head h2 { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 15px; }
+.overview-section-head h2 svg { color: var(--accent-text); }
+.overview-period { margin: 9px 0 13px; color: var(--muted); font-size: 12px; }
+.overview-week-controls { display: flex; gap: 4px; }
+.overview-week-controls button, .overview-message button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 5px 8px;
+  min-height: 29px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  color: var(--text);
+  font-size: 12px;
+  cursor: pointer;
+}
+.overview-week-controls button:hover, .overview-message button:hover { background: var(--surface-hover); }
+.overview-days { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 5px; }
+.overview-days button {
+  display: grid;
+  min-width: 0;
+  gap: 5px;
+  justify-items: center;
+  padding: 9px 2px;
+  color: var(--text);
+  background: var(--surface-muted);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  font-size: 12px;
+  cursor: pointer;
+}
+.overview-days button span, .overview-days button small { color: var(--muted); }
+.overview-days button:hover, .overview-days button[aria-pressed="true"] { background: var(--surface-hover); border-color: var(--accent-text); }
+.overview-days button[aria-pressed="true"] strong { color: var(--accent-text); }
+.overview-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 15px;
+  padding: 5px 0;
+  border: 0;
+  background: transparent;
+  color: var(--accent-text);
+  font-size: 13px;
+  font-weight: 650;
+  cursor: pointer;
+}
+.overview-link:hover { text-decoration: underline; }
+.overview-services ul, .overview-breakdown ul { list-style: none; padding: 0; margin: 0; }
+.overview-services li { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 8px 0; border-top: 1px solid var(--border); font-size: 12px; }
+.overview-services li small { display: block; margin-top: 3px; color: var(--muted); }
+.overview-status { padding: 4px 7px; font-size: 11px; font-weight: 650; border-radius: 5px; white-space: nowrap; }
+.overview-breakdown ul { display: grid; gap: 10px; margin-top: 14px; }
+.overview-breakdown li { display: grid; grid-template-columns: 106px 1fr 45px; align-items: center; gap: 10px; font-size: 12px; }
+.overview-breakdown strong { text-align: right; }
+.overview-track { height: 9px; border-radius: 8px; background: var(--surface-muted); }
+.overview-track i { display: block; height: 100%; border-radius: inherit; background: var(--tone-text); }
+.overview-message { display: flex; align-items: center; justify-content: space-between; gap: 10px; color: var(--muted); }
+@media (max-width: 1050px) {
+  .overview-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .overview-work { grid-template-columns: minmax(0, 1fr); grid-template-areas: "week" "services" "breakdown"; }
+}
+@media (max-width: 520px) {
+  .overview-metric, .overview-card { padding: 10px; }
+  .overview-metric { gap: 7px; }
+  .overview-icon { flex-basis: 28px; height: 28px; }
+  .overview-metric h2 { font-size: 12px; }
+  .overview-metric strong { font-size: 24px; }
+  .overview-days { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
