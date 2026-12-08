@@ -10,7 +10,6 @@
   --focus-ring: #a9c8ff;
   color: var(--text);
 }
-.shell .side .brand b { background: #2563d8; }
 .shell .side .profile-info b { color: var(--text); }
 
 .overview {

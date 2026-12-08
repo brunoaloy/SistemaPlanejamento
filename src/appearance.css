@@ -71,7 +71,7 @@ input::placeholder, textarea::placeholder { color: var(--muted); opacity: 1; }
   border-bottom: 1px solid var(--border);
   line-height: 1.24;
 }
-.side .brand b { flex: 0 0 38px; height: 38px; border-radius: 10px; }
+.side .brand-icon { flex: 0 0 38px; display: block; }
 .side .brand strong { font-size: 13px; font-weight: 700; }
 .primary-nav, .secondary-nav { display: grid; gap: 3px; }
 .side :is(.primary-nav,.secondary-nav) button {
@@ -207,6 +207,7 @@ input::placeholder, textarea::placeholder { color: var(--muted); opacity: 1; }
 .auth-shell { background: var(--page-background); }
 .auth-theme { position: fixed; inset: 16px 16px auto auto; z-index: 2; }
 .auth-shell { padding-top: 68px; }
+.auth-card img.auth-mark { display: block; background: transparent; border-radius: 0; }
 .header-controls { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
 .appearance-control {
   display: inline-flex;
@@ -368,7 +369,7 @@ input::placeholder, textarea::placeholder { color: var(--muted); opacity: 1; }
   .shell > main { padding-inline: 12px; }
   .shell .side { width: 58px; padding: 12px 6px 8px; }
   .side .brand { padding: 3px 3px 12px; }
-  .side .brand b { flex-basis: 38px; }
+
   .side .primary-nav button, .side .secondary-nav button { padding: 8px 0; }
   .side .profile { justify-content: center; padding-inline: 0; }
   .profile .profile-info { display: none; }

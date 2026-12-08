@@ -315,11 +315,11 @@ function AuthScreen({mode,setMode,onAuthenticated}:{mode:AuthMode;setMode:(v:Aut
   if(mode==='register'){setMode('pending');setPassword('');setConfirm('');return}
   onAuthenticated(d.user);
  }catch(err){setError(err instanceof Error?err.message:'Falha de comunicação com o servidor.')}finally{setLoading(false)}}
- if(mode==='loading')return <div className="auth-shell"><div className="auth-card"><div className="auth-mark">SP</div><h1>Sistema de Planejamento</h1><p>Verificando acesso seguro...</p></div></div>;
- if(mode==='pending')return <div className="auth-shell"><div className="auth-card"><div className="auth-mark">SP</div><h1>Solicitação enviada</h1><p>Seu cadastro está aguardando aprovação de um administrador. Depois da aprovação, entre com seu login e senha.</p><button className="primary auth-button" onClick={()=>setMode('login')}>Voltar para o login</button></div></div>;
+ if(mode==='loading')return <div className="auth-shell"><div className="auth-card"><img className="auth-mark" src="/planejamento.ico" alt="" width={48} height={48}/><h1>Sistema de Planejamento</h1><p>Verificando acesso seguro...</p></div></div>;
+ if(mode==='pending')return <div className="auth-shell"><div className="auth-card"><img className="auth-mark" src="/planejamento.ico" alt="" width={48} height={48}/><h1>Solicitação enviada</h1><p>Seu cadastro está aguardando aprovação de um administrador. Depois da aprovação, entre com seu login e senha.</p><button className="primary auth-button" onClick={()=>setMode('login')}>Voltar para o login</button></div></div>;
  const setup=mode==='setup',register=mode==='register',login=mode==='login';
  return <div className="auth-shell"><form className="auth-card" onSubmit={submit}>
-  <div className="auth-mark">SP</div><p className="auth-eyebrow">GESTÃO OPERACIONAL</p>
+  <img className="auth-mark" src="/planejamento.ico" alt="" width={48} height={48}/><p className="auth-eyebrow">GESTÃO OPERACIONAL</p>
   <h1>{setup?'Configuração inicial':register?'Solicitar acesso':'Entrar no sistema'}</h1>
   <p>{setup?'Crie a conta do primeiro administrador neste computador servidor.':'Acesse com sua conta individual do Sistema de Planejamento.'}</p>
   {setup&&<div className="auth-local-warning">Esta etapa só funciona no computador servidor, acessando <b>http://localhost:8766</b>.</div>}
@@ -636,7 +636,7 @@ export default function App(){
  if(authMode!=='app'||!currentUser)return <><div className="auth-theme">{themeControl}</div><AuthScreen mode={authMode} setMode={setAuthMode} onAuthenticated={handleAuthenticated}/></>;
  return <div className="shell">
  <aside className="side" aria-label="Sistema de Planejamento">
-  <div className="brand"><b aria-hidden="true">SP</b><strong>Sistema de<br/>Planejamento</strong></div>
+  <div className="brand"><img className="brand-icon" src="/planejamento.ico" alt="" width={38} height={38}/><strong>Sistema de<br/>Planejamento</strong></div>
   <nav className="primary-nav" aria-label="Navegação principal">
    {appNav.map(([name,Icon])=>{
     const active=section===name||name==='Base de dados'&&['Serviços Executados','Ordens excluídas'].includes(section);
