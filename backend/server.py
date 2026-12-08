@@ -693,19 +693,38 @@ def shutdown_mode(value):
  return value
 
 def scheduling_conflict(c,team,date,acknowledgment):
- if not team or not date:
+ teams=[team] if isinstance(team,str) else sorted(set(team))
+ if not teams or not date:
   return None
- rows=c.execute("""SELECT id,type,description,observation FROM unavailabilities
-  WHERE team_code=? AND start_date<=? AND end_date>=? AND type<>'Sobreaviso'
-  ORDER BY id""",(team,date,date)).fetchall()
- if not rows:
+ conflicts=[]
+ for code in filter(None,teams):
+  rows=c.execute("""SELECT id,team_code,type,description,observation FROM unavailabilities
+   WHERE team_code=? AND start_date<=? AND end_date>=? AND type<>'Sobreaviso'
+   ORDER BY id""",(code,date,date)).fetchall()
+  conflicts.extend(dict(row) for row in rows)
+ if not conflicts:
   return None
- conflicts=[dict(row) for row in rows]
- token=hashlib.sha256(json.dumps([team,date,conflicts]).encode()).hexdigest()
+ token=hashlib.sha256(json.dumps([teams,date,conflicts]).encode()).hexdigest()
  if acknowledgment==token:
   return None
- return {'code':'schedule_unavailability','error':'A equipe tem indisponibilidade na data escolhida.',
-  'conflicts':conflicts,'acknowledgment':token}
+ message='Há indisponibilidades na data escolhida.' if len(teams)>1 else 'A equipe tem indisponibilidade na data escolhida.'
+ return {'code':'schedule_unavailability','error':message,'conflicts':conflicts,'acknowledgment':token}
+
+def programming_batch(p):
+ items=p.get('items')
+ if not isinstance(items,list) or not items:
+  raise InvalidRequest('Selecione ao menos uma ordem.')
+ revisions={}
+ for item in items:
+  if not isinstance(item,dict) or type(item.get('id')) is not int or type(item.get('revision')) is not int or item['id']<=0 or item['revision']<=0 or item['id'] in revisions:
+   raise InvalidRequest('Seleção de ordens inválida.')
+  revisions[item['id']]=item['revision']
+ date=p.get('scheduled_date')
+ try:
+  if datetime.date.fromisoformat(date).isoformat()!=date: raise ValueError()
+ except (TypeError,ValueError):
+  raise InvalidRequest('Informe uma data de programação válida.') from None
+ return revisions,date
 
 class InvalidRequest(ValueError):
  pass
@@ -1558,22 +1577,43 @@ class Handler(BaseHTTPRequestHandler):
     self.end_headers()
     self.wfile.write(workbook)
     return
+   if path=='/api/program-services/change-dates':
+    revisions,date=programming_batch(p)
+    with database() as c:
+     c.execute('BEGIN IMMEDIATE')
+     actor=require_operator(c)
+     changed=[]
+     for sid,revision in revisions.items():
+      row=c.execute('SELECT * FROM program_services WHERE id=?',(sid,)).fetchone()
+      if not row or row['revision']!=revision:
+       return send(self,409,{'code':'program_version_conflict','error':'Uma ordem da seleção mudou. Atualize o cadastro e revise o lote.'})
+      if row['scheduled_date']!=date:
+       changed.append(row)
+     returns,_=current_program_state_maps(c,[row['execution_order'] for row in changed])
+     blocked=list(dict.fromkeys(row['execution_order'] for row in changed
+      if (returns.get(row['execution_order']) or {}).get('status')=='Executado'))
+     if blocked:
+      orders=', '.join(blocked[:8])
+      suffix=f' e mais {len(blocked)-8}' if len(blocked)>8 else ''
+      return send(self,409,{'error':f'Retire as ordens executadas da seleção: {orders}{suffix}. Nenhuma data foi gravada.'})
+     teams={row['team_code'] for row in changed}
+     conflict=scheduling_conflict(c,teams,date,p.get('unavailability_ack'))
+     if conflict: return send(self,409,conflict)
+     sequence={team:c.execute('SELECT COALESCE(MAX(sequence_no),0) FROM program_services WHERE team_code=? AND scheduled_date=?',(team,date)).fetchone()[0] for team in teams}
+     now=datetime.datetime.now().isoformat(timespec='seconds')
+     for row in changed:
+      team=row['team_code']
+      sequence[team]+=1
+      c.execute('UPDATE program_services SET scheduled_date=?,sequence_no=?,updated_at=? WHERE id=?',(date,sequence[team],now,row['id']))
+      add_history(c,row['id'],team,date,row['status'],row['reason'],actor,'Alteração de data em massa')
+     for order in dict.fromkeys(row['execution_order'] for row in changed):
+      refresh_current_return(c,order)
+    return send(self,200,{'ok':True,'updated':len(changed)})
    if path=='/api/program-services/schedule-pending':
-    items=p.get('items')
-    if not isinstance(items,list) or not items:
-     raise InvalidRequest('Selecione ao menos uma ordem.')
-    revisions={}
-    for item in items:
-     if not isinstance(item,dict) or type(item.get('id')) is not int or type(item.get('revision')) is not int or item['id']<=0 or item['revision']<=0 or item['id'] in revisions:
-      raise InvalidRequest('Seleção de ordens inválida.')
-     revisions[item['id']]=item['revision']
-    team=p.get('team_code'); date=p.get('scheduled_date')
+    revisions,date=programming_batch(p)
+    team=p.get('team_code')
     if team not in PRIMARY_TEAMS:
      raise InvalidRequest('Selecione uma equipe do calendário.')
-    try:
-     if datetime.date.fromisoformat(date).isoformat()!=date: raise ValueError()
-    except (TypeError,ValueError):
-     raise InvalidRequest('Informe uma data de programação válida.') from None
     with database() as c:
      c.execute('BEGIN IMMEDIATE')
      actor=require_operator(c)
