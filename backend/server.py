@@ -738,6 +738,61 @@ def siprog_week(start,end):
 def siprog_schedule_fields(row):
  return {'order':row['execution_order'],'date':row['scheduled_date'],'team':row['team_code']}
 
+def weekly_report(c,start,end):
+ first=datetime.date.fromisoformat(start)
+ last=datetime.date.fromisoformat(end)
+ dates=[(first+datetime.timedelta(days=i)).isoformat() for i in range(7)]
+ today=datetime.date.today().isoformat()
+ programs=c.execute("""SELECT execution_order,team_code,scheduled_date,status FROM program_services
+  WHERE scheduled_date BETWEEN ? AND ?""",(start,end)).fetchall()
+ extras=c.execute("""SELECT team_code,completion_date,status FROM extra_demands
+  WHERE completion_date BETWEEN ? AND ?""",(start,end)).fetchall()
+ unavailable=c.execute("""SELECT team_code,start_date,end_date FROM unavailabilities
+  WHERE start_date<=? AND end_date>=? AND type<>'Sobreaviso'""",(end,start)).fetchall()
+ sources=latest_service_payloads(c,(row['execution_order'] for row in programs))
+ prices=service_prices(c)
+ keys=('scheduled','executed','not_executed','reschedule','no_return','other','overdue','price_cents',
+  'without_total','extra','extra_executed','unavailable_days')
+ def metrics():
+  return {**dict.fromkeys(keys,0),'ups':Decimal(0)}
+ all_metrics=metrics()
+ days={day:metrics() for day in dates}
+ teams={team:metrics() for team in PRIMARY_TEAMS}
+ def targets(team,date):
+  if team not in teams:
+   teams[team]=metrics()
+  return all_metrics,teams[team],days[date]
+ statuses={'Executado':'executed','Não executado':'not_executed','Reprogramar':'reschedule','':'no_return'}
+ for row in programs:
+  date=row['scheduled_date']
+  status=normalize_return_status(row['status'])
+  source=sources.get(row['execution_order'],{})
+  units=str(source.get('QTD UPS') or '').strip()
+  ups=Decimal(units.replace(',','.')) if re.fullmatch(r'[0-9]+(?:[.,][0-9]+)?',units) else Decimal(0)
+  price=price_for(prices,source.get('DESCRIÇÃO DA AÇÃO P/ DEF'))
+  cents=price['program_cents'] if price else None
+  for bucket in targets(row['team_code'].strip(),date):
+   bucket['scheduled']+=1
+   bucket[statuses.get(status,'other')]+=1
+   bucket['overdue']+=status=='' and date<today
+   bucket['ups']+=ups
+   bucket['price_cents']+=cents or 0
+   bucket['without_total']+=cents is None
+ for row in extras:
+  for bucket in targets(row['team_code'].strip(),row['completion_date']):
+   bucket['extra']+=1
+   bucket['extra_executed']+=row['status']=='Executado'
+ occupied={(row['team_code'].strip(),date) for row in unavailable for date in dates if row['start_date']<=date<=row['end_date']}
+ for team,date in occupied:
+  for bucket in targets(team,date):
+   bucket['unavailable_days']+=1
+ for bucket in (all_metrics,*days.values(),*teams.values()):
+  bucket['ups']=float(bucket['ups'])
+ week=first.isocalendar()
+ return {'start':start,'end':last.isoformat(),'week':week.week,'year':week.year,'totals':all_metrics,
+  'days':[{'date':day,**value} for day,value in days.items()],
+  'teams':[{'team':team,**value} for team,value in sorted(teams.items())]}
+
 def siprog_export_key(start,end):
  return f'siprog_last_export:{start}:{end}'
 
@@ -1184,6 +1239,15 @@ class Handler(BaseHTTPRequestHandler):
     if not row:
      return send(self,404,{'error':'Cadastro não encontrado.'})
     return send(self,200,out(c,row))
+   elif path=='/api/reports/weekly':
+    try:
+     start,end=siprog_week(q.get('start',[None])[0],q.get('end',[None])[0])
+     if datetime.date.fromisoformat(start).weekday()!=0:
+      raise InvalidRequest('A semana do relatório deve iniciar na segunda-feira.')
+    except InvalidRequest as error:
+     return send(self,400,{'error':str(error)})
+    c.execute('BEGIN')
+    return send(self,200,weekly_report(c,start,end))
    elif path=='/api/overview':
     try:
      day=datetime.date.fromisoformat(q.get('date',[datetime.date.today().isoformat()])[0])

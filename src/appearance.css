@@ -636,3 +636,13 @@ input::placeholder, textarea::placeholder { color: var(--muted); opacity: 1; }
   font-weight: 500;
   line-height: 1.35;
 }
+
+.weekly-report-toolbar { display:flex; align-items:end; gap:12px; flex-wrap:wrap; }
+.weekly-report-toolbar label { display:grid; gap:5px; color:var(--muted); font-size:13px; }
+.weekly-report-toolbar input { padding:8px 10px; border:1px solid var(--border); border-radius:var(--radius-control); background:var(--surface); }
+.weekly-report-toolbar strong { align-self:center; font-size:13px; }
+.weekly-report-toolbar button { display:inline-flex; gap:6px; align-items:center; min-height:36px; margin-inline-start:auto; }
+.weekly-report-metrics { display:grid; grid-template-columns:repeat(auto-fit,minmax(145px,1fr)); gap:10px; margin-top:16px; }
+.weekly-report-metrics > div { display:grid; gap:4px; padding:12px; border:1px solid var(--border); border-radius:var(--radius-control); background:var(--surface-muted); }
+.weekly-report-metrics span { color:var(--muted); font-size:12px; }
+.weekly-report-metrics strong { font-size:18px; font-variant-numeric:tabular-nums; }
