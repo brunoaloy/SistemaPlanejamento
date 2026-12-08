@@ -225,6 +225,13 @@ def migrate_db():
    )""")
    c.execute('INSERT INTO schema_migrations(version) VALUES (1)')
 
+  if not c.execute('SELECT 1 FROM schema_migrations WHERE version=2').fetchone():
+   c.execute('CREATE INDEX IF NOT EXISTS idx_services_trimmed_execution ON services(TRIM(execution_order))')
+   c.execute('CREATE INDEX IF NOT EXISTS idx_program_execution ON program_services(execution_order)')
+   c.execute('CREATE INDEX IF NOT EXISTS idx_program_calendar ON program_services(scheduled_date,team_code)')
+   c.execute('CREATE INDEX IF NOT EXISTS idx_service_edit_order_type ON service_edit_history(execution_order,change_type)')
+   c.execute('INSERT INTO schema_migrations(version) VALUES (2)')
+
 
 def payload(row):
  if not row or not row['source_payload']:
