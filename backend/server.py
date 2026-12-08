@@ -159,11 +159,15 @@ def init_db():
   pscols={r['name'] for r in c.execute('PRAGMA table_info(program_services)').fetchall()}
   if 'sequence_no' not in pscols: c.execute('ALTER TABLE program_services ADD COLUMN sequence_no INTEGER NOT NULL DEFAULT 0')
   if 'revision' not in pscols: c.execute('ALTER TABLE program_services ADD COLUMN revision INTEGER NOT NULL DEFAULT 1')
+  if 'shutdown_mode' not in pscols:
+   c.execute("ALTER TABLE program_services ADD COLUMN shutdown_mode TEXT NOT NULL DEFAULT '' CHECK (shutdown_mode IN ('','with_shutdown','without_shutdown'))")
+   c.execute('DROP TRIGGER IF EXISTS program_services_revision')
   c.execute('''CREATE TRIGGER IF NOT EXISTS program_services_revision
-   AFTER UPDATE OF team_code,scheduled_date,sequence_no,authorization,status,reason,observation ON program_services
+   AFTER UPDATE OF team_code,scheduled_date,sequence_no,authorization,status,reason,observation,shutdown_mode ON program_services
    WHEN NEW.team_code IS NOT OLD.team_code OR NEW.scheduled_date IS NOT OLD.scheduled_date
     OR NEW.sequence_no IS NOT OLD.sequence_no OR NEW.authorization IS NOT OLD.authorization
     OR NEW.status IS NOT OLD.status OR NEW.reason IS NOT OLD.reason OR NEW.observation IS NOT OLD.observation
+    OR NEW.shutdown_mode IS NOT OLD.shutdown_mode
    BEGIN
     UPDATE program_services SET revision=OLD.revision+1 WHERE id=NEW.id;
    END''')
@@ -626,6 +630,26 @@ def send(self,status,data):
  b=json.dumps(data,ensure_ascii=False,default=str).encode(); self.send_response(status); self.send_header('Content-Type','application/json; charset=utf-8'); self.send_header('Content-Length',str(len(b))); self.send_header('Cache-Control','no-store')
  for key,value in getattr(self,'_extra_headers',[]): self.send_header(key,value)
  self.end_headers(); self.wfile.write(b)
+def shutdown_mode(value):
+ if value not in ('','with_shutdown','without_shutdown'):
+  raise InvalidRequest('Selecione um tipo de intervenção válido.')
+ return value
+
+def scheduling_conflict(c,team,date,acknowledgment):
+ if not team or not date:
+  return None
+ rows=c.execute("""SELECT id,type,description,observation FROM unavailabilities
+  WHERE team_code=? AND start_date<=? AND end_date>=? AND type<>'Sobreaviso'
+  ORDER BY id""",(team,date,date)).fetchall()
+ if not rows:
+  return None
+ conflicts=[dict(row) for row in rows]
+ token=hashlib.sha256(json.dumps([team,date,conflicts]).encode()).hexdigest()
+ if acknowledgment==token:
+  return None
+ return {'code':'schedule_unavailability','error':'A equipe tem indisponibilidade na data escolhida.',
+  'conflicts':conflicts,'acknowledgment':token}
+
 class InvalidRequest(ValueError):
  pass
 
@@ -1455,13 +1479,15 @@ class Handler(BaseHTTPRequestHandler):
      try:
       c.execute('BEGIN IMMEDIATE')
       actor=require_operator(c)
+      conflict=scheduling_conflict(c,team,date,p.get('unavailability_ack'))
+      if conflict: return send(self,409,conflict)
       for idx,item in enumerate(items,1):
        os=order_text(item.get('execution_order','')); found=service_lookup(c,os)
        if not found: raise ValueError(f'Ordem {os}: não encontrada na Base de dados.')
        state=programming_state(c,os)
        if state!='Encontrada e disponível': raise ValueError(f'Ordem {os}: {state}.')
        next_seq=c.execute('SELECT COALESCE(MAX(sequence_no),0)+1 AS n FROM program_services WHERE team_code=? AND scheduled_date=?',(team,date)).fetchone()['n']
-       cur=c.execute('INSERT INTO program_services(execution_order,origin,team_code,scheduled_date,authorization,status,reason,observation,created_at,updated_at,sequence_no) VALUES(?,?,?,?,?,?,?,?,?,?,?)',(os,'PLANO DE MANUTENÇÃO',team,date,str(item.get('authorization','')),str(item.get('status','')),str(item.get('reason','')),str(item.get('observation','')),now,now,next_seq))
+       cur=c.execute('INSERT INTO program_services(execution_order,origin,team_code,scheduled_date,authorization,status,reason,observation,created_at,updated_at,sequence_no,shutdown_mode) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',(os,'PLANO DE MANUTENÇÃO',team,date,str(item.get('authorization','')),str(item.get('status','')),str(item.get('reason','')),str(item.get('observation','')),now,now,next_seq,shutdown_mode(item.get('shutdown_mode',''))))
        sid=cur.lastrowid
        if date and team: add_history(c,sid,team,date,str(item.get('status','')),str(item.get('reason','')),actor,'Cadastro')
        refresh_current_return(c,os)
@@ -1476,14 +1502,18 @@ class Handler(BaseHTTPRequestHandler):
     if not os: return send(self,400,{'error':'Informe a Ordem de Serviço.'})
     now=datetime.datetime.now().isoformat(timespec='seconds')
     with database() as c:
+     c.execute('BEGIN IMMEDIATE')
      actor=require_operator(c)
      found=service_lookup(c,os)
      if not found: return send(self,404,{'error':'Ordem não encontrada na Base de dados. Confira o número informado.'})
      state=programming_state(c,os)
      if state!='Encontrada e disponível': return send(self,409,{'error':f'{state}. Esta ordem só poderá ser programada novamente após retorno de campo, exceto quando já finalizada.'})
      try:
-      team=str(p.get('team_code','')); date=str(p.get('scheduled_date','')); next_seq=c.execute('SELECT COALESCE(MAX(sequence_no),0)+1 AS n FROM program_services WHERE team_code=? AND scheduled_date=?',(team,date)).fetchone()['n']
-      cur=c.execute('INSERT INTO program_services(execution_order,origin,team_code,scheduled_date,authorization,status,reason,observation,created_at,updated_at,sequence_no) VALUES(?,?,?,?,?,?,?,?,?,?,?)',(os,'PLANO DE MANUTENÇÃO',team,date,str(p.get('authorization','')),str(p.get('status','')),str(p.get('reason','')),str(p.get('observation','')),now,now,next_seq))
+      team=str(p.get('team_code','')); date=str(p.get('scheduled_date',''))
+      conflict=scheduling_conflict(c,team,date,p.get('unavailability_ack'))
+      if conflict: return send(self,409,conflict)
+      next_seq=c.execute('SELECT COALESCE(MAX(sequence_no),0)+1 AS n FROM program_services WHERE team_code=? AND scheduled_date=?',(team,date)).fetchone()['n']
+      cur=c.execute('INSERT INTO program_services(execution_order,origin,team_code,scheduled_date,authorization,status,reason,observation,created_at,updated_at,sequence_no,shutdown_mode) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',(os,'PLANO DE MANUTENÇÃO',team,date,str(p.get('authorization','')),str(p.get('status','')),str(p.get('reason','')),str(p.get('observation','')),now,now,next_seq,shutdown_mode(p.get('shutdown_mode',''))))
      except sqlite3.IntegrityError: return send(self,409,{'error':'Esta Ordem de Serviço já está cadastrada. Edite o cadastro existente para reprogramar.'})
      sid=cur.lastrowid
      if p.get('scheduled_date') and p.get('team_code'): add_history(c,sid,p['team_code'],p['scheduled_date'],p.get('status',''),p.get('reason',''),actor,'Cadastro')
@@ -1526,8 +1556,10 @@ class Handler(BaseHTTPRequestHandler):
      return send(self,409,{'error':'Este serviço já recebeu retorno Executado. A programação está bloqueada definitivamente.'})
     sequence_no=old['sequence_no']
     if team!=old['team_code'] or date!=old['scheduled_date']:
+     conflict=scheduling_conflict(c,team,date,p.get('unavailability_ack'))
+     if conflict: return send(self,409,conflict)
      sequence_no=c.execute('SELECT COALESCE(MAX(sequence_no),0)+1 AS n FROM program_services WHERE team_code=? AND scheduled_date=? AND id<>?',(team,date,sid)).fetchone()['n']
-    c.execute('UPDATE program_services SET team_code=?,scheduled_date=?,sequence_no=?,authorization=?,status=?,reason=?,observation=?,updated_at=? WHERE id=?',(team,date,sequence_no,str(p.get('authorization',old['authorization'])),str(p.get('status',old['status'])),str(p.get('reason',old['reason'])),str(p.get('observation',old['observation'])),now,sid))
+    c.execute('UPDATE program_services SET team_code=?,scheduled_date=?,sequence_no=?,authorization=?,status=?,reason=?,observation=?,updated_at=?,shutdown_mode=? WHERE id=?',(team,date,sequence_no,str(p.get('authorization',old['authorization'])),str(p.get('status',old['status'])),str(p.get('reason',old['reason'])),str(p.get('observation',old['observation'])),now,shutdown_mode(p.get('shutdown_mode',old['shutdown_mode'])),sid))
     new_status=str(p.get('status',old['status'])); new_reason=str(p.get('reason',old['reason']))
     if date!=old['scheduled_date'] or team!=old['team_code'] or new_status!=old['status'] or new_reason!=old['reason']:
      change_type='Alteração de planejamento' if date!=old['scheduled_date'] or team!=old['team_code'] else 'Atualização de status/motivo'
