@@ -223,15 +223,15 @@ export function buildWeeklyDeck(report:WeeklyReport,art:Artwork){
           const value=goal.days[day.date];
           const {tone}=goalStatus(goal.target_cents,value);
           if(tone==='none')return '—';
-          const text=goalPercent(value.cents,goal.target_cents);
+          const text=`${money(value.cents)}\n${goalPercent(value.cents,goal.target_cents)}`;
           if(tone==='met'){met++;return {text,color:'17693A',fill:'DDEFD6'};}
           if(tone==='partial')return {text:text+'*',color:'79500A',fill:'FFF1C6'};
           return {text,color:'9B2D22',fill:'FBE2DE'};
         });
         return [goal.team,money(goal.target_cents),money(goal.target_cents*report.goal_workdays),...days,format(met)];
-      }),[1.56,1.43,1.66,.91,.91,.91,.91,.91,.91,.91,1.17],.55,1.20,.36,10);
-    text(progress,'Verde: atingida. Vermelho: abaixo. Âmbar (*): total parcial. Travessão: dia sem programação.',.55,6.15,12.2,.30,11,muted);
-    text(progress,`A meta mensal é a diária multiplicada por ${report.goal_workdays} dias trabalhados. O atingimento usa o valor de referência programado.`,.55,6.49,12.2,.35,11,muted);
+      }),[1.54,1.27,1.45,1.01,1.01,1.01,1.01,1.01,1.01,1.01,.90],.55,1.20,.40,9);
+    text(progress,'Cada dia mostra o valor programado e o percentual da meta. Verde: atingida. Vermelho: abaixo. Âmbar (*): parcial. Travessão: sem programação.',.55,6.43,12.2,.30,10,muted);
+    text(progress,`A meta mensal é a diária multiplicada por ${report.goal_workdays} dias trabalhados. O atingimento usa o valor de referência programado.`,.55,6.82,12.2,.26,10,muted);
   }
 
   const closing=photo(art.closing);
