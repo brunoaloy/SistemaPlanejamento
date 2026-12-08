@@ -476,3 +476,8 @@ html:has(body .overlay), body:has(.overlay) { overflow:hidden !important; oversc
 .db-view-tabs button{display:inline-flex;align-items:center;gap:7px;border:1px solid transparent;border-radius:7px;background:transparent;color:#52627a;padding:9px 13px;font-size:12px;font-weight:700;cursor:pointer}
 .db-view-tabs button.active{background:#fff;color:#245bd6;border-color:#dbe5f3;box-shadow:0 1px 2px rgba(20,35,60,.06)}
 .db-view-tabs button:hover{color:#245bd6}
+
+.db-pagination{flex-wrap:wrap}
+.db-pagination label{display:inline-flex;align-items:center;gap:6px}
+.db-pagination select{border:1px solid #dfe6ef;border-radius:7px;background:#fff;color:#26364d;padding:6px}
+.db-pagination strong{white-space:nowrap;color:#40516a}

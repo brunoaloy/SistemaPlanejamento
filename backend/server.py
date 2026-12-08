@@ -744,7 +744,7 @@ class Handler(BaseHTTPRequestHandler):
     send(self,200,{'options':{k:sorted(v,key=lambda x:x.casefold()) for k,v in options.items()},'view':view})
    elif path=='/api/services/excluded':
     if not self._require_admin(): return
-    try: limit=max(20,min(250,int(q.get('limit',['100'])[0]))); offset=max(0,int(q.get('offset',['0'])[0]))
+    try: limit=max(10,min(250,int(q.get('limit',['100'])[0]))); offset=max(0,int(q.get('offset',['0'])[0]))
     except ValueError: limit,offset=100,0
     filters=json.loads(q.get('filters',['{}'])[0] or '{}')
     search=str(filters.get('_search','') or '').strip().casefold()
@@ -764,7 +764,7 @@ class Handler(BaseHTTPRequestHandler):
     total=len(matched); page=matched[offset:offset+limit]
     send(self,200,{'rows':page,'total':total,'offset':offset,'limit':limit,'view':'excluded','diagnostics':{'excluded_orders':total,'returned_rows':len(page)}})
    elif path=='/api/services/data':
-    try: limit=max(20,min(250,int(q.get('limit',['100'])[0]))); offset=max(0,int(q.get('offset',['0'])[0]))
+    try: limit=max(10,min(250,int(q.get('limit',['100'])[0]))); offset=max(0,int(q.get('offset',['0'])[0]))
     except ValueError: limit,offset=100,0
     filters=json.loads(q.get('filters',['{}'])[0] or '{}')
     view=q.get('view',['base'])[0]
