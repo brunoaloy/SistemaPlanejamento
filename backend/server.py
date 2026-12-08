@@ -633,6 +633,49 @@ def send(self,status,data):
  b=json.dumps(data,ensure_ascii=False,default=str).encode(); self.send_response(status); self.send_header('Content-Type','application/json; charset=utf-8'); self.send_header('Content-Length',str(len(b))); self.send_header('Cache-Control','no-store')
  for key,value in getattr(self,'_extra_headers',[]): self.send_header(key,value)
  self.end_headers(); self.wfile.write(b)
+def siprog_week(start,end):
+ try:
+  first=datetime.date.fromisoformat(start)
+  last=datetime.date.fromisoformat(end)
+  if (last-first).days!=6:
+   raise ValueError()
+  return first.isoformat(),last.isoformat()
+ except (TypeError,ValueError):
+  raise InvalidRequest('Informe uma semana válida para o SIPROG.') from None
+
+def siprog_schedule_fields(row):
+ return {'order':row['execution_order'],'date':row['scheduled_date'],'team':row['team_code']}
+
+def siprog_export_key(start,end):
+ return f'siprog_last_export:{start}:{end}'
+
+def siprog_changes(c,start,end):
+ raw=app_setting(c,siprog_export_key(start,end))
+ if not raw:
+  return {'last_export':None,'changes':[]}
+ snapshot=json.loads(raw)
+ previous=snapshot.pop('programs')
+ current={str(row['id']):siprog_schedule_fields(row) for row in c.execute(
+  'SELECT id,execution_order,scheduled_date,team_code FROM program_services WHERE scheduled_date BETWEEN ? AND ?',
+  (start,end))}
+ changes=[]
+ removed=list(previous.keys()-current.keys())
+ retained_elsewhere={}
+ for offset in range(0,len(removed),500):
+  chunk=removed[offset:offset+500]
+  slots=','.join('?' for _ in chunk)
+  for row in c.execute(f'SELECT id,execution_order,scheduled_date,team_code FROM program_services WHERE id IN ({slots})',chunk):
+   retained_elsewhere[str(row['id'])]=siprog_schedule_fields(row)
+ for key in previous.keys()|current.keys():
+  before=previous.get(key)
+  after=current.get(key)
+  if before==after:
+   continue
+  kind='Incluída' if before is None else 'Removida da semana' if after is None else 'Alterada'
+  changes.append({'id':int(key),'kind':kind,'before':before,'after':after or retained_elsewhere.get(key)})
+ changes.sort(key=lambda item:((item['after'] or item['before'])['order'],item['id']))
+ return {'last_export':snapshot,'changes':changes}
+
 def siprog_date(value):
  text=str(value or '').strip()
  for pattern in ('%Y-%m-%d','%d/%m/%Y','%d/%m/%y'):
@@ -1025,6 +1068,13 @@ class Handler(BaseHTTPRequestHandler):
    elif path=='/api/calendar':
     start=q.get('start',[''])[0]; end=q.get('end',['']); end=end[0] if end else ''
     rows=c.execute("SELECT * FROM program_services WHERE scheduled_date<>'' AND scheduled_date>=? AND scheduled_date<=? AND team_code IN (%s) ORDER BY scheduled_date,team_code,CASE WHEN sequence_no=0 THEN 999999 ELSE sequence_no END,id" % ','.join('?'*len(PRIMARY_TEAMS)),[start,end,*PRIMARY_TEAMS]).fetchall(); send(self,200,{'services':[out(c,r) for r in rows]})
+   elif path=='/api/elisandro/changes':
+    try:
+     start,end=siprog_week(q.get('start',[None])[0],q.get('end',[None])[0])
+    except InvalidRequest as error:
+     return send(self,400,{'error':str(error)})
+    c.execute('BEGIN')
+    return send(self,200,siprog_changes(c,start,end))
    elif path=='/api/elisandro':
     start=q.get('start',[''])[0]; end=q.get('end',[''])[0]
     if not re.fullmatch(r'\d{4}-\d{2}-\d{2}',start) or not re.fullmatch(r'\d{4}-\d{2}-\d{2}',end) or start>end:
@@ -1559,6 +1609,7 @@ class Handler(BaseHTTPRequestHandler):
     except (TypeError,ValueError):
      raise InvalidRequest('Informe o período da exportação.') from None
     with database() as c:
+     c.execute('BEGIN IMMEDIATE')
      rows=c.execute("""SELECT program.*,base.source_payload
       FROM program_services AS program
       LEFT JOIN services AS base ON base.id=(
@@ -1569,6 +1620,13 @@ class Handler(BaseHTTPRequestHandler):
      if any(item not in by_id for item in ids):
       return send(self,409,{'error':'A programação mudou. Consulte novamente a semana antes de exportar.'})
      workbook=siprog_workbook([(by_id[item],payload(by_id[item])) for item in ids])
+     if (datetime.date.fromisoformat(end)-datetime.date.fromisoformat(start)).days==6:
+      snapshot={
+       'at':datetime.datetime.now(datetime.timezone.utc).isoformat(timespec='seconds'),
+       'by':require_operator(c),'exported_count':len(ids),'week_count':len(rows),
+       'programs':{str(row['id']):siprog_schedule_fields(row) for row in rows},
+      }
+      set_app_setting(c,siprog_export_key(start,end),json.dumps(snapshot,ensure_ascii=False))
     self.send_response(200)
     self.send_header('Content-Type','application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
     self.send_header('Content-Disposition','attachment; filename="SIPROG.xlsx"')

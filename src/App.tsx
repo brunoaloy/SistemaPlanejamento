@@ -431,6 +431,63 @@ function AccountSettings({user,onLogout,onNotice}:{user:AuthUser;onLogout:()=>vo
  return <section className="panel account-settings"><div className="panelhead"><div><h2>Minha conta</h2><p>Identidade usada automaticamente nos registros e históricos do sistema.</p></div></div><div className="account-card"><b>{user.display_name}</b><span>Login: {user.username}</span><span>Perfil: {user.role==='admin'?'Administrador':'Usuário comum'}</span></div><form className="password-form" onSubmit={changePassword}><h3>Alterar minha senha</h3><PasswordField label="Senha atual" value={current} onChange={setCurrent} autoComplete="current-password" minLength={0}/><PasswordField label="Nova senha" value={next} onChange={setNext} placeholder="Mínimo de 12 caracteres"/><PasswordField label="Confirmar nova senha" value={confirm} onChange={setConfirm}/><button className="primary" disabled={busy}>{busy?'Salvando...':'Alterar senha'}</button></form><div className="logout-row"><span>Encerre sua sessão ao terminar de usar um computador compartilhado.</span><button className="danger" onClick={onLogout}>Sair do sistema</button></div></section>;
 }
 
+type SiprogSchedule = {order:string;date:string;team:string};
+type SiprogChanges = {
+ last_export:{at:string;by:string;exported_count:number;week_count:number}|null;
+ changes:{id:number;kind:string;before:SiprogSchedule|null;after:SiprogSchedule|null}[];
+};
+
+function SiprogExportChanges({start,end,refreshVersion}: {start:string;end:string;refreshVersion:number}){
+ const [result,setResult]=useState<{start:string;data:SiprogChanges}|null>(null);
+ const [error,setError]=useState('');
+ const [retry,setRetry]=useState(0);
+ const data=result?.start===start?result.data:null;
+
+ useEffect(()=>{
+  const request=new AbortController();
+  let timer:number|undefined;
+  async function load(){
+   try{
+    const query=new URLSearchParams({start,end});
+    const response=await fetch(`${API}/api/elisandro/changes?${query}`,{signal:request.signal});
+    const data=await response.json();
+    if(!response.ok)throw Error(data.error||'Falha ao consultar a última exportação.');
+    if(!request.signal.aborted){setResult({start,data});setError('');}
+   }catch(error){
+    if(!request.signal.aborted)setError(error instanceof Error?error.message:'Falha ao consultar a última exportação.');
+   }finally{
+    if(!request.signal.aborted)timer=window.setTimeout(load,30000);
+   }
+  }
+  setError('');
+  void load();
+  return ()=>{request.abort();window.clearTimeout(timer);};
+ },[start,end,refreshVersion,retry]);
+
+ function scheduleText(value:SiprogSchedule|null){
+  if(!value)return '—';
+  return `${value.date?br(value.date):'Sem data'} · ${value.team||'Sem equipe'}`;
+ }
+ const last=data?.last_export;
+ return <section className="siprog-changes" aria-label="Alterações desde a exportação">
+  <div className="siprog-changes-head">
+   <div>
+    <h3>Última exportação da semana</h3>
+    {last?<small>{new Date(last.at).toLocaleString('pt-BR')} · {last.by} · {last.exported_count} de {last.week_count} serviços exportados</small>:
+     <small>{data?'Nenhuma exportação registrada para esta semana.':'Consultando exportação…'}</small>}
+   </div>
+   <button type="button" onClick={()=>setRetry(value=>value+1)}><RefreshCw size={14}/> Atualizar alterações</button>
+  </div>
+  {error&&<p role="status">{error}</p>}
+  {last&&(data.changes.length?<details>
+   <summary>{data.changes.length} {data.changes.length===1?'mudança detectada':'mudanças detectadas'} desde a última exportação</summary>
+   <div className="tablewrap"><table><thead><tr><th scope="col">Ordem</th><th scope="col">Mudança</th><th scope="col">Antes</th><th scope="col">Agora</th></tr></thead>
+    <tbody>{data.changes.map(change=><tr key={change.id}><td>{(change.after||change.before)?.order}</td><td>{change.kind}</td><td>{scheduleText(change.before)}</td><td>{scheduleText(change.after)}</td></tr>)}</tbody>
+   </table></div>
+  </details>:<p role="status">Nenhuma mudança de data ou equipe desde a última exportação.</p>)}
+ </section>;
+}
+
 function PendingSchedule({rows,teams,canSchedule,onOpen,onScheduled,onRefresh}:{
  rows:Program[];teams:Team[];canSchedule:boolean;onOpen:(row:Program)=>void;
  onScheduled:(count:number)=>Promise<void>;onRefresh:()=>Promise<void>;
@@ -564,6 +621,7 @@ export default function App(){
  const filteredElisandroRows=elisandroRows.filter(row=>elisandroCols.every(col=>!(elisandroFilters[col]||[]).length||(elisandroFilters[col]||[]).includes(String(row[col]??'—'))));
  async function loadElisandro(){setElisandroLoading(true);try{const r=await fetch(`${API}/api/elisandro?start=${reportStart}&end=${reportEnd}`);const d=await r.json();if(!r.ok)throw Error(d.error||'Falha ao montar a relação do supervisor.');setElisandroRows(d.rows||[]);setElisandroLoaded(true);setNotice(`${(d.rows||[]).length} serviço(s) encontrado(s) na semana ${reportWeek.week}.`)}catch(e){setNotice(e instanceof Error?e.message:'Falha ao consultar programação do supervisor.')}finally{setElisandroLoading(false)}}
  const [exportingSiprog,setExportingSiprog]=useState(false);
+ const [siprogExportVersion,setSiprogExportVersion]=useState(0);
  async function exportElisandro(){
   if(!filteredElisandroRows.length||exportingSiprog)return;
   setExportingSiprog(true);
@@ -579,6 +637,7 @@ export default function App(){
    link.download=`SIPROG_Semana_${String(reportWeek.week).padStart(2,'0')}_${reportWeek.year}.xlsx`;
    link.click();
    window.setTimeout(()=>URL.revokeObjectURL(url),1000);
+   setSiprogExportVersion(value=>value+1);
    setNotice(`${filteredElisandroRows.length} serviço(s) exportado(s) para Excel.`);
   }catch(error){setNotice(error instanceof Error?error.message:'Falha ao exportar o SIPROG.');}
   finally{setExportingSiprog(false);}
@@ -917,7 +976,7 @@ export default function App(){
  {section==='Indisponibilidades'?<section className="panel unavailability-panel"><div className="tablewrap"><table><thead><tr><th>Data Início</th><th>Data Fim</th><th>Equipe(s)</th><th>Tipo</th><th>Descrição</th><th>Observação</th><th>Responsável</th><th>Ação</th></tr></thead><tbody>{Array.from(new Map<string,Unavailability>(unavailabilities.map(u=>[u.group_id,u])).values()).map(u=>{const group=unavailabilities.filter(x=>x.group_id===u.group_id);return <tr key={u.group_id}><td>{br(u.start_date)}</td><td>{br(u.end_date)}</td><td>{group.map(x=>x.team_code).join(', ')}</td><td>{u.type}</td><td>{u.description}</td><td>{u.observation||'—'}</td><td>{u.created_by}</td><td><button className="return-btn danger" disabled={!operatorName||busy} onClick={()=>deleteUnavailability(u.group_id)}><Trash2 size={14}/> Excluir</button></td></tr>})}</tbody></table></div><p>{new Set(unavailabilities.map(u=>u.group_id)).size} lançamento(s) · {unavailabilities.length} vínculo(s) de equipe.</p></section>:null}
  {section==='Demandas Extras'?<section className="panel extra-panel"><div className="extra-filters"><label className="search"><Search size={15}/><input value={extraSearch} onChange={e=>setExtraSearch(e.target.value)} placeholder="Pesquisar ocorrência, equipe, ordem, cidade..."/></label><SearchableSelect value={extraLocalityFilter} options={Array.from(new Set(extraDemands.map(x=>x.locality).filter(Boolean))).sort((a,b)=>a.localeCompare(b,'pt-BR'))} onChange={setExtraLocalityFilter} placeholder="Localidade"/><select value={extraTeamFilter} onChange={e=>setExtraTeamFilter(e.target.value)}><option value="">Equipe</option>{PRIMARY.map(x=><option key={x}>{x}</option>)}</select><select value={extraStatusFilter} onChange={e=>setExtraStatusFilter(e.target.value)}><option value="">Status</option>{Array.from(new Set(extraDemands.map(x=>x.status).filter(Boolean))).sort().map(x=><option key={x}>{x}</option>)}</select><select value={extraMonthFilter} onChange={e=>setExtraMonthFilter(e.target.value)}><option value="">Mês</option>{extraMonths.map(x=><option key={x}>{x}</option>)}</select><input aria-label="Data de conclusão" title="Data de conclusão" type="date" value={extraDateFilter} onChange={e=>setExtraDateFilter(e.target.value)}/><button onClick={()=>{setExtraSearch('');setExtraLocalityFilter('');setExtraTeamFilter('');setExtraStatusFilter('');setExtraMonthFilter('');setExtraDateFilter('')}}>Limpar filtros</button></div><div className="extra-toolbar-actions"><button onClick={exportExtraExcel}><Download size={15}/> Exportar Excel</button><button onClick={()=>{setModalDirty(false);setExtraBulkOpen(true);extraBulkOriginals.current.clear();setExtraBulkRows([]);setExtraSelectedIds([]);setExtraBulkOccurrence('');setExtraBulkTeam('');setExtraBulkDate('');setExtraBulkStatus('');setExtraBulkSI('')}}><ClipboardList size={15}/> Alteração em massa</button></div><div className="tablewrap"><table><thead><tr><th>Localidade</th><th>Ocorrência</th><th>NDS</th><th>Nome Equipe</th><th>Data de Conclusão</th><th>Ordem Serviço</th><th>AL</th><th>Nº Comp</th><th>Barramento</th><th>Descrição Anomalia</th><th>Qtd_def</th><th>SI</th><th>Motivo / Observação</th><th>Status</th><th>Mês</th><th>Ação</th></tr></thead><tbody>{filteredExtraDemands.map(x=><tr key={x.id}><td>{x.locality||'—'}</td><td>{x.occurrence||'—'}</td><td>{x.nds||'—'}</td><td>{x.team_code||'—'}</td><td>{x.completion_date?br(x.completion_date):'—'}</td><td>{x.execution_order||'—'}</td><td>{x.al||'—'}</td><td>{x.component_no||'—'}</td><td>{x.busbar||'—'}</td><td>{x.anomaly_description||'—'}</td><td>{x.defect_qty||'—'}</td><td>{x.si||'—'}</td><td>{x.reason_observation||'—'}</td><td><span className={`extra-status ${x.status==='Executado'?'done':x.status==='Pendente'?'pending':''}`}>{x.status}</span></td><td>{x.month||'—'}</td><td><div className="extra-actions"><button onClick={()=>openExtraEdit(x)}>Editar</button><button className="danger" onClick={()=>deleteExtra(x.id)}><Trash2 size={13}/> Excluir</button></div></td></tr>)}</tbody></table></div><p>{filteredExtraDemands.length} de {extraDemands.length} demanda(s) extra(s). Para aparecer no calendário, precisa ter Data de Conclusão, Nome Equipe e Status preenchidos.</p></section>:null}
  {(section==='Base de dados'||section==='Serviços Executados'||section==='Ordens excluídas')?<DatabaseView density={density} setDensity={setDensity} section={section} operatorName={operatorName} isAdmin={currentUser.role==='admin'} onNotice={setNotice} onNavigate={setSection}/>:null}
- {section==='Elisandro'?<section className="panel"><div className="panelhead"><div><h2>Relação da semana SIPROG</h2><p>Serviços programados na semana selecionada, cruzados com a Base de Dados.</p></div><div className="buttons"><button onClick={copyElisandro} disabled={!filteredElisandroRows.length}><Copy size={15}/> Copiar para Excel</button><button onClick={exportElisandro} disabled={!filteredElisandroRows.length||exportingSiprog}><Download size={15}/> {exportingSiprog?'Exportando…':'Exportar Excel'}</button></div></div><div className="toolbar"><div className="week"><button title="Semana anterior" onClick={()=>{setWeek(d=>new Date(d.getFullYear(),d.getMonth(),d.getDate()-7,12));setElisandroLoaded(false);setElisandroRows([]);setElisandroFilters({})}}><ChevronLeft/></button><button onClick={()=>{setWeek(monday(new Date()));setElisandroLoaded(false);setElisandroRows([]);setElisandroFilters({})}}>Semana atual</button><button title="Próxima semana" onClick={()=>{setWeek(d=>new Date(d.getFullYear(),d.getMonth(),d.getDate()+7,12));setElisandroLoaded(false);setElisandroRows([]);setElisandroFilters({})}}><ChevronRight/></button><b>Semana {reportWeek.week} / {reportWeek.year}</b></div><b>{br(reportStart)} — {br(reportEnd)}</b><button className="primary" onClick={loadElisandro} disabled={elisandroLoading}>{elisandroLoading?'Consultando...':'Consultar serviços da semana'}</button></div>{elisandroLoaded?<><div className="dbstatus"><HardDrive size={17}/><div><b>{filteredElisandroRows.length.toLocaleString('pt-BR')} de {elisandroRows.length.toLocaleString('pt-BR')} serviço(s)</b><small>Use a seta em cada coluna para filtrar. Os filtros combinam entre si.</small></div><span className="ok">Semana {reportWeek.week}</span></div><div className="tablewrap siprog-table"><table><thead><tr>{elisandroCols.map(h=><th key={h}><HeaderColumnFilter label={h} values={Array.from(new Set(elisandroRows.map(r=>String(r[h]??'—')))).sort((a,b)=>a.localeCompare(b,'pt-BR'))} selected={elisandroFilters[h]||[]} onChange={v=>setElisandroFilters(old=>({...old,[h]:v}))}/></th>)}</tr></thead><tbody>{filteredElisandroRows.map((r,i)=><tr key={`${r['Ordem de serviço']}-${r['Data de programação']}-${i}`}>{elisandroCols.map(h=><td key={h}>{r[h]||'—'}</td>)}</tr>)}</tbody></table></div>{!filteredElisandroRows.length&&<div className="empty">Nenhum serviço encontrado com os filtros selecionados.</div>}</>:<div className="empty"><FileSpreadsheet/><b>Selecione a semana e consulte</b><span>A relação será montada somente com os serviços programados no período.</span></div>}</section>:null}
+ {section==='Elisandro'?<section className="panel"><div className="panelhead"><div><h2>Relação da semana SIPROG</h2><p>Serviços programados na semana selecionada, cruzados com a Base de Dados.</p></div><div className="buttons"><button onClick={copyElisandro} disabled={!filteredElisandroRows.length}><Copy size={15}/> Copiar para Excel</button><button onClick={exportElisandro} disabled={!filteredElisandroRows.length||exportingSiprog}><Download size={15}/> {exportingSiprog?'Exportando…':'Exportar Excel'}</button></div></div><div className="toolbar"><div className="week"><button title="Semana anterior" onClick={()=>{setWeek(d=>new Date(d.getFullYear(),d.getMonth(),d.getDate()-7,12));setElisandroLoaded(false);setElisandroRows([]);setElisandroFilters({})}}><ChevronLeft/></button><button onClick={()=>{setWeek(monday(new Date()));setElisandroLoaded(false);setElisandroRows([]);setElisandroFilters({})}}>Semana atual</button><button title="Próxima semana" onClick={()=>{setWeek(d=>new Date(d.getFullYear(),d.getMonth(),d.getDate()+7,12));setElisandroLoaded(false);setElisandroRows([]);setElisandroFilters({})}}><ChevronRight/></button><b>Semana {reportWeek.week} / {reportWeek.year}</b></div><b>{br(reportStart)} — {br(reportEnd)}</b><button className="primary" onClick={loadElisandro} disabled={elisandroLoading}>{elisandroLoading?'Consultando...':'Consultar serviços da semana'}</button></div><SiprogExportChanges start={reportStart} end={reportEnd} refreshVersion={siprogExportVersion}/>{elisandroLoaded?<><div className="dbstatus"><HardDrive size={17}/><div><b>{filteredElisandroRows.length.toLocaleString('pt-BR')} de {elisandroRows.length.toLocaleString('pt-BR')} serviço(s)</b><small>Use a seta em cada coluna para filtrar. Os filtros combinam entre si.</small></div><span className="ok">Semana {reportWeek.week}</span></div><div className="tablewrap siprog-table"><table><thead><tr>{elisandroCols.map(h=><th key={h}><HeaderColumnFilter label={h} values={Array.from(new Set(elisandroRows.map(r=>String(r[h]??'—')))).sort((a,b)=>a.localeCompare(b,'pt-BR'))} selected={elisandroFilters[h]||[]} onChange={v=>setElisandroFilters(old=>({...old,[h]:v}))}/></th>)}</tr></thead><tbody>{filteredElisandroRows.map((r,i)=><tr key={`${r['Ordem de serviço']}-${r['Data de programação']}-${i}`}>{elisandroCols.map(h=><td key={h}>{r[h]||'—'}</td>)}</tr>)}</tbody></table></div>{!filteredElisandroRows.length&&<div className="empty">Nenhum serviço encontrado com os filtros selecionados.</div>}</>:<div className="empty"><FileSpreadsheet/><b>Selecione a semana e consulte</b><span>A relação será montada somente com os serviços programados no período.</span></div>}</section>:null}
  {section==='Equipes'?<section className="panel"><div className="panelhead"><div><h2>Equipes</h2><p>As 12 primárias são fixas no calendário. Equipes de retorno não alteram suas linhas.</p></div><button onClick={addTeam}><Plus size={16}/> Adicionar retorno</button></div><div className="tablewrap"><table><thead><tr><th>Equipe</th><th>Categoria</th><th>Calendário</th></tr></thead><tbody>{teams.map(t=><tr key={t.code}><td>{t.code}</td><td>{t.category}</td><td>{t.category==='primaria'?'Sim':'Não'}</td></tr>)}</tbody></table></div></section>:null}
  {section==='Usuários'&&currentUser.role==='admin'?<UserAdminPanel onNotice={setNotice}/>:null}
  {section==='Configurações'?<AccountSettings user={currentUser} onLogout={logout} onNotice={setNotice}/>:null}

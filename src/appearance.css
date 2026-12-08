@@ -569,3 +569,14 @@ input::placeholder, textarea::placeholder { color: var(--muted); opacity: 1; }
   box-shadow: inset 3px 0 0 var(--accent-text);
 }
 .overview-ups :is(th,td) { font-variant-numeric: tabular-nums; }
+
+.siprog-changes { margin-top: 12px; padding: 12px; border: 1px solid var(--border); border-radius: var(--radius-control); background: var(--surface-muted); }
+.siprog-changes-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
+.siprog-changes h3 { margin: 0 0 5px; font-size: 14px; }
+.siprog-changes :is(small,p) { color: var(--muted); font-size: 12px; }
+.siprog-changes p { margin: 8px 0 0; }
+.siprog-changes button { display: inline-flex; gap: 6px; align-items: center; padding: 7px 10px; border: 1px solid var(--border); border-radius: var(--radius-control); background: var(--surface); color: var(--accent-text); cursor: pointer; }
+.siprog-changes details { margin-top: 10px; }
+.siprog-changes summary { font-size: 13px; font-weight: 700; color: var(--warning-text); cursor: pointer; }
+.siprog-changes .tablewrap { margin-top: 8px; }
+.siprog-changes table { font-size: 13px; }
