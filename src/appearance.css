@@ -497,3 +497,12 @@ input::placeholder, textarea::placeholder { color: var(--muted); opacity: 1; }
 @media (max-width: 520px) {
   .service-editor .twocol { grid-template-columns: minmax(0, 1fr); }
 }
+
+.cadastro-views { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 16px; }
+.cadastro-views button { padding: 8px 12px; border: 1px solid var(--border); border-radius: var(--radius-control); background: var(--surface); color: var(--text); cursor: pointer; }
+.cadastro-views button[aria-pressed="true"] { border-color: var(--accent-text); background: var(--info-bg); color: var(--info-text); font-weight: 700; }
+.pending-schedule :is(.pending-filters,.pending-batch) { display: flex; flex-wrap: wrap; align-items: end; gap: 10px; }
+.pending-schedule .pending-batch { margin-top: 12px; padding: 12px; border: 1px solid var(--border); border-radius: var(--radius-control); background: var(--surface-muted); }
+.pending-schedule :is(.pending-filters,.pending-batch) label { display: grid; gap: 5px; }
+.pending-schedule :is(.pending-filters,.pending-batch) :is(input,select) { min-height: 36px; padding-inline: 9px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-control); }
+.pending-schedule .pending-batch button { min-height: 36px; }

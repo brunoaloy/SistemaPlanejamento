@@ -431,7 +431,91 @@ function AccountSettings({user,onLogout,onNotice}:{user:AuthUser;onLogout:()=>vo
  return <section className="panel account-settings"><div className="panelhead"><div><h2>Minha conta</h2><p>Identidade usada automaticamente nos registros e históricos do sistema.</p></div></div><div className="account-card"><b>{user.display_name}</b><span>Login: {user.username}</span><span>Perfil: {user.role==='admin'?'Administrador':'Usuário comum'}</span></div><form className="password-form" onSubmit={changePassword}><h3>Alterar minha senha</h3><PasswordField label="Senha atual" value={current} onChange={setCurrent} autoComplete="current-password" minLength={0}/><PasswordField label="Nova senha" value={next} onChange={setNext} placeholder="Mínimo de 12 caracteres"/><PasswordField label="Confirmar nova senha" value={confirm} onChange={setConfirm}/><button className="primary" disabled={busy}>{busy?'Salvando...':'Alterar senha'}</button></form><div className="logout-row"><span>Encerre sua sessão ao terminar de usar um computador compartilhado.</span><button className="danger" onClick={onLogout}>Sair do sistema</button></div></section>;
 }
 
+function PendingSchedule({rows,teams,canSchedule,onOpen,onScheduled,onRefresh}:{
+ rows:Program[];teams:Team[];canSchedule:boolean;onOpen:(row:Program)=>void;
+ onScheduled:(count:number)=>Promise<void>;onRefresh:()=>Promise<void>;
+}){
+ const [query,setQuery]=useState(''),[filterTeam,setFilterTeam]=useState('');
+ const [targetTeam,setTargetTeam]=useState(''),[date,setDate]=useState('');
+ const [page,setPage]=useState(0),[pageSize,setPageSize]=useState(25);
+ const [selected,setSelected]=useState(new Map<number,number>());
+ const [busy,setBusy]=useState(false),[error,setError]=useState('');
+ const filterTeams=Array.from(new Set(rows.map(row=>row.team_code).filter(Boolean))).sort();
+ const availableTeams=teams.filter(team=>PRIMARY.includes(team.code));
+ const term=query.trim().toLocaleLowerCase('pt-BR');
+ const filtered=rows.filter(row=>(!filterTeam||row.team_code===filterTeam)&&
+  [row.execution_order,row.lookup?.descricao,row.authorization].some(value=>String(value||'').toLocaleLowerCase('pt-BR').includes(term)));
+ const currentPage=Math.min(page,Math.max(0,Math.ceil(filtered.length/pageSize)-1));
+ const visibleRows=filtered.slice(currentPage*pageSize,(currentPage+1)*pageSize);
+ const selectedRows=filtered.filter(row=>selected.has(row.id));
+ const selectedAll=visibleRows.length>0&&visibleRows.every(row=>selected.has(row.id));
+
+ function changeSelection(items:Program[],checked:boolean){
+  setSelected(previous=>{
+   const next=new Map(previous);
+   for(const row of items){
+    if(checked){ if(!next.has(row.id))next.set(row.id,row.revision); }
+    else next.delete(row.id);
+   }
+   return next;
+  });
+ }
+
+ async function schedule(){
+  if(busy||!selectedRows.length||!targetTeam||!date)return;
+  setBusy(true);
+  setError('');
+  try{
+   const data=await submitProgramming(`${API}/api/program-services/schedule-pending`,'POST',{
+    team_code:targetTeam,scheduled_date:date,items:selectedRows.map(row=>({id:row.id,revision:selected.get(row.id)})),
+   });
+   if(!data)return;
+   if(data.code==='program_version_conflict'){
+    setSelected(new Map());
+    await onRefresh();
+    setError(data.error);
+    return;
+   }
+   setSelected(new Map());
+   await onScheduled(data.scheduled);
+  }catch(error){setError(error instanceof Error?error.message:'Falha ao programar o lote.')}
+  finally{setBusy(false);}
+ }
+
+ return <section className="panel cadastro-panel pending-schedule">
+  <div className="pending-filters">
+   <label>Buscar ordem, descrição ou SI<input value={query} disabled={busy} onChange={event=>{setQuery(event.target.value);setPage(0);setSelected(new Map());}}/></label>
+   <label>Equipe atual<select value={filterTeam} disabled={busy} onChange={event=>{setFilterTeam(event.target.value);setPage(0);setSelected(new Map());}}>
+    <option value="">Todas</option>{filterTeams.map(team=><option key={team}>{team}</option>)}
+   </select></label>
+  </div>
+  <div className="pending-batch">
+   <label>Programar para a equipe<select value={targetTeam} disabled={busy} onChange={event=>setTargetTeam(event.target.value)}>
+    <option value="">Selecione</option>{availableTeams.map(team=><option key={team.code} value={team.code}>{team.code}</option>)}
+   </select></label>
+   <label>Data de programação<input type="date" value={date} disabled={busy} onChange={event=>setDate(event.target.value)}/></label>
+   <button type="button" className="primary" disabled={!canSchedule||busy||!selectedRows.length||!targetTeam||!date} onClick={schedule}>
+    {busy?'Programando…':`Programar selecionadas (${selectedRows.length})`}
+   </button>
+  </div>
+  {error&&<div className="notice" role="alert">{error}</div>}
+  <div className="tablewrap cadastro-table"><table>
+   <thead><tr><th scope="col" className="select-col"><input type="checkbox" aria-label="Selecionar todas as ordens desta página" checked={selectedAll} disabled={busy||!visibleRows.length} onChange={event=>changeSelection(visibleRows,event.target.checked)}/></th>
+   <th scope="col">Ordem</th><th scope="col">Equipe atual</th><th scope="col">Descrição</th><th scope="col">SI</th></tr></thead>
+   <tbody>{visibleRows.map(row=><tr key={row.id}>
+    <td><input type="checkbox" aria-label={`Selecionar ordem ${row.execution_order}`} checked={selected.has(row.id)} disabled={busy} onChange={event=>changeSelection([row],event.target.checked)}/></td>
+    <td><button type="button" className="order-detail-link" onClick={()=>onOpen(row)} disabled={busy}>{row.execution_order}</button></td>
+    <td>{row.team_code||'—'}</td><td>{row.lookup?.descricao||'—'}</td><td>{row.authorization||'—'}</td>
+   </tr>)}</tbody>
+  </table></div>
+  <RecordsPagination label="Paginação da fila A programar" page={currentPage} pageSize={pageSize} total={filtered.length}
+   visibleCount={visibleRows.length} loading={busy} onPage={setPage} onPageSize={size=>{setPageSize(size);setPage(0);}}/>
+  {!filtered.length&&<p>Nenhuma ordem sem data com esses filtros.</p>}
+ </section>;
+}
+
 export default function App(){
+ const [cadastroView,setCadastroView]=useState<'todos'|'pendentes'>('todos');
  const [density,setDensity]=useAppearancePreference<TableDensity>('planejamento.table-density','comfortable',['comfortable','compact']);
  const [sidebar,setSidebar]=useAppearancePreference('planejamento.sidebar','expanded',['expanded','collapsed'] as const);
  const [theme,setTheme]=useAppearancePreference<ThemePreference>('planejamento.theme','system',['system','light','dark']);
@@ -761,7 +845,14 @@ export default function App(){
   {extras.length>0&&<span data-tone="info">{extras.length} {extras.length===1?'demanda extra':'demandas extras'}</span>}
   {shutdowns>0&&<span data-tone="shutdown">{shutdowns===1?'Desligamento':`${shutdowns} desligamentos`}</span>}
  </button>}{unavailable.length>0?<button className="unavailability-card" onClick={()=>openCalendarCell(t,day)} title="Abrir detalhes do dia"><b>{unavailable[0].type}</b><span>{unavailable[0].description}</span>{unavailable[0].observation&&<small>{unavailable[0].observation}</small>}{unavailable.length>1&&<strong>+{unavailable.length-1} indisponibilidade(s)</strong>}</button>:extras.length>0?<button className="extra-calendar-card" onClick={()=>openCalendarCell(t,day)} title="Abrir demandas extras do dia"><b>DEMANDA EXTRA</b><span>{extras[0].locality||extras[0].occurrence||'Ocorrência'}</span><small>{extras[0].occurrence||extras[0].anomaly_description||'—'}</small><small className="extra-card-fields">Ordem: {extras[0].execution_order||'—'} · NDS: {extras[0].nds||'—'}</small><small className="extra-card-fields">Barramento: {extras[0].busbar||'—'}</small><small className="extra-card-fields">Motivo: {extras[0].reason_observation||'—'}</small><small className="extra-card-fields">SI: {extras[0].si||'—'}</small></button>:items.length>0&&<button className="calendar-preview" onClick={()=>openCalendarCell(t,day)}><b>{items[0].sequence_no?`${items[0].sequence_no}º · `:''}{items[0].execution_order}</b><span>{items[0].lookup?.descricao||'Serviço cadastrado'}</span>{(items[0].lookup?.al||items[0].lookup?.comp)&&<small>{[items[0].lookup?.al&&`AL: ${items[0].lookup.al}`,items[0].lookup?.comp&&`Comp: ${items[0].lookup.comp}`].filter(Boolean).join(' · ')}</small>}{items[0].lookup?.geo_novo&&<small>GEO NOVO: {items[0].lookup.geo_novo}</small>}{items[0].lookup?.geo_antigo&&<small>GEO ANTIGO: {items[0].lookup.geo_antigo}</small>}{items[0].authorization&&<small>SI: {items[0].authorization}</small>}{items[0].origin&&<small>{items[0].origin}</small>}</button>}</div>})}</div>)}</div></div><div className="foot"><span>Somente serviços do Cadastro de serviços alimentam o calendário.</span><span>{PRIMARY.length*dates.length} células · equipes primárias</span></div></>:null}
- {section==='Cadastro de serviços'?<section className="panel cadastro-panel"><div className="panelhead cadastro-head">{!operatorName&&<p className="cadastro-account-note">Configure o responsável em Configurações para liberar novos cadastros e alterações.</p>}<label className="search cadastro-search"><Search size={16}/><input value={search} onChange={e=>setSearch(e.target.value)} placeholder="Pesquisar Ordem de Serviço ou equipe"/></label><div className="cadastro-actions"><button disabled={!operatorName} onClick={()=>{setBulkOpen(true);setBulkIntervention('');setBulkItems([]);setBulkText('')}}><ClipboardList size={16}/> Lançamento em massa</button><button disabled={!operatorName||!returnBulkSelectedIds.length} onClick={()=>{setReturnBulkPaste('');setReturnBulkOpen(true)}}><ClipboardList size={16}/> Retorno em massa ({returnBulkSelectedIds.length})</button></div></div><div className="filterbar cadastro-filterbar"><b>Filtros</b><SearchableMultiFilter label="Equipe" value={teamFilter} options={uniqueTeams} onChange={setTeamFilter}/><SearchableMultiFilter label="Data" value={dateFilter} options={['__blank__',...uniqueDates]} onChange={setDateFilter}/><SearchableMultiFilter label="Status" value={statusFilter} options={['__blank__','Executado','Não executado','Reprogramar']} onChange={setStatusFilter}/><SearchableMultiFilter label="Origem" value={originFilter} options={uniqueOrigins} onChange={setOriginFilter}/><button onClick={()=>{setSearch('');setTeamFilter([]);setDateFilter([]);setStatusFilter([]);setOriginFilter([]);setReturnBulkSelectedIds([])}}>Limpar filtros</button></div><SpreadsheetCopyArea key={JSON.stringify([currentCadastroPage,cadastroPageSize,search,teamFilter,dateFilter,statusFilter,originFilter])} className="tablewrap cadastro-table excel-copy-area"><table><thead><tr><th className="select-col"><input type="checkbox" aria-label="Selecionar todos os serviços filtrados" title="Selecionar os serviços filtrados de todas as páginas" checked={filteredPrograms.length>0&&filteredPrograms.every(p=>selectedReturns.has(p.id))} onChange={e=>setReturnBulkSelectedIds(e.target.checked?filteredPrograms.map(p=>p.id):[])}/></th>{['A · Origem','B · Equipe','C · Data Programação','D · Ordem Serviço','E · AL','F · Nº Comp','G · GEO ANTIGO','H · GEO NOVO','I · Descrição Anomalia','J · QTD Defeito','K · SI','L · Programação','M · Status','N · Motivo','O · Observação','Ação'].map(x=><th key={x}>{x}</th>)}</tr></thead><tbody>{cadastroRows.map(p=><tr key={p.id}><td onClick={e=>e.stopPropagation()}><input type="checkbox" aria-label={`Selecionar ordem ${p.execution_order}`} checked={selectedReturns.has(p.id)} onChange={e=>setReturnBulkSelectedIds(old=>e.target.checked?[...old,p.id]:old.filter(id=>id!==p.id))}/></td><td>{p.origin}</td><td>{p.team_code||'—'}</td><td>{br(p.scheduled_date)}</td><td><button className="order-detail-link" onClick={e=>{e.stopPropagation();openEdit(p)}} title="Clique para abrir os dados e o histórico desta Ordem de Serviço"><b>{p.execution_order}</b></button></td><td>{p.lookup?.al??'—'}</td><td>{p.lookup?.comp??'—'}</td><td>{p.lookup?.geo_antigo??'—'}</td><td>{p.lookup?.geo_novo??'—'}</td><td>{p.lookup?.descricao??'—'}</td><td>{p.lookup?.qtd_defeito??'—'}</td><td>{p.authorization||'—'}</td><td>{p.scheduled_date?'Programado':'Não programado'}</td><td>{p.status||'—'}</td><td>{p.reason||'—'}</td><td>{p.observation||'—'}</td><td><button className="return-btn" disabled={!operatorName} onClick={e=>{e.stopPropagation();openReturnForProgram(p)}}>{p.program_return_history?.length||p.status?'Corrigir retorno':'Registrar retorno'}</button><button className="return-btn danger" disabled={!operatorName||busy} title="Excluir cadastro definitivamente" onClick={e=>{e.stopPropagation();deleteProgram(p)}}><Trash2 size={14}/> Excluir</button></td></tr>)}</tbody></table></SpreadsheetCopyArea><RecordsPagination label="Paginação do Cadastro de serviços" page={currentCadastroPage} pageSize={cadastroPageSize} total={filteredPrograms.length}
+ {section==='Cadastro de serviços'&&<nav className="cadastro-views" aria-label="Exibição do Cadastro de serviços">
+  <button type="button" aria-pressed={cadastroView==='todos'} onClick={()=>setCadastroView('todos')}>Todos os serviços</button>
+  <button type="button" aria-pressed={cadastroView==='pendentes'} onClick={()=>setCadastroView('pendentes')}>A programar</button>
+ </nav>}
+ {section==='Cadastro de serviços'&&cadastroView==='pendentes'&&
+  <PendingSchedule rows={programs.filter(row=>!row.scheduled_date)} teams={teams} canSchedule={Boolean(operatorName)}
+   onOpen={openEdit} onRefresh={refresh} onScheduled={async count=>{setNotice(`${count} ordem(ns) programada(s). Veja os serviços no calendário.`);await refresh();}}/>}
+ {section==='Cadastro de serviços'&&cadastroView==='todos'?<section className="panel cadastro-panel"><div className="panelhead cadastro-head">{!operatorName&&<p className="cadastro-account-note">Configure o responsável em Configurações para liberar novos cadastros e alterações.</p>}<label className="search cadastro-search"><Search size={16}/><input value={search} onChange={e=>setSearch(e.target.value)} placeholder="Pesquisar Ordem de Serviço ou equipe"/></label><div className="cadastro-actions"><button disabled={!operatorName} onClick={()=>{setBulkOpen(true);setBulkIntervention('');setBulkItems([]);setBulkText('')}}><ClipboardList size={16}/> Lançamento em massa</button><button disabled={!operatorName||!returnBulkSelectedIds.length} onClick={()=>{setReturnBulkPaste('');setReturnBulkOpen(true)}}><ClipboardList size={16}/> Retorno em massa ({returnBulkSelectedIds.length})</button></div></div><div className="filterbar cadastro-filterbar"><b>Filtros</b><SearchableMultiFilter label="Equipe" value={teamFilter} options={uniqueTeams} onChange={setTeamFilter}/><SearchableMultiFilter label="Data" value={dateFilter} options={['__blank__',...uniqueDates]} onChange={setDateFilter}/><SearchableMultiFilter label="Status" value={statusFilter} options={['__blank__','Executado','Não executado','Reprogramar']} onChange={setStatusFilter}/><SearchableMultiFilter label="Origem" value={originFilter} options={uniqueOrigins} onChange={setOriginFilter}/><button onClick={()=>{setSearch('');setTeamFilter([]);setDateFilter([]);setStatusFilter([]);setOriginFilter([]);setReturnBulkSelectedIds([])}}>Limpar filtros</button></div><SpreadsheetCopyArea key={JSON.stringify([currentCadastroPage,cadastroPageSize,search,teamFilter,dateFilter,statusFilter,originFilter])} className="tablewrap cadastro-table excel-copy-area"><table><thead><tr><th className="select-col"><input type="checkbox" aria-label="Selecionar todos os serviços filtrados" title="Selecionar os serviços filtrados de todas as páginas" checked={filteredPrograms.length>0&&filteredPrograms.every(p=>selectedReturns.has(p.id))} onChange={e=>setReturnBulkSelectedIds(e.target.checked?filteredPrograms.map(p=>p.id):[])}/></th>{['A · Origem','B · Equipe','C · Data Programação','D · Ordem Serviço','E · AL','F · Nº Comp','G · GEO ANTIGO','H · GEO NOVO','I · Descrição Anomalia','J · QTD Defeito','K · SI','L · Programação','M · Status','N · Motivo','O · Observação','Ação'].map(x=><th key={x}>{x}</th>)}</tr></thead><tbody>{cadastroRows.map(p=><tr key={p.id}><td onClick={e=>e.stopPropagation()}><input type="checkbox" aria-label={`Selecionar ordem ${p.execution_order}`} checked={selectedReturns.has(p.id)} onChange={e=>setReturnBulkSelectedIds(old=>e.target.checked?[...old,p.id]:old.filter(id=>id!==p.id))}/></td><td>{p.origin}</td><td>{p.team_code||'—'}</td><td>{br(p.scheduled_date)}</td><td><button className="order-detail-link" onClick={e=>{e.stopPropagation();openEdit(p)}} title="Clique para abrir os dados e o histórico desta Ordem de Serviço"><b>{p.execution_order}</b></button></td><td>{p.lookup?.al??'—'}</td><td>{p.lookup?.comp??'—'}</td><td>{p.lookup?.geo_antigo??'—'}</td><td>{p.lookup?.geo_novo??'—'}</td><td>{p.lookup?.descricao??'—'}</td><td>{p.lookup?.qtd_defeito??'—'}</td><td>{p.authorization||'—'}</td><td>{p.scheduled_date?'Programado':'Não programado'}</td><td>{p.status||'—'}</td><td>{p.reason||'—'}</td><td>{p.observation||'—'}</td><td><button className="return-btn" disabled={!operatorName} onClick={e=>{e.stopPropagation();openReturnForProgram(p)}}>{p.program_return_history?.length||p.status?'Corrigir retorno':'Registrar retorno'}</button><button className="return-btn danger" disabled={!operatorName||busy} title="Excluir cadastro definitivamente" onClick={e=>{e.stopPropagation();deleteProgram(p)}}><Trash2 size={14}/> Excluir</button></td></tr>)}</tbody></table></SpreadsheetCopyArea><RecordsPagination label="Paginação do Cadastro de serviços" page={currentCadastroPage} pageSize={cadastroPageSize} total={filteredPrograms.length}
   visibleCount={cadastroRows.length} onPage={setCadastroPage} onPageSize={size=>{setCadastroPageSize(size);setCadastroPage(0)}}/>
   {!filteredPrograms.length&&<p>Nenhum cadastro encontrado com esses filtros.</p>}
   <p>Para retornos em massa, as seleções são mantidas ao trocar de página e seguem a ordem da lista filtrada.</p></section>:null}

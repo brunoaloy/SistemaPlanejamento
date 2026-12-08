@@ -1471,6 +1471,49 @@ class Handler(BaseHTTPRequestHandler):
       if isinstance(e,ValueError): return send(self,400,{'error':str(e)})
       raise
     return send(self,200,{'ok':True,'updated':len(items),'changed_by':actor,'changed_at':now})
+   if path=='/api/program-services/schedule-pending':
+    items=p.get('items')
+    if not isinstance(items,list) or not items:
+     raise InvalidRequest('Selecione ao menos uma ordem.')
+    revisions={}
+    for item in items:
+     if not isinstance(item,dict) or type(item.get('id')) is not int or type(item.get('revision')) is not int or item['id']<=0 or item['revision']<=0 or item['id'] in revisions:
+      raise InvalidRequest('Seleção de ordens inválida.')
+     revisions[item['id']]=item['revision']
+    team=p.get('team_code'); date=p.get('scheduled_date')
+    if team not in PRIMARY_TEAMS:
+     raise InvalidRequest('Selecione uma equipe do calendário.')
+    try:
+     if datetime.date.fromisoformat(date).isoformat()!=date: raise ValueError()
+    except (TypeError,ValueError):
+     raise InvalidRequest('Informe uma data de programação válida.') from None
+    with database() as c:
+     c.execute('BEGIN IMMEDIATE')
+     actor=require_operator(c)
+     if not c.execute('SELECT 1 FROM teams WHERE active=1 AND code=?',(team,)).fetchone():
+      raise InvalidRequest('A equipe selecionada está inativa.')
+     rows=[]; orders=set()
+     for sid,revision in revisions.items():
+      row=c.execute('SELECT id,execution_order,revision,scheduled_date,status,reason FROM program_services WHERE id=?',(sid,)).fetchone()
+      if not row or row['revision']!=revision or row['scheduled_date']:
+       return send(self,409,{'code':'program_version_conflict','error':'Uma ordem da seleção mudou. Atualize a fila e revise o lote.'})
+      order=row['execution_order']
+      if order in orders:
+       raise InvalidRequest(f'Ordem {order} aparece mais de uma vez na seleção. Selecione apenas um cadastro por ordem.')
+      orders.add(order)
+      state=programming_state(c,order)
+      if state!='Encontrada e disponível':
+       return send(self,409,{'error':f'Ordem {order}: {state}. Revise a seleção.'})
+      rows.append(row)
+     conflict=scheduling_conflict(c,team,date,p.get('unavailability_ack'))
+     if conflict: return send(self,409,conflict)
+     sequence=c.execute('SELECT COALESCE(MAX(sequence_no),0) FROM program_services WHERE team_code=? AND scheduled_date=?',(team,date)).fetchone()[0]
+     now=datetime.datetime.now().isoformat(timespec='seconds')
+     for offset,row in enumerate(rows,1):
+      c.execute('UPDATE program_services SET team_code=?,scheduled_date=?,sequence_no=?,updated_at=? WHERE id=?',(team,date,sequence+offset,now,row['id']))
+      add_history(c,row['id'],team,date,row['status'],row['reason'],actor,'Programação em lote da fila')
+      refresh_current_return(c,row['execution_order'])
+    return send(self,200,{'ok':True,'scheduled':len(rows)})
    if path=='/api/program-services/bulk':
     items=p.get('items',[]); team=str(p.get('team_code','')); date=str(p.get('scheduled_date',''))
     if not isinstance(items,list) or not items: return send(self,400,{'error':'Nenhuma ordem válida para lançar.'})
