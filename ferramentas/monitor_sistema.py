@@ -4,7 +4,7 @@ import json
 import sqlite3
 import time
 from contextlib import closing
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
@@ -48,11 +48,85 @@ def record(db, target, state, message):
     return True
 
 
+def operational_snapshot(path):
+    today = date.today().isoformat()
+    now = datetime.now(timezone.utc)
+    cutoff = (now - timedelta(minutes=15)).isoformat(timespec="seconds")
+    queries = (
+        ("usuarios_com_sessao_ativa_15min", """
+            SELECT COUNT(DISTINCT u.id) FROM app_sessions AS s
+            JOIN app_users AS u ON s.user_id=u.id
+            WHERE u.status='active' AND s.last_seen_at>=? AND s.expires_at>=?
+        """, (cutoff, now.isoformat(timespec="seconds"))),
+        ("programacoes_cadastradas_hoje", """
+            SELECT COUNT(*) FROM schedule_history
+            WHERE change_type='Cadastro' AND substr(created_at,1,10)=?
+        """, (today,)),
+        ("retornos_registrados_hoje", """
+            SELECT COUNT(*) FROM service_return_history
+            WHERE substr(changed_at,1,10)=? AND changed_by NOT LIKE 'Migração%'
+        """, (today,)),
+        ("programacoes_sem_ordem_na_base", """
+            SELECT COUNT(*) FROM program_services AS p
+            WHERE NOT EXISTS (
+                SELECT 1 FROM services AS s WHERE trim(s.execution_order)=p.execution_order
+            )
+        """, ()),
+        ("programacoes_com_equipe_desconhecida", """
+            SELECT COUNT(*) FROM program_services AS p WHERE p.team_code<>''
+            AND NOT EXISTS (SELECT 1 FROM teams AS t WHERE t.code=p.team_code)
+        """, ()),
+        ("grupos_de_programacoes_repetidas", """
+            SELECT COUNT(*) FROM (
+                SELECT 1 FROM program_services WHERE scheduled_date<>''
+                GROUP BY execution_order, team_code, scheduled_date HAVING COUNT(*)>1
+            )
+        """, ()),
+        ("programacoes_passadas_sem_retorno", """
+            SELECT COUNT(*) FROM program_services AS p
+            WHERE p.scheduled_date<>'' AND p.scheduled_date<?
+            AND NOT EXISTS (
+                SELECT 1 FROM service_return_history AS h WHERE h.program_service_id=p.id
+            )
+        """, (today,)),
+    )
+    with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=4)) as db:
+        db.execute("BEGIN")
+        return {key: db.execute(sql, params).fetchone()[0] for key, sql, params in queries}
+
+
+def record_operational_snapshot(db, path):
+    checked_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    try:
+        counts = operational_snapshot(path)
+        checks = {
+            "programacoes_sem_ordem_na_base": "Conferir se as ordens existem na Base de Dados.",
+            "programacoes_com_equipe_desconhecida": "Conferir o cadastro da equipe.",
+            "grupos_de_programacoes_repetidas": "Verificar se os lançamentos repetidos são intencionais.",
+            "programacoes_passadas_sem_retorno": "Revisar as programações passadas com os responsáveis.",
+        }
+        result = {
+            "contagens": counts,
+            "revisoes": [{"indicador": key, "ocorrencias": counts[key], "sugestao": message}
+                         for key, message in checks.items() if counts[key]],
+        }
+        status = "ok"
+    except sqlite3.Error as error:
+        result = {"erro": getattr(error, "sqlite_errorname", type(error).__name__)}
+        status = "erro"
+    with db:
+        db.execute(
+            "INSERT INTO operational_snapshots(checked_at,status,summary) VALUES(?,?,?)",
+            (checked_at, status, json.dumps(result, ensure_ascii=False)),
+        )
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--url", default="http://127.0.0.1:8766/api/health")
     parser.add_argument("--intervalo", type=int, default=30, help="Intervalo em segundos")
     parser.add_argument("--banco", type=Path, default=DEFAULT_DB)
+    parser.add_argument("--base-operacional", type=Path, help="Banco do sistema a consultar em modo somente leitura")
     parser.add_argument("--uma-vez", action="store_true", help="Verifica e termina")
     args = parser.parse_args()
     target = urlsplit(args.url)
@@ -63,6 +137,9 @@ def main():
         parser.error("Use um endereço HTTP ou HTTPS da API de saúde, sem credenciais ou parâmetros.")
     if args.intervalo < 1:
         parser.error("O intervalo deve ser positivo.")
+
+    if args.base_operacional and args.base_operacional.resolve() == args.banco.resolve():
+        parser.error("O banco do monitor deve ser separado da base operacional.")
 
     args.banco.parent.mkdir(parents=True, exist_ok=True)
     with closing(sqlite3.connect(args.banco)) as db:
@@ -79,10 +156,23 @@ def main():
             "CREATE INDEX IF NOT EXISTS availability_target "
             "ON availability_events(target, id)"
         )
+        if args.base_operacional:
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS operational_snapshots(
+                    id INTEGER PRIMARY KEY,
+                    checked_at TEXT NOT NULL,
+                    status TEXT NOT NULL,
+                    summary TEXT NOT NULL
+                )
+            """)
+        next_analysis = 0.0
         try:
             while True:
                 state, message = probe(args.url)
                 record(db, args.url, state, message)
+                if args.base_operacional and time.monotonic() >= next_analysis:
+                    record_operational_snapshot(db, args.base_operacional)
+                    next_analysis = time.monotonic() + 3600
                 if args.uma_vez:
                     return 0 if state == "disponivel" else 1
                 time.sleep(args.intervalo)
