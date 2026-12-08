@@ -5,6 +5,7 @@ import type { GoalProgress } from './teamGoals';
 export type WeeklyMetrics = {
   scheduled: number; executed: number; not_executed: number; reschedule: number;
   no_return: number; other: number; overdue: number; ups: number; price_cents: number;
+  executed_price_cents:number; executed_without_total:number;
   without_total: number; extra: number; extra_executed: number; extra_pending:number; extra_other:number; unavailable_days: number;
 };
 

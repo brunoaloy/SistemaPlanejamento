@@ -162,7 +162,7 @@ export function buildWeeklyDeck(report:WeeklyReport,art:Artwork){
     text(summary,'Sem programações nesta semana.',6.78,3.86,5.98,3.34,13,muted,false,body,'center');
   }
 
-  for(let start=0;start<teams.length;start+=14){
+  function teamStatus(start:number){
     const group=teams.slice(start,start+14);
     const status=slide('Status por equipe — LITORAL NORTE',`${caption} · equipes ${start+1} a ${start+group.length} de ${teams.length}`);
     table(status,['Equipe','Set.','Prog','Exec','Não','Agu','Disponibilidade','Observação','Nº componente','Ocorrência'],
@@ -173,6 +173,8 @@ export function buildWeeklyDeck(report:WeeklyReport,art:Artwork){
       ]),[1.55,.70,.56,.56,.56,.65,1.52,2.20,1.74,2.16],.55,1.20,.36,10);
     text(status,'“Agu” reúne as programações sem retorno, a reprogramar ou com outro status. Observação e códigos exibem o item mais frequente.',.55,6.92,12.22,.25,10,muted);
   }
+
+  teamStatus(0);
 
   const detail=slide('Setor × serviços programados — LITORAL NORTE');
   metric(detail,'Programados',format(totals.scheduled),.55,1.20,2.57,.79,tones[0]);
@@ -190,12 +192,17 @@ export function buildWeeklyDeck(report:WeeklyReport,art:Artwork){
 
   for(let start=0;start<teams.length;start+=14){
     const group=teams.slice(start,start+14);
-    const values=slide('UPS e valores por equipe — LITORAL NORTE',`${caption} · ${format(totals.ups)} UPS · ${money(totals.price_cents)} na semana`);
-    table(values,['Equipe','Setor','Programadas','UPS','Valor de referência','Ordens fora da soma'],
-      group.map(team=>[team.team||'Sem equipe',sector(team.team),format(team.scheduled),format(team.ups),money(team.price_cents),format(team.without_total)]),
-      [2.45,1.30,1.55,1.50,2.65,2.75],.55,1.20,.33,11);
-    text(values,priceNote,.55,6.30,12.2,.30,11,muted);
+    const values=slide('UPS e valores por equipe — LITORAL NORTE',
+      `${caption} · ${format(totals.executed)} serviços executados · ${money(totals.executed_price_cents)} produzidos`);
+    table(values,['Equipe','Setor','Programadas','Executadas','UPS prog.','Valor programado','Valor produzido','Prog. sem total'],
+      group.map(team=>[team.team||'Sem equipe',sector(team.team),format(team.scheduled),format(team.executed),
+        format(team.ups),money(team.price_cents),money(team.executed_price_cents),format(team.without_total)]),
+      [1.72,.88,1.25,1.18,1.12,2.02,2.02,1.53],.55,1.20,.33,10);
+    text(values,'Valor produzido: soma dos valores de referência das ordens com retorno Executado.',.55,6.27,12.2,.26,11,muted);
+    text(values,`${format(totals.executed_without_total)} executada(s) fora do valor produzido por falta de valor ou metragem.`,.55,6.58,12.2,.25,10,muted);
   }
+
+  for(let start=14;start<teams.length;start+=14)teamStatus(start);
 
   const days=slide('Programação diária — LITORAL NORTE');
   table(days,['Data','Prog','Exec','UPS','Valor de referência','Extras','Equipes indisponíveis'],

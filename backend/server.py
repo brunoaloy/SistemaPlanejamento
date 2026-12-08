@@ -760,7 +760,7 @@ def weekly_report(c,start,end):
   WHERE start_date<=? AND end_date>=? AND type<>'Sobreaviso'""",(end,start)).fetchall()
  sources=latest_service_payloads(c,(row['execution_order'] for row in programs))
  prices=service_prices(c)
- keys=('scheduled','executed','not_executed','reschedule','no_return','other','overdue','price_cents',
+ keys=('scheduled','executed','not_executed','reschedule','no_return','other','overdue','price_cents','executed_price_cents','executed_without_total',
   'without_total','extra','extra_executed','extra_pending','extra_other','unavailable_days')
  def metrics():
   return {**dict.fromkeys(keys,0),'ups':Decimal(0)}
@@ -810,6 +810,9 @@ def weekly_report(c,start,end):
    bucket['ups']+=ups
    bucket['price_cents']+=cents or 0
    bucket['without_total']+=cents is None
+   if status=='Executado':
+    bucket['executed_price_cents']+=cents or 0
+    bucket['executed_without_total']+=cents is None
  for row in extras:
   count_item(by_team_occurrences,row['team_code'].strip(),row['occurrence'].strip())
   for bucket in targets(row['team_code'].strip(),row['completion_date']):
