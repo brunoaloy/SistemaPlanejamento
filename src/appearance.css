@@ -384,3 +384,116 @@ input::placeholder, textarea::placeholder { color: var(--muted); opacity: 1; }
   :is(.db-panel, .cadastro-panel) .db-pagination > span { flex-basis: 100%; }
   .db-panel .db-table .db-order-column { min-width: 135px; }
 }
+
+/* Controles e leitura das telas de trabalho. */
+.side .sidebar-toggle {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 38px;
+  padding: 8px 10px;
+  margin-bottom: 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+.side .sidebar-toggle:hover { background: var(--surface-hover); color: var(--text); }
+.shell[data-sidebar="collapsed"] .side { width: 60px; padding-inline: 7px; }
+.shell[data-sidebar="collapsed"] .side :is(.brand strong,.profile-info) { display: none; }
+.shell[data-sidebar="collapsed"] .side :is(.brand,.profile,button) { justify-content: center; padding-inline: 0; }
+.shell[data-sidebar="collapsed"] .side .nav-label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.shell .header-controls > .primary {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  white-space: nowrap;
+}
+.shell .page-heading { min-width: 0; }
+.shell .page-header { row-gap: 12px; flex-wrap: wrap; }
+
+.shell :is(.db-panel,.cadastro-panel,.extra-panel,.unavailability-panel) .tablewrap table,
+.shell .siprog-table table {
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: 13px;
+  line-height: 1.4;
+}
+.shell :is(.db-panel,.cadastro-panel,.extra-panel,.unavailability-panel) .tablewrap :is(th,td),
+.shell .siprog-table :is(th,td) { padding-block: 10px; }
+.shell[data-density="compact"] :is(.db-panel,.cadastro-panel,.extra-panel,.unavailability-panel) .tablewrap :is(th,td),
+.shell[data-density="compact"] .siprog-table :is(th,td) { padding-block: 5px; }
+.shell :is(.db-panel,.cadastro-panel,.extra-panel,.unavailability-panel) .tablewrap thead th,
+.shell .siprog-table thead th { position: sticky; top: 0; z-index: 2; }
+.shell :is(.db-panel,.cadastro-panel) .tablewrap thead :is(.db-order-column,.select-col) { z-index: 4; }
+.shell :is(.extra-panel,.unavailability-panel) .tablewrap td { color: var(--text); }
+.shell .extra-status { background: var(--surface-muted); color: var(--text); font-size: 11px; }
+.shell .extra-status.done { background: var(--positive-bg); color: var(--positive-text); }
+.shell .extra-status.pending { background: var(--warning-bg); color: var(--warning-text); }
+
+.shell .calendar-scroll { max-height: min(70vh, 760px); scroll-padding-top: 56px; }
+.shell .calendar .dayhead { position: sticky; top: 0; z-index: 3; font-size: 12px; }
+.shell .calendar .corner { top: 0; z-index: 4; }
+.shell .calendar .teamname { font-size: 12px; }
+.shell .calendar :is(.calendar-preview,.unavailability-card,.extra-calendar-card) { font-size: 12px; line-height: 1.4; }
+.shell .calendar :is(.calendar-preview,.unavailability-card,.extra-calendar-card) small { font-size: 11px; }
+.calendar-cell-summary {
+  display: flex;
+  width: 100%;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-bottom: 4px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.calendar-cell-summary span {
+  padding: 3px 5px;
+  border: 1px solid currentColor;
+  border-radius: 6px;
+  font-size: 11px;
+  line-height: 1.2;
+  font-weight: 650;
+}
+.calendar-cell-summary [data-tone="positive"] { color: var(--positive-text); background: var(--positive-bg); }
+.calendar-cell-summary [data-tone="warning"] { color: var(--warning-text); background: var(--warning-bg); }
+.calendar-cell-summary [data-tone="negative"] { color: var(--negative-text); background: var(--negative-bg); }
+.calendar-cell-summary [data-tone="info"] { color: var(--info-text); background: var(--info-bg); }
+.calendar-cell-summary [data-tone="shutdown"] { color: var(--shutdown-text); background: var(--shutdown-bg); }
+.calendar-modal .service-details summary { font-size: 13px; line-height: 1.4; cursor: pointer; overflow-wrap: anywhere; }
+.calendar-modal .service-details small { display: inline-block; margin-inline-start: 8px; color: var(--muted); }
+.calendar-modal .service-details pre { margin-top: 10px; }
+
+.shell .service-editor fieldset {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  margin: 0;
+  padding: 10px 12px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+}
+.service-editor legend { padding-inline: 5px; color: var(--text); font-size: 13px; font-weight: 700; }
+.service-editor .service-order-fields { display: flex; align-items: end; flex-wrap: wrap; gap: 8px; }
+.service-editor .service-order-fields label { flex: 1 1 180px; }
+.service-editor :is(input,select) { min-width: 0; }
+@media (max-width: 800px) {
+  .side .sidebar-toggle { display: none; }
+  .shell .calendar-scroll { max-height: 65dvh; }
+}
+@media (max-width: 520px) {
+  .service-editor .twocol { grid-template-columns: minmax(0, 1fr); }
+}
