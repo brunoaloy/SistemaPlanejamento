@@ -506,3 +506,56 @@ input::placeholder, textarea::placeholder { color: var(--muted); opacity: 1; }
 .pending-schedule :is(.pending-filters,.pending-batch) label { display: grid; gap: 5px; }
 .pending-schedule :is(.pending-filters,.pending-batch) :is(input,select) { min-height: 36px; padding-inline: 9px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-control); }
 .pending-schedule .pending-batch button { min-height: 36px; }
+
+/* Paleta e hierarquia de leitura do calendário. */
+.shell .page-heading h1 { font-size: clamp(22px, 2vw, 24px); }
+.shell .intro h2 { font-size: 16px; }
+.shell .service-editor label,
+.shell :is(.pending-filters,.pending-batch) label { font-size: 13px; }
+
+.shell .calendar-legend { color: var(--muted); }
+.shell .calendar-legend .legend-red { background: var(--negative-text); }
+.shell .calendar-legend .legend-blue { background: var(--info-text); }
+.shell .calendar-legend .legend-shutdown { background: var(--shutdown-text); }
+.shell .calendar .dayhead[aria-current="date"] {
+  color: var(--info-text);
+  background: var(--info-bg);
+  box-shadow: inset 0 3px 0 var(--accent-text);
+}
+.calendar-today {
+  margin-inline-start: 5px;
+  color: var(--info-text);
+  font-weight: 700;
+}
+.shell .calendar .cell[data-today="true"]:not(.cell-scheduled,.cell-overdue,.cell-extra,.cell-unavailable) {
+  background: color-mix(in srgb, var(--info-bg) 42%, var(--surface));
+}
+.shell .calendar .cell-unavailable { background: var(--negative-bg); border: 1px solid var(--border); }
+.shell .calendar .cell-overdue { background: var(--warning-bg); outline: none; }
+.shell .calendar .cell-extra { background: var(--info-bg); }
+.shell .calendar .cell-scheduled { background: var(--positive-bg); }
+.shell .calendar .cell-shutdown { box-shadow: inset 0 0 0 2px var(--shutdown-text); }
+
+.shell .calendar .calendar-preview,
+.shell .calendar .calendar-preview:hover {
+  color: var(--text);
+  background: var(--surface);
+  border-left-color: var(--accent-text);
+}
+.shell .calendar .calendar-preview b { color: var(--accent-text); font-variant-numeric: tabular-nums; font-size: 13px; }
+.shell .calendar .calendar-preview > span { font-weight: 600; }
+.shell .calendar .calendar-preview small { color: var(--muted); overflow-wrap: anywhere; }
+.shell .calendar :is(.extra-calendar-card,.unavailability-card) { overflow-wrap: anywhere; }
+.shell .calendar .extra-calendar-card { background: var(--surface); color: var(--text); border: 1px solid var(--border); }
+.shell .calendar .unavailability-card { background: var(--surface); color: var(--text); border: 1px solid var(--border); }
+.shell .calendar .extra-calendar-card b { color: var(--info-text); }
+.shell .calendar .unavailability-card b { color: var(--negative-text); }
+
+.shell .cadastro-table tr[data-selected="true"] > td {
+  background: var(--info-bg);
+  color: var(--info-text);
+}
+.shell .cadastro-table tr[data-selected="true"] > td:first-child {
+  box-shadow: inset 3px 0 0 var(--accent-text);
+}
+.overview-ups :is(th,td) { font-variant-numeric: tabular-nums; }
