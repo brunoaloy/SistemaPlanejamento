@@ -7,6 +7,9 @@ from contextlib import closing, contextmanager
 from http.cookies import SimpleCookie
 from pathlib import Path
 from decimal import Decimal
+from io import BytesIO
+from xml.sax.saxutils import escape
+from zipfile import ZipFile, ZIP_DEFLATED
 import sqlite3, json, datetime, re, unicodedata
 
 BASE=Path(__file__).resolve().parent
@@ -630,6 +633,60 @@ def send(self,status,data):
  b=json.dumps(data,ensure_ascii=False,default=str).encode(); self.send_response(status); self.send_header('Content-Type','application/json; charset=utf-8'); self.send_header('Content-Length',str(len(b))); self.send_header('Cache-Control','no-store')
  for key,value in getattr(self,'_extra_headers',[]): self.send_header(key,value)
  self.end_headers(); self.wfile.write(b)
+def siprog_date(value):
+ text=str(value or '').strip()
+ for pattern in ('%Y-%m-%d','%d/%m/%Y','%d/%m/%y'):
+  try:
+   return (datetime.datetime.strptime(text,pattern).date()-datetime.date(1899,12,30)).days
+  except ValueError:
+   continue
+ return None
+
+def siprog_cells(program,source):
+ authorization=program['authorization'].strip()
+ explicit_shutdown=program['shutdown_mode']=='with_shutdown'
+ shutdown_si=re.search(r'\bdesligamento(?:\s+programado)?\s+(?:SI\s*)?(\d+)\b',authorization,re.I)
+ shutdown=explicit_shutdown or (not program['shutdown_mode'] and bool(shutdown_si))
+ si=shutdown_si[1] if shutdown and shutdown_si else authorization if explicit_shutdown and authorization.isdigit() else ''
+ return {
+  'I':siprog_date(source.get('DATA INSPEÇÃO')),
+  'J':order_text(source.get('ORDEM DE INSPEÇÃO')),
+  'K':source.get('PRIO DEF'),
+  'L':source.get('CLASSE DO ALVO'),
+  'M':source.get('DESCRIÇÃO DA AÇÃO P/ DEF'),
+  'P':program['team_code'],
+  'S':siprog_date(program['scheduled_date']),
+  'V':program['execution_order'],
+  'AM':order_text(source.get('BARRAMENTO')),
+  'AN':'DESLIGAMENTO PROGRAMADO' if shutdown else '',
+  'AO':si,
+  'AS':program['observation'] or source.get('OBSERVAÇÕES'),
+ }
+
+def siprog_workbook(records):
+ sheet_name='xl/worksheets/sheet1.xml'
+ rows=[]
+ for line,(program,source) in enumerate(records,2):
+  cells=[]
+  for column,value in siprog_cells(program,source).items():
+   if value is None or value=='': continue
+   address=f'{column}{line}'
+   if isinstance(value,int):
+    cells.append(f'<c r="{address}" s="2"><v>{value}</v></c>')
+   else:
+    text=escape(re.sub(r'[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]','',str(value))[:32767])
+    cells.append(f'<c r="{address}" s="1" t="inlineStr"><is><t xml:space="preserve">{text}</t></is></c>')
+  rows.append(f'<row r="{line}">'+''.join(cells)+'</row>')
+ output=BytesIO()
+ with ZipFile(BASE/'siprog_modelo.xlsx') as template, ZipFile(output,'w',ZIP_DEFLATED) as workbook:
+  for name in template.namelist():
+   content=template.read(name)
+   if name==sheet_name:
+    sheet=content.decode('utf8').replace('ref="A1:AS1"',f'ref="A1:AS{len(rows)+1}"',1)
+    content=sheet.replace('</sheetData>',''.join(rows)+'</sheetData>',1).encode('utf8')
+   workbook.writestr(name,content)
+ return output.getvalue()
+
 def shutdown_mode(value):
  if value not in ('','with_shutdown','without_shutdown'):
   raise InvalidRequest('Selecione um tipo de intervenção válido.')
@@ -968,6 +1025,7 @@ class Handler(BaseHTTPRequestHandler):
        try: return datetime.date.fromisoformat(value).strftime('%d/%m/%Y')
        except (TypeError,ValueError): return value or ''
       result.append({
+       'id':program['id'],
        'PLANO_MES':data.get('Pacote_Mês',''),
        'Data de inspeção':data.get('DATA INSPEÇÃO',''),
        'Ordem de inspeção':order_text(data.get('ORDEM DE INSPEÇÃO','')),
@@ -1471,6 +1529,35 @@ class Handler(BaseHTTPRequestHandler):
       if isinstance(e,ValueError): return send(self,400,{'error':str(e)})
       raise
     return send(self,200,{'ok':True,'updated':len(items),'changed_by':actor,'changed_at':now})
+   if path=='/api/elisandro/export':
+    ids=p.get('ids')
+    if not isinstance(ids,list) or not ids or any(type(item) is not int or item<=0 for item in ids) or len(ids)!=len(set(ids)):
+     raise InvalidRequest('Seleção de serviços inválida.')
+    try:
+     start=datetime.date.fromisoformat(p.get('start')).isoformat()
+     end=datetime.date.fromisoformat(p.get('end')).isoformat()
+     if start>end: raise ValueError()
+    except (TypeError,ValueError):
+     raise InvalidRequest('Informe o período da exportação.') from None
+    with database() as c:
+     rows=c.execute("""SELECT program.*,base.source_payload
+      FROM program_services AS program
+      LEFT JOIN services AS base ON base.id=(
+       SELECT id FROM services WHERE TRIM(execution_order)=program.execution_order ORDER BY id DESC LIMIT 1
+      )
+      WHERE program.scheduled_date BETWEEN ? AND ?""",(start,end)).fetchall()
+     by_id={row['id']:row for row in rows}
+     if any(item not in by_id for item in ids):
+      return send(self,409,{'error':'A programação mudou. Consulte novamente a semana antes de exportar.'})
+     workbook=siprog_workbook([(by_id[item],payload(by_id[item])) for item in ids])
+    self.send_response(200)
+    self.send_header('Content-Type','application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+    self.send_header('Content-Disposition','attachment; filename="SIPROG.xlsx"')
+    self.send_header('Content-Length',str(len(workbook)))
+    self.send_header('Cache-Control','no-store')
+    self.end_headers()
+    self.wfile.write(workbook)
+    return
    if path=='/api/program-services/schedule-pending':
     items=p.get('items')
     if not isinstance(items,list) or not items:
