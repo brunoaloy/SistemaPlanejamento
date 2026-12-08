@@ -194,11 +194,11 @@ export function buildWeeklyDeck(report:WeeklyReport,art:Artwork){
     const group=teams.slice(start,start+14);
     const values=slide('UPS e valores por equipe — LITORAL NORTE',
       `${caption} · ${format(totals.executed)} serviços executados · ${money(totals.executed_price_cents)} produzidos`);
-    table(values,['Equipe','Setor','Programadas','Executadas','UPS prog.','Valor programado','Valor produzido','Prog. sem total'],
+    table(values,['Equipe','Setor','Programadas','Executadas','UPS prog.','UPS exec.','Valor programado','Valor produzido','Prog. sem total'],
       group.map(team=>[team.team||'Sem equipe',sector(team.team),format(team.scheduled),format(team.executed),
-        format(team.ups),money(team.price_cents),money(team.executed_price_cents),format(team.without_total)]),
-      [1.72,.88,1.25,1.18,1.12,2.02,2.02,1.53],.55,1.20,.33,10);
-    text(values,'Valor produzido: soma dos valores de referência das ordens com retorno Executado.',.55,6.27,12.2,.26,11,muted);
+        format(team.ups),format(team.executed_ups),money(team.price_cents),money(team.executed_price_cents),format(team.without_total)]),
+      [1.65,.75,1.10,1.08,1.02,1.02,1.98,1.98,1.19],.55,1.20,.33,10);
+    text(values,`Total da semana: ${format(totals.executed_ups)} UPS executadas. O valor produzido considera as ordens com retorno Executado.`,.55,6.27,12.2,.26,11,muted);
     text(values,`${format(totals.executed_without_total)} executada(s) fora do valor produzido por falta de valor ou metragem.`,.55,6.58,12.2,.25,10,muted);
   }
 

@@ -763,7 +763,7 @@ def weekly_report(c,start,end):
  keys=('scheduled','executed','not_executed','reschedule','no_return','other','overdue','price_cents','executed_price_cents','executed_without_total',
   'without_total','extra','extra_executed','extra_pending','extra_other','unavailable_days')
  def metrics():
-  return {**dict.fromkeys(keys,0),'ups':Decimal(0)}
+  return {**dict.fromkeys(keys,0),'ups':Decimal(0),'executed_ups':Decimal(0)}
  all_metrics=metrics()
  days={day:metrics() for day in dates}
  teams={team:metrics() for team in PRIMARY_TEAMS}
@@ -811,6 +811,7 @@ def weekly_report(c,start,end):
    bucket['price_cents']+=cents or 0
    bucket['without_total']+=cents is None
    if status=='Executado':
+    bucket['executed_ups']+=ups
     bucket['executed_price_cents']+=cents or 0
     bucket['executed_without_total']+=cents is None
  for row in extras:
@@ -826,6 +827,7 @@ def weekly_report(c,start,end):
    bucket['unavailable_days']+=1
  for bucket in (all_metrics,*days.values(),*teams.values()):
   bucket['ups']=float(bucket['ups'])
+  bucket['executed_ups']=float(bucket['executed_ups'])
  week=first.isocalendar()
  return {'start':start,'end':last.isoformat(),'week':week.week,'year':week.year,'totals':all_metrics,
   'days':[{'date':day,**value} for day,value in days.items()],
