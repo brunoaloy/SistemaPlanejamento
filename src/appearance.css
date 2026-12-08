@@ -152,6 +152,13 @@ input::placeholder, textarea::placeholder { color: var(--muted); opacity: 1; }
 .db-active-filters strong { white-space: nowrap; }
 .db-active-filters span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
+.cadastro-panel .cadastro-table {
+  max-height: clamp(220px, calc(100dvh - 430px), 620px);
+  border-radius: 10px 10px 0 0;
+}
+.cadastro-panel .cadastro-table thead th { position: sticky; top: 0; z-index: 3; }
+.cadastro-panel .cadastro-table thead th:first-child { background: var(--surface-muted); z-index: 4; }
+
 .db-panel .db-table {
   max-height: clamp(220px, calc(100dvh - 535px), 620px);
   margin-top: 10px;
@@ -192,7 +199,7 @@ input::placeholder, textarea::placeholder { color: var(--muted); opacity: 1; }
   min-width: 250px;
   max-width: 330px;
 }
-.db-panel .db-pagination {
+:is(.db-panel, .cadastro-panel) .db-pagination {
   justify-content: flex-end;
   background: var(--surface-muted);
   border: 1px solid var(--border);
@@ -202,15 +209,15 @@ input::placeholder, textarea::placeholder { color: var(--muted); opacity: 1; }
   font-size: 13px;
   font-variant-numeric: tabular-nums;
 }
-.db-panel .db-pagination button { font-size: 13px; }
-.db-panel .db-pagination > span { min-width: 10ch; }
+:is(.db-panel, .cadastro-panel) .db-pagination button { font-size: 13px; }
+:is(.db-panel, .cadastro-panel) .db-pagination > span { min-width: 10ch; }
 @media (max-width: 800px) {
   .shell > main { padding-inline: 12px; }
   .side button, .side button:not(.selected) { display: flex; width: 100%; min-height: 42px; }
   .side button svg { flex-shrink: 0; }
   .nav-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .header-controls { gap: 10px; }
-  .db-panel .db-pagination { justify-content: flex-start; }
-  .db-panel .db-pagination > span { flex-basis: 100%; }
+  :is(.db-panel, .cadastro-panel) .db-pagination { justify-content: flex-start; }
+  :is(.db-panel, .cadastro-panel) .db-pagination > span { flex-basis: 100%; }
   .db-panel .db-table .db-order-column { min-width: 135px; }
 }
