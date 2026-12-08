@@ -1,8 +1,6 @@
 @echo off
 setlocal EnableExtensions
 title Controle do Sistema de Planejamento
-set "PLANEJAMENTO_SHELL=pwsh.exe"
-if exist "%ProgramFiles%\PowerShell\7\pwsh.exe" set "PLANEJAMENTO_SHELL=%ProgramFiles%\PowerShell\7\pwsh.exe"
 
 if /i "%~1"=="status" (
     call :executar Status
@@ -68,10 +66,11 @@ exit /b 1
 
 :executar
 set "PLANEJAMENTO_CONTROL_ACTION=%~1"
-"%PLANEJAMENTO_SHELL%" -NoProfile -Command ^
+"%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -Command ^
     "$ErrorActionPreference='Stop'; try {" ^
     "  $task=Get-ScheduledTask -TaskName 'Sistema de Planejamento V1.1.44';" ^
-    "  $path=Join-Path $task.Actions.WorkingDirectory 'ferramentas/controle_servidor.ps1';" ^
-    "  & $path -Acao $env:PLANEJAMENTO_CONTROL_ACTION; exit $LASTEXITCODE" ^
+    "  $python=Join-Path (Split-Path -Parent $task.Actions.Execute) 'python.exe';" ^
+    "  $path=Join-Path $task.Actions.WorkingDirectory 'ferramentas/controle_servidor.py';" ^
+    "  & $python $path $env:PLANEJAMENTO_CONTROL_ACTION; exit $LASTEXITCODE" ^
     "} catch { Write-Host ('Falha: ' + $_.Exception.Message); exit 1 }"
 exit /b %errorlevel%
