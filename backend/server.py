@@ -6,6 +6,7 @@ import mimetypes, os, secrets, hashlib, hmac, threading
 from contextlib import closing, contextmanager
 from http.cookies import SimpleCookie
 from pathlib import Path
+from decimal import Decimal
 import sqlite3, json, datetime, re, unicodedata
 
 BASE=Path(__file__).resolve().parent
@@ -408,7 +409,7 @@ def service_lookup(c, os):
  # A consulta usa apenas o retorno do agendamento ativo mais recente.
  ret=current_program_return(c,os)
  retorno=dict(ret) if ret else None
- return {'al':p.get('AL'),'comp':p.get('Nº COMP INSPEÇÃO'),'geo_antigo':p.get('GEO ANTIGO'),'geo_novo':p.get('GEO NOVO'),'descricao':p.get('DESCRIÇÃO DA AÇÃO P/ DEF'),'texto_adicional_defeito':p.get('TEXTO ADICIONAL DEFEITO'),'qtd_defeito':p.get('qtd_def'),'executado_origem':p.get('Executado'),'origem':p.get('ORIGEM'),'retorno':retorno}
+ return {'al':p.get('AL'),'comp':p.get('Nº COMP INSPEÇÃO'),'geo_antigo':p.get('GEO ANTIGO'),'geo_novo':p.get('GEO NOVO'),'descricao':p.get('DESCRIÇÃO DA AÇÃO P/ DEF'),'texto_adicional_defeito':p.get('TEXTO ADICIONAL DEFEITO'),'observacoes':p.get('OBSERVAÇÕES'),'qtd_defeito':p.get('qtd_def'),'executado_origem':p.get('Executado'),'origem':p.get('ORIGEM'),'retorno':retorno}
 
 def setting(c,key,default=''):
  r=c.execute('SELECT value FROM app_settings WHERE key=?',(key,)).fetchone(); return r['value'] if r else default
@@ -891,16 +892,26 @@ class Handler(BaseHTTPRequestHandler):
      return send(self,400,{'error':'Informe uma data válida.'})
     today=datetime.date.today().isoformat()
     teams=','.join('?'*len(PRIMARY_TEAMS))
-    programs=c.execute(f"""SELECT id,execution_order,scheduled_date,team_code,sequence_no,status
-     FROM program_services WHERE scheduled_date BETWEEN ? AND ? AND team_code IN ({teams})
-     ORDER BY scheduled_date,team_code,CASE WHEN sequence_no=0 THEN 999999 ELSE sequence_no END,id""",
+    programs=c.execute(f"""SELECT program.id,program.execution_order,program.scheduled_date,program.team_code,
+      program.status,base.source_payload
+     FROM program_services AS program
+     LEFT JOIN services AS base ON base.id=(
+      SELECT id FROM services WHERE TRIM(execution_order)=program.execution_order ORDER BY id DESC LIMIT 1
+     )
+     WHERE program.scheduled_date BETWEEN ? AND ? AND program.team_code IN ({teams})
+     ORDER BY program.scheduled_date,program.team_code,
+      CASE WHEN program.sequence_no=0 THEN 999999 ELSE program.sequence_no END,program.id""",
      (dates[0],dates[-1],*PRIMARY_TEAMS)).fetchall()
     days={value:0 for value in dates}
     by_status={'Executado':0,'Não executado':0,'Reprogramar':0,'Sem retorno':0,'Outro':0}
+    ups_by_team={team:{value:Decimal(0) for value in dates} for team in PRIMARY_TEAMS}
     selected=[]; overdue=0
     for entry in programs:
      scheduled=entry['scheduled_date']
      days[scheduled]+=1
+     quantity=str(payload(entry).get('QTD UPS','') or '').strip()
+     if re.fullmatch(r'[0-9]+(?:[.,][0-9]+)?',quantity):
+      ups_by_team[entry['team_code']][scheduled]+=Decimal(quantity.replace(',','.'))
      status=normalize_return_status(entry['status'])
      label=status if status in by_status else ('Outro' if status else 'Sem retorno')
      by_status[label]+=1
@@ -909,7 +920,8 @@ class Handler(BaseHTTPRequestHandler):
       selected.append({'id':entry['id'],'order':entry['execution_order'],'team':entry['team_code'],'status':label})
     return send(self,200,{'today':today,'days':[{'date':value,'count':count} for value,count in days.items()],
      'scheduled':len(programs),'executed':by_status['Executado'],'overdue':overdue,'day_count':days[day.isoformat()],
-     'status':by_status,'services':selected})
+     'status':by_status,'services':selected,
+     'ups_by_team':{team:{date:float(value) for date,value in totals.items()} for team,totals in ups_by_team.items()}})
    elif path=='/api/calendar':
     start=q.get('start',[''])[0]; end=q.get('end',['']); end=end[0] if end else ''
     rows=c.execute("SELECT * FROM program_services WHERE scheduled_date<>'' AND scheduled_date>=? AND scheduled_date<=? AND team_code IN (%s) ORDER BY scheduled_date,team_code,CASE WHEN sequence_no=0 THEN 999999 ELSE sequence_no END,id" % ','.join('?'*len(PRIMARY_TEAMS)),[start,end,*PRIMARY_TEAMS]).fetchall(); send(self,200,{'services':[out(c,r) for r in rows]})
@@ -1233,6 +1245,43 @@ class Handler(BaseHTTPRequestHandler):
      try: c.execute("INSERT INTO app_users(display_name,username,password_hash,role,status,created_at,approved_at,approved_by) VALUES(?,?,?,?,'active',?,?,?)",(name,username,password_hash(password),role,datetime.datetime.now(datetime.timezone.utc).isoformat(timespec='seconds'),datetime.datetime.now(datetime.timezone.utc).isoformat(timespec='seconds'),self.user['id']))
      except sqlite3.IntegrityError: return send(self,409,{'error':'Esse login já está cadastrado.'})
     return send(self,201,{'ok':True})
+   if path=='/api/extra-demands/bulk':
+    items=p.get('items')
+    if not isinstance(items,list) or not items:
+     return send(self,400,{'error':'Selecione ao menos uma demanda para alterar.'})
+    fields={'team_code','completion_date','status','si'}
+    updates={}
+    for item in items:
+     if not isinstance(item,dict) or type(item.get('id')) is not int or item['id']<=0 or item['id'] in updates:
+      return send(self,400,{'error':'Seleção de demandas inválida.'})
+     changes=item.get('changes')
+     if not isinstance(changes,dict) or not changes or set(changes)-fields or any(not isinstance(value,str) for value in changes.values()):
+      return send(self,400,{'error':'Campos da alteração em massa inválidos.'})
+     changes={key:value.strip() for key,value in changes.items()}
+     if 'status' in changes and changes['status'] not in {'Executado','Pendente','Reprogramada','N/A'}:
+      return send(self,400,{'error':'Status inválido.'})
+     if 'completion_date' in changes:
+      value=changes['completion_date']
+      if value:
+       try:
+        date=datetime.date.fromisoformat(value)
+        if date.isoformat()!=value: raise ValueError()
+       except ValueError:
+        return send(self,400,{'error':'Data de conclusão inválida.'})
+       changes['month']=('janeiro fevereiro março abril maio junho julho agosto setembro outubro novembro dezembro'.split())[date.month-1]
+      else:
+       changes['month']=''
+     updates[item['id']]=changes
+    with database() as c:
+     actor=require_operator(c)
+     now=datetime.datetime.now().isoformat(timespec='seconds')
+     for item_id,changes in updates.items():
+      assignments=','.join(key+'=?' for key in changes)
+      cursor=c.execute(f'UPDATE extra_demands SET {assignments},updated_by=?,updated_at=? WHERE id=?',(*changes.values(),actor,now,item_id))
+      if not cursor.rowcount:
+       c.rollback()
+       return send(self,404,{'error':'Uma demanda da seleção foi excluída. Atualize a lista e tente novamente.'})
+    return send(self,200,{'ok':True,'updated':len(updates)})
    if path=='/api/extra-demands':
     fields=['locality','occurrence','nds','team_code','completion_date','execution_order','al','component_no','busbar','anomaly_description','defect_qty','si','reason_observation','status','month']
     data={k:str(p.get(k,'') or '').strip() for k in fields}

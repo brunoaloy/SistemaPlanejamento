@@ -13,9 +13,11 @@ type OverviewData = {
   day_count: number;
   status: Record<string, number>;
   services: ServiceSummary[];
+  ups_by_team: Record<string, Record<string, number>>;
 };
 
 const number = new Intl.NumberFormat('pt-BR');
+const upsNumber = new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 4 });
 const shortDay = new Intl.DateTimeFormat('pt-BR', { day: '2-digit', month: '2-digit' });
 const fullDay = new Intl.DateTimeFormat('pt-BR', { dateStyle: 'short' });
 const longDay = new Intl.DateTimeFormat('pt-BR', { weekday: 'long', day: 'numeric', month: 'long' });
@@ -140,5 +142,21 @@ export default function Overview({ onOpenCalendar }: { onOpenCalendar: (date: st
       </ul>
       </section>
     </div>
+    {data.ups_by_team && <section className="overview-card overview-ups">
+      <div className="overview-section-head"><h2><CalendarDays size={18} aria-hidden="true"/> UPS programadas por equipe</h2></div>
+      <p className="overview-period">{fullDay.format(dateOf(first))} a {fullDay.format(dateOf(last))}</p>
+      <div className="tablewrap">
+        <table>
+          <thead><tr><th scope="col">Equipe</th>{data.days.map(day => <th key={day.date} scope="col" data-selected={day.date === selectedDay}>{shortDay.format(dateOf(day.date))}</th>)}</tr></thead>
+          <tbody>{Object.entries(data.ups_by_team).map(([team, totals]) => <tr key={team}>
+            <th scope="row">{team}</th>
+            {data.days.map(day => <td key={day.date} data-selected={day.date === selectedDay}>{upsNumber.format(totals[day.date] ?? 0)}</td>)}
+          </tr>)}</tbody>
+          <tfoot><tr><th scope="row">Total do dia</th>{data.days.map(day => <td key={day.date} data-selected={day.date === selectedDay}>
+            {upsNumber.format(Object.values(data.ups_by_team).reduce((total, team) => total + (team[day.date] ?? 0), 0))}
+          </td>)}</tr></tfoot>
+        </table>
+      </div>
+    </section>}
   </div>;
 }
