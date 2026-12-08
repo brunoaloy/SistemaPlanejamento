@@ -613,3 +613,26 @@ input::placeholder, textarea::placeholder { color: var(--muted); opacity: 1; }
 .calendar-modal .share-card-head .calendar-order-value { display: grid; justify-items: start; gap: 3px; min-width: 0; }
 .calendar-order-value > span { display: flex; align-items: baseline; flex-wrap: wrap; gap: 5px; color: var(--muted); font-size: 11px; }
 .calendar-order-value .service-price { color: var(--text); }
+
+.shell .calendar .calendar-day-preview {
+  align-items: flex-start;
+  justify-content: flex-start;
+  gap: 4px;
+  padding: 7px 8px;
+  text-align: left;
+}
+.shell .calendar .calendar-day-preview b {
+  font-size: 12px;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+.shell .calendar .calendar-preview-description {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.35;
+}

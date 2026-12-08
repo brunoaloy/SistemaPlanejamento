@@ -1119,7 +1119,17 @@ setProgramConflict(false);setModalDirty(false);setEditing(p);setOs(p.execution_o
   {unavailable.length>0&&<span data-tone="negative">{unavailable.length} {unavailable.length===1?'indisponibilidade':'indisponibilidades'}</span>}
   {extras.length>0&&<span data-tone="info">{extras.length} {extras.length===1?'demanda extra':'demandas extras'}</span>}
   {shutdowns>0&&<span data-tone="shutdown">{shutdowns===1?'Desligamento':`${shutdowns} desligamentos`}</span>}
- </button>}{items.length>0?<button className="calendar-preview" onClick={()=>openCalendarCell(t,day)}><b>{items[0].sequence_no?`${items[0].sequence_no}º · `:''}{items[0].execution_order}</b><span>{items[0].lookup?.descricao||'Serviço cadastrado'}</span>{items[0].service_price&&<ServicePriceCell price={items[0].service_price}/>}{(items[0].lookup?.al||items[0].lookup?.comp)&&<small>{[items[0].lookup?.al&&`AL: ${items[0].lookup.al}`,items[0].lookup?.comp&&`Comp: ${items[0].lookup.comp}`].filter(Boolean).join(' · ')}</small>}{items[0].authorization&&<small>SI: {items[0].authorization}</small>}</button>:unavailable.length>0?<button className="unavailability-card" onClick={()=>openCalendarCell(t,day)} title="Abrir detalhes do dia"><b>{unavailable[0].type}</b><span>{unavailable[0].description}</span>{unavailable[0].observation&&<small>{unavailable[0].observation}</small>}{unavailable.length>1&&<strong>+{unavailable.length-1} indisponibilidade(s)</strong>}</button>:extras.length>0&&<button className="extra-calendar-card" onClick={()=>openCalendarCell(t,day)} title="Abrir demandas extras do dia"><b>DEMANDA EXTRA</b><span>{extras[0].locality||extras[0].occurrence||'Ocorrência'}</span><small>{extras[0].occurrence||extras[0].anomaly_description||'—'}</small><small className="extra-card-fields">Ordem: {extras[0].execution_order||'—'} · NDS: {extras[0].nds||'—'}</small><small className="extra-card-fields">SI: {extras[0].si||'—'}</small></button>}</div>})}</div>)}</div></div><div className="foot"><span>Abra uma célula para ver os detalhes do dia.</span><span>{PRIMARY.length*dates.length} células · equipes primárias</span></div></>:null}
+ </button>}{items.length>0?
+  <button type="button" className="calendar-preview calendar-day-preview" onClick={()=>openCalendarCell(t,day)}
+   title={items[0].lookup?.descricao||'Abrir os serviços do dia'}>
+   <b>OS {items[0].execution_order}</b><span className="calendar-preview-description">{items[0].lookup?.descricao||'Serviço cadastrado'}</span>
+  </button>:unavailable.length>0?
+  <button type="button" className="unavailability-card calendar-day-preview" onClick={()=>openCalendarCell(t,day)} title="Abrir detalhes da indisponibilidade">
+   <b>{unavailable[0].type}</b><span className="calendar-preview-description">{unavailable[0].description}</span>
+  </button>:extras.length>0&&
+  <button type="button" className="extra-calendar-card calendar-day-preview" onClick={()=>openCalendarCell(t,day)} title="Abrir demandas extras do dia">
+   <b>{extras[0].locality||'Demanda extra'}</b><span className="calendar-preview-description">{extras[0].anomaly_description||extras[0].occurrence||'Ver detalhes'}</span>
+  </button>}</div>})}</div>)}</div></div><div className="foot"><span>Abra uma célula para ver os detalhes do dia.</span><span>{PRIMARY.length*dates.length} células · equipes primárias</span></div></>:null}
  {section==='Cadastro de serviços'&&<nav className="cadastro-views" aria-label="Exibição do Cadastro de serviços">
   <button type="button" aria-pressed={cadastroView==='todos'} onClick={()=>setCadastroView('todos')}>Todos os serviços</button>
   <button type="button" aria-pressed={cadastroView==='pendentes'} onClick={()=>setCadastroView('pendentes')}>A programar</button>
