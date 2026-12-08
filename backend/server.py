@@ -706,6 +706,39 @@ def siprog_cells(program,source):
   'AS':program['observation'] or source.get('OBSERVAÇÕES'),
  }
 
+def siprog_preflight(c,records):
+ occurrences={}
+ for program,_ in records:
+  order=program['execution_order']
+  occurrences[order]=occurrences.get(order,0)+1
+ conflicts={}
+ review=[]
+ for program,source in records:
+  order=program['execution_order']
+  team=program['team_code']
+  date=program['scheduled_date']
+  issues=[]
+  cells=siprog_cells(program,source)
+  shutdown=cells['AN'] or (not program['shutdown_mode'] and re.search(
+   r'\bdesligamentos?\b',' '.join(str(value or '') for value in
+    (program['authorization'],program['observation'],program['reason'],source.get('OBSERVAÇÕES'),source.get('DESCRIÇÃO DA AÇÃO P/ DEF'),source.get('TEXTO ADICIONAL DEFEITO'))),re.I))
+  if shutdown and not cells['AO']:
+   issues.append('Desligamento sem SI reconhecido no modelo')
+  if not team.strip():
+   issues.append('Sem equipe definida')
+  else:
+   key=(team,date)
+   if key not in conflicts:
+    conflict=scheduling_conflict(c,team,date,None)
+    conflicts[key]=conflict['conflicts'] if conflict else []
+   for conflict in conflicts[key]:
+    issues.append(' · '.join(filter(None,(conflict['type'],conflict['description'],conflict['observation']))))
+  if occurrences[order]>1:
+   issues.append('Ordem repetida na seleção')
+  review.append({'id':program['id'],'order':order,'date':date,'team':team,'issues':issues})
+ token=hashlib.sha256(json.dumps([review,[program['revision'] for program,_ in records]],ensure_ascii=False).encode()).hexdigest()
+ return {'rows':review,'token':token}
+
 def siprog_workbook(records):
  sheet_name='xl/worksheets/sheet1.xml'
  rows=[]
@@ -1609,7 +1642,8 @@ class Handler(BaseHTTPRequestHandler):
     except (TypeError,ValueError):
      raise InvalidRequest('Informe o período da exportação.') from None
     with database() as c:
-     c.execute('BEGIN IMMEDIATE')
+     preview=p.get('preview') is True
+     c.execute('BEGIN' if preview else 'BEGIN IMMEDIATE')
      rows=c.execute("""SELECT program.*,base.source_payload
       FROM program_services AS program
       LEFT JOIN services AS base ON base.id=(
@@ -1619,7 +1653,12 @@ class Handler(BaseHTTPRequestHandler):
      by_id={row['id']:row for row in rows}
      if any(item not in by_id for item in ids):
       return send(self,409,{'error':'A programação mudou. Consulte novamente a semana antes de exportar.'})
-     workbook=siprog_workbook([(by_id[item],payload(by_id[item])) for item in ids])
+     records=[(by_id[item],payload(by_id[item])) for item in ids]
+     if preview:
+      return send(self,200,siprog_preflight(c,records))
+     if 'review_token' in p and p['review_token']!=siprog_preflight(c,records)['token']:
+      return send(self,409,{'error':'A programação ou os avisos mudaram. Abra uma nova conferência antes de exportar.'})
+     workbook=siprog_workbook(records)
      if (datetime.date.fromisoformat(end)-datetime.date.fromisoformat(start)).days==6:
       snapshot={
        'at':datetime.datetime.now(datetime.timezone.utc).isoformat(timespec='seconds'),
