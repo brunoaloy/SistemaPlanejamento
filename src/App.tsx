@@ -65,14 +65,14 @@ const HIDDEN_BASE_FILTERS=['NOTA DA ORDEM','PRIO DEF','CLASSE DO ALVO','qtd_def'
 function filterTitle(h:string){return h==='_status'?'Status':h==='Pacote_Mês'?'PACOTE/MÊS':h==='qtd_def'?'QTD_DEF':h}
 function baseVisibleHeaders(headers:string[]){const visible=headers.filter(h=>!HIDDEN_BASE_COLUMNS.includes(h));return ['ORIGEM',...visible.filter(h=>h.toUpperCase()==='ORIGEM' ? false : true)].filter((h,i,a)=>a.indexOf(h)===i && visible.includes(h));}
 function mentionsShutdown(...values: (string | null | undefined)[]) {
- return values.some(value => typeof value === 'string' && /deslig(?:amentos?|ar|ad[oa]s?)/i.test(value));
+ return values.some(value => typeof value === 'string' && /\bdeslig(?:amentos?|ar|ad[oa]s?)\b/i.test(value));
 }
 function programNeedsShutdown(program: Program) {
  const source = program.lookup;
- return mentionsShutdown(program.observation, program.reason, source?.observacoes, source?.descricao, source?.texto_adicional_defeito);
+ return mentionsShutdown(program.authorization, program.observation, program.reason, source?.observacoes, source?.descricao, source?.texto_adicional_defeito);
 }
 function extraNeedsShutdown(demand: ExtraDemand) {
- return mentionsShutdown(demand.anomaly_description, demand.reason_observation);
+ return mentionsShutdown(demand.si, demand.anomaly_description, demand.reason_observation);
 }
 
 type ExtraDemand={id:number;locality:string;occurrence:string;nds:string;team_code:string;completion_date:string;execution_order:string;al:string;component_no:string;busbar:string;anomaly_description:string;defect_qty:string;si:string;reason_observation:string;status:string;month:string;created_by:string;created_at:string;updated_at:string}; type Team={code:string;category:string}; type Unavailability={id:number;group_id:string;start_date:string;end_date:string;team_code:string;type:string;description:string;observation:string;created_by:string;created_at:string}; type Program={id:number;revision:number;sequence_no?:number;execution_order:string;origin:string;team_code:string;scheduled_date:string;authorization:string;status:string;reason:string;observation:string;lookup:any;return_history?:any[];program_return_history?:any[]};
