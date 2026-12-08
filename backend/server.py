@@ -53,6 +53,10 @@ GOOGLE_PREVIEW_TTL=datetime.timedelta(minutes=45)
 LOGGER=logging.getLogger("planejamento")
 _google_previews={}
 _google_previews_lock=threading.Lock()
+# SQLite prepara o conjunto dos executados uma vez, usando o índice por status.
+EXECUTED_ORDER_PREDICATE="""COALESCE(TRIM(s.execution_order) IN (
+ SELECT TRIM(execution_order) FROM service_returns WHERE status='Executado'
+),0)"""
 SESSION_HOURS=12
 PASSWORD_ITERATIONS=310000
 _request_context=threading.local()
@@ -725,8 +729,7 @@ class Handler(BaseHTTPRequestHandler):
     rows=c.execute('SELECT * FROM unavailabilities ORDER BY start_date,end_date,group_id,team_code').fetchall(); send(self,200,{'items':[dict(x) for x in rows]})
    elif path=='/api/services':
     view=q.get('view',['base'])[0]
-    executed_clause="EXISTS(SELECT 1 FROM service_returns sr WHERE TRIM(sr.execution_order)=TRIM(s.execution_order) AND sr.status='Executado')"
-    predicate=executed_clause if view=='executed' else f'NOT {executed_clause}'
+    predicate=EXECUTED_ORDER_PREDICATE if view=='executed' else f'NOT {EXECUTED_ORDER_PREDICATE}'
     n=c.execute(f"SELECT COUNT(DISTINCT s.execution_order) n FROM services s WHERE s.execution_order IS NOT NULL AND TRIM(s.execution_order)<>'' AND NOT EXISTS(SELECT 1 FROM service_base_exclusions e WHERE e.execution_order=TRIM(s.execution_order)) AND {predicate}").fetchone()['n']
     send(self,200,{'count':n,'view':view})
    elif path=='/api/services/schema':
@@ -738,16 +741,19 @@ class Handler(BaseHTTPRequestHandler):
     send(self,200,{'headers':schema})
    elif path=='/api/services/filter-options':
     view=q.get('view',['base'])[0]
-    executed_clause="EXISTS(SELECT 1 FROM service_returns sr WHERE TRIM(sr.execution_order)=TRIM(s.execution_order) AND sr.status='Executado')"
-    predicate=executed_clause if view=='executed' else f'NOT {executed_clause}'
-    rows=c.execute(f'SELECT s.source_payload FROM services s WHERE NOT EXISTS(SELECT 1 FROM service_base_exclusions e WHERE e.execution_order=TRIM(s.execution_order)) AND {predicate} ORDER BY s.batch_id,s.source_row,s.id').fetchall()
-    options={}
+    column=q.get('column',[None])[0]
+    statuses=['Executado'] if view=='executed' else ['Não executado','Não programado','Programado','Reprogramar']
+    if column=='Status': return send(self,200,{'options':{'Status':statuses},'view':view})
+    predicate=EXECUTED_ORDER_PREDICATE if view=='executed' else f'NOT {EXECUTED_ORDER_PREDICATE}'
+    rows=c.execute(f'SELECT s.source_payload FROM services s WHERE NOT EXISTS(SELECT 1 FROM service_base_exclusions e WHERE e.execution_order=TRIM(s.execution_order)) AND {predicate}')
+    options={column:set()} if column is not None else {}
     for row in rows:
-     for key,value in payload(row).items():
+     values=payload(row)
+     pairs=((column,values.get(column)),) if column is not None else values.items()
+     for key,value in pairs:
       value=str(value or '').strip()
-      if value:
-       options.setdefault(key,set()).add(value)
-    options['Status']={'Executado'} if view=='executed' else {'Não programado','Programado','Não executado','Reprogramar'}
+      if value: options.setdefault(key,set()).add(value)
+    if column is None: options['Status']=set(statuses)
     send(self,200,{'options':{k:sorted(v,key=lambda x:x.casefold()) for k,v in options.items()},'view':view})
    elif path=='/api/services/excluded':
     if not self._require_admin(): return
