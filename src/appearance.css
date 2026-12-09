@@ -25,24 +25,24 @@
 
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --page-background: #101722;
-  --surface: #182232;
-  --surface-muted: #202d41;
-  --surface-hover: #263a58;
-  --border: #384963;
-  --text: #e9eff8;
-  --muted: #b3c1d5;
-  --accent-text: #a9c7ff;
-  --focus-ring: #92b7ff;
-  --row-stripe: #1c283a;
+  --page-background: #10151e;
+  --surface: #192230;
+  --surface-muted: #222e3d;
+  --surface-hover: #293c55;
+  --border: #465871;
+  --text: #eff4fc;
+  --muted: #becbe0;
+  --accent-text: #b6d4ff;
+  --focus-ring: #a6c8ff;
+  --row-stripe: #1e2a3a;
   --positive-bg: #193f36;
   --positive-text: #a0ebce;
   --warning-bg: #46371d;
   --warning-text: #ffdf9a;
   --negative-bg: #4b2832;
   --negative-text: #ffc3cd;
-  --info-bg: #233b60;
-  --info-text: #bed5ff;
+  --info-bg: #223a58;
+  --info-text: #c7ddff;
 }
 
 body { background: var(--page-background); color: var(--text); }
@@ -267,6 +267,81 @@ input::placeholder, textarea::placeholder { color: var(--muted); opacity: 1; }
 :root[data-theme="dark"] :is(.cell-extra, .extra-calendar-card) { background: var(--info-bg); color: var(--info-text); }
 :root[data-theme="dark"] .cell-scheduled { background: var(--positive-bg); }
 :root[data-theme="dark"] .cell-overdue { background: var(--warning-bg); }
+
+/* Os controles antigos ainda usam cores fixas da paleta clara. */
+:root[data-theme="dark"] :is(a, .order-detail-link, .auth-links button, .extra-toolbar-actions button,
+  .extra-filters > button, .extra-bulk-apply button, .user-limits strong) {
+  color: var(--accent-text);
+}
+:root[data-theme="dark"] a:hover { color: var(--text); }
+:root[data-theme="dark"] :is(.filterbar select, .filterbar button, .searchable-select-trigger,
+  .extra-filters input[type="date"], .auth-card input, .user-create-form :is(input, select),
+  .password-form input, .google-sheets-config input, .user-actions button) {
+  color: var(--text);
+  border-color: var(--border);
+}
+:root[data-theme="dark"] :is(.auth-card input:focus, .user-create-form :is(input, select):focus,
+  .password-form input:focus, .google-sheets-config input:focus) {
+  border-color: var(--focus-ring);
+}
+:root[data-theme="dark"] .password-visibility-toggle:hover { background: var(--surface-hover); }
+:root[data-theme="dark"] :is(.user-admin-panel h3, .password-form h3, .account-card b,
+  .history-entry b, .return-bulk-grid td:first-child, .google-sheets-counts b) {
+  color: var(--text);
+}
+:root[data-theme="dark"] :is(.foot, .chips span, .modal > small, .base-grid-help, .auth-note, .muted,
+  .history-entry small, .extra-calendar-card .extra-card-fields, .logout-row,
+  .google-sheets-status, .google-sheets-config label, .google-sheets-note, .google-sheets-summary,
+  .google-sheets-update-actions, .google-sheets-pager, .google-sheets-commit small) {
+  color: var(--muted);
+}
+:root[data-theme="dark"] :is(.dbfilters, .history-entry, .operator-box input:disabled,
+  .user-create-form, .google-sheets-counts span, .account-state) {
+  background: var(--surface-muted);
+  border-color: var(--border);
+  color: var(--text);
+}
+:root[data-theme="dark"] .return-bulk-grid tbody tr:hover td { background: var(--surface-hover); }
+:root[data-theme="dark"] .return-bulk-grid input::selection {
+  background: var(--info-bg);
+  color: var(--info-text);
+}
+:root[data-theme="dark"] .day-extra-list {
+  background: var(--info-bg);
+  border-color: var(--border);
+}
+:root[data-theme="dark"] :is(.protected-account, .google-sheets-filters button.active) {
+  background: var(--info-bg);
+  color: var(--info-text);
+  border-color: var(--border);
+}
+:root[data-theme="dark"] .excel-cell-selected {
+  background: var(--info-bg) !important;
+  color: var(--info-text) !important;
+  box-shadow: inset 0 0 0 1px var(--focus-ring);
+}
+:root[data-theme="dark"] :is(.copy-manual-fallback, .copy-manual-fallback label, .google-sheets-warning code) {
+  background: var(--warning-bg);
+  color: var(--warning-text);
+  border-color: var(--border);
+}
+:root[data-theme="dark"] :is(.history-entry-admin-event, .day-unavailability-list, .day-unavailability-item,
+  .return-btn.danger, .create-feedback.error) {
+  background: var(--negative-bg);
+  color: var(--negative-text);
+  border-color: var(--negative-text);
+}
+:root[data-theme="dark"] :is(.history-entry-admin-event b, .day-unavailability-list h3, .day-unavailability-item small,
+  .unavailability-card .day-extra-count, .extra-actions .danger, .user-actions button.danger, .logout-row button) {
+  color: var(--negative-text);
+}
+:root[data-theme="dark"] .return-btn.danger:hover { background: var(--surface-hover); }
+:root[data-theme="dark"] :is(.account-state.active, .create-feedback.success) {
+  background: var(--positive-bg);
+  color: var(--positive-text);
+  border-color: var(--border);
+}
+:root[data-theme="dark"] .bulk-count-warning { color: var(--warning-text); }
 
 .db-panel { padding: clamp(14px, 2vw, 24px); }
 .db-panel .google-sheets-panel { margin: 0 0 12px; padding: 12px 14px; }
