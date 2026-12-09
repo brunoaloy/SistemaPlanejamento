@@ -1159,8 +1159,20 @@ setProgramConflict(false);setModalDirty(false);setEditing(p);setOs(p.execution_o
   }catch(error){setNotice(error instanceof Error ? error.message : 'Falha na alteração em massa')}
   finally{setExtraBulkBusy(false)}
  }
- const nav=[['Visão Geral',LayoutDashboard],['Calendário',CalendarDays],['Agenda de emergências',AlertCircle],['Indisponibilidades',CalendarX],['Demandas Extras',FileSpreadsheet],['Base de dados',Database],['Cadastro de serviços',ClipboardList],['Valores',Calculator],['Equipes',Users],['Elisandro',FileSpreadsheet],['Relatórios',FileText]] as const;
- const appNav=currentUser?.role==='admin'?[...nav,['Usuários',Users] as const]:nav;
+ const navigationGroups=[
+  {id:'programacao',label:'Programação',items:[['Calendário',CalendarDays],['Cadastro de serviços',ClipboardList],['Indisponibilidades',CalendarX]]},
+  {id:'ocorrencias',label:'Ocorrências',items:[['Agenda de emergências',AlertCircle],['Demandas Extras',FileSpreadsheet]]},
+  {id:'consultas',label:'Consultas',items:[['Base de dados',Database],['Valores',Calculator],['Elisandro',FileSpreadsheet],['Relatórios',FileText]]},
+  {id:'gestao',label:'Gestão',items:[['Equipes',Users],...(currentUser?.role==='admin'?[['Usuários',Users] as const]:[])]},
+ ] as const;
+ function navigationButton([name,Icon]:readonly [string,typeof LayoutDashboard]){
+  const active=section===name||name==='Base de dados'&&['Serviços Executados','Ordens excluídas'].includes(section);
+  const label=name==='Elisandro'?'SIPROG':name==='Demandas Extras'?'Demandas extras':name;
+  return <button type="button" className={active?'selected':''} aria-current={active?'page':undefined}
+   title={label} onClick={()=>setSection(name)} key={name}>
+   <Icon size={18} aria-hidden="true"/><span className="nav-label">{label}</span>
+  </button>;
+ }
  const currentDay=todayISO();
  const visiblePrograms=section==='Calendário'?calendarPrograms:programs;
  const visible=useMemo(()=>{
@@ -1194,14 +1206,11 @@ setProgramConflict(false);setModalDirty(false);setEditing(p);setOs(p.execution_o
    <span className="nav-label">Recolher menu</span>
   </button>
   <nav id="planning-nav" className="primary-nav" aria-label="Navegação principal">
-   {appNav.map(([name,Icon])=>{
-    const active=section===name||name==='Base de dados'&&['Serviços Executados','Ordens excluídas'].includes(section);
-    const label=name==='Elisandro'?'SIPROG':name==='Demandas Extras'?'Demandas extras':name;
-    return <button type="button" className={active?'selected':''} aria-current={active?'page':undefined}
-     title={label} onClick={()=>setSection(name)} key={name}>
-     <Icon size={18}/><span className="nav-label">{label}</span>
-    </button>;
-   })}
+   {navigationButton(['Visão Geral',LayoutDashboard])}
+   {navigationGroups.map(({id,label,items})=><div key={id} className="nav-group" role="group" aria-labelledby={'nav-group-'+id}>
+    <p id={'nav-group-'+id} className="nav-group-title nav-label">{label}</p>
+    {items.map(navigationButton)}
+   </div>)}
   </nav>
   <div className="bottom">
    <nav className="secondary-nav" aria-label="Conta e equipes">
