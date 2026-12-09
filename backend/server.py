@@ -1579,7 +1579,9 @@ class Handler(BaseHTTPRequestHandler):
   if not target.is_file(): target=WEB_DIR/'index.html'
   if not target.is_file(): self.send_error(503,'Interface não compilada. Execute npm run build.'); return
   data=target.read_bytes(); ctype=mimetypes.guess_type(str(target))[0] or 'application/octet-stream'
-  self.send_response(200); self.send_header('Content-Type',ctype); self.send_header('Content-Length',str(len(data))); self.send_header('X-Content-Type-Options','nosniff'); self.end_headers(); self.wfile.write(data)
+  self.send_response(200); self.send_header('Content-Type',ctype); self.send_header('Content-Length',str(len(data))); self.send_header('X-Content-Type-Options','nosniff')
+  if target.suffix=='.html': self.send_header('Cache-Control','no-store')
+  self.end_headers(); self.wfile.write(data)
  def do_OPTIONS(self): send(self,200,{'ok':True})
  def do_GET(self):
   try: self._get()
@@ -2257,6 +2259,7 @@ class Handler(BaseHTTPRequestHandler):
    if admin_match:
     uid=int(admin_match.group(1)); action=admin_match.group(2)
     with database() as c:
+     c.execute('BEGIN IMMEDIATE')
      row=c.execute('SELECT * FROM app_users WHERE id=?',(uid,)).fetchone()
      if not row: return send(self,404,{'error':'Usuário não encontrado.'})
      if row['is_primary'] and action in ('reject','status','role'):
@@ -2302,11 +2305,12 @@ class Handler(BaseHTTPRequestHandler):
        n=c.execute("SELECT COUNT(*) n FROM app_users WHERE status='active' AND role='admin'").fetchone()['n']
        if n<=1: return send(self,409,{'error':'O sistema precisa manter ao menos um administrador ativo.'})
       n=c.execute("SELECT COUNT(*) n FROM app_users WHERE status='active' AND role=? AND id<>?",(role,uid)).fetchone()['n']; limit=2 if role=='admin' else 5
-      if n>=limit: return send(self,409,{'error':f'Limite de {limit} contas ativas para esse perfil atingido.'})
+      if role!=row['role'] and n>=limit: return send(self,409,{'error':f'Limite de {limit} contas ativas para esse perfil atingido.'})
       options=account_profile_options(c,p,profile) if row['profile']!=profile or 'team_codes' in p else (row['profile_teams'],row['can_view_values'],row['can_export'])
       c.execute('UPDATE app_users SET role=?,profile=?,profile_teams=?,can_view_values=?,can_export=? WHERE id=?',(role,profile,*options,uid))
       c.commit()
-      return send(self,200,{'ok':True})
+      return send(self,200,{'ok':True,'user':{'id':uid,'role':role,'profile':profile,
+       'profile_teams':options[0],'can_view_values':options[1],'can_export':options[2]}})
      if action=='reset-password':
       new=str(p.get('new_password',''))
       if len(new)<12: return send(self,400,{'error':'A nova senha deve ter pelo menos 12 caracteres.'})

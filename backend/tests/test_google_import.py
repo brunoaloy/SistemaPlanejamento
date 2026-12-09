@@ -90,7 +90,9 @@ class GoogleImportTest(unittest.TestCase):
         self.assertEqual(self.call(profile, "usuario", {"role": "admin"})[0], 403)
 
         for role in ("viewer", "finance", "supervisor", "planner"):
-            self.assertEqual(self.call(profile, "admin-a", {"role": role, "team_codes": [team]})[0], 200)
+            status, saved = self.call(profile, "admin-a", {"role": role, "team_codes": [team]})
+            self.assertEqual(status, 200)
+            self.assertEqual(saved["user"]["profile"], role)
             identity = self.call("/auth/me", "usuario")[1]["user"]
             self.assertEqual(identity["profile"], role)
             self.assertEqual(self.call("/teams", "usuario")[0], 200)
