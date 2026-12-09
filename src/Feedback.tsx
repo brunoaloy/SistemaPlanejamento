@@ -1,6 +1,6 @@
 import {useEffect, useRef, useState} from 'react';
 import type {FormEvent} from 'react';
-import {MessageSquarePlus} from 'lucide-react';
+import {MessageSquarePlus, RefreshCw, X} from 'lucide-react';
 import './feedback.css';
 
 const statuses = {open:'Aberto', in_progress:'Em andamento', resolved:'Resolvido'};
@@ -64,15 +64,26 @@ export function FeedbackButton({module}: {module:string}) {
     <dialog ref={dialog} className="feedback-dialog" aria-labelledby="feedback-title"
       onCancel={event=>{event.preventDefault();close();}}>
       <form onSubmit={submit}>
-        <h2 id="feedback-title">Relatar problema ou melhoria</h2>
-        <p>Página atual: {module}</p>
-        <label>Tipo<select value={kind} onChange={event=>setKind(event.target.value)}>
-          <option value="problem">Problema</option><option value="improvement">Sugestão de melhoria</option>
-        </select></label>
-        <label>Título<input value={title} onChange={event=>setTitle(event.target.value)} required maxLength={120}/></label>
+        <div className="feedback-dialog-heading">
+          <div>
+            <h2 id="feedback-title">Relatar problema ou melhoria</h2>
+            <p className="feedback-meta">Página atual · {module}</p>
+          </div>
+          <button type="button" className="feedback-close" aria-label="Fechar relato" onClick={close} disabled={busy}><X size={18}/></button>
+        </div>
+        <fieldset className="feedback-kinds" disabled={busy}>
+          <legend>Tipo de relato</legend>
+          <label><input type="radio" name="feedback-kind" checked={kind==='problem'} onChange={()=>setKind('problem')}/> Problema</label>
+          <label><input type="radio" name="feedback-kind" checked={kind==='improvement'} onChange={()=>setKind('improvement')}/> Sugestão de melhoria</label>
+        </fieldset>
+        <label>Título<input value={title} onChange={event=>setTitle(event.target.value)} required maxLength={120} disabled={busy}/></label>
         <label>Descrição<textarea value={description} onChange={event=>setDescription(event.target.value)}
-          required maxLength={4000} rows={5}/></label>
-        {error&&<p role="alert">{error}</p>}
+          aria-describedby="feedback-description-help" required maxLength={4000} rows={5} disabled={busy}/>
+          <small id="feedback-description-help" className="feedback-meta">{kind==='problem'
+            ?'Conte o que aconteceu e em que etapa.'
+            :'Descreva a mudança e como ela ajudaria no trabalho.'}</small>
+        </label>
+        {error&&<p className="feedback-error" role="alert">{error}</p>}
         <div className="feedback-actions">
           <button type="button" onClick={close} disabled={busy}>Cancelar</button>
           <button className="primary" disabled={busy||!title.trim()||!description.trim()}>{busy?'Enviando…':'Enviar relato'}</button>
@@ -118,19 +129,19 @@ export function FeedbackAdmin() {
   }
 
   return <section className="panel feedback-list">
-    <button type="button" onClick={()=>void load()} disabled={loading||saving!==null}>Atualizar relatos</button>
+    <div className="feedback-list-tools"><button type="button" onClick={()=>void load()} disabled={loading||saving!==null}><RefreshCw size={15} aria-hidden="true"/> Atualizar relatos</button></div>
     {error&&<p role="alert">{error}</p>}
     {loading&&<p role="status">Carregando relatos…</p>}
     {!loading&&!error&&!items.length&&<p>Nenhum relato recebido.</p>}
     {items.map(item=><article key={item.id} className="feedback-item">
       <div className="feedback-item-heading">
-        <div><small>{item.kind==='problem'?'Problema':'Sugestão de melhoria'} · Nº {item.id}</small><h2>{item.title}</h2></div>
+        <div><small className="feedback-meta">{item.kind==='problem'?'Problema':'Sugestão de melhoria'} · Nº {item.id}</small><h2>{item.title}</h2></div>
         <label>Status<select value={item.status} disabled={saving!==null||loading}
           onChange={event=>void update(item.id,event.target.value as Status)}>
           {Object.entries(statuses).map(([value,label])=><option key={value} value={value}>{label}</option>)}
         </select></label>
       </div>
-      <small>{item.author} · {item.module} · {new Date(item.created_at).toLocaleString('pt-BR')}</small>
+      <small className="feedback-meta">{item.author} · {item.module} · {new Date(item.created_at).toLocaleString('pt-BR')}</small>
       <p>{item.description}</p>
     </article>)}
     {next!==null&&<button type="button" onClick={()=>void load(next)} disabled={loading||saving!==null}>Carregar mais</button>}
