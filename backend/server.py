@@ -4,6 +4,7 @@ import logging
 from logging.handlers import RotatingFileHandler
 import mimetypes, os, secrets, hashlib, hmac, threading
 from contextlib import closing, contextmanager
+from calendar import monthrange
 from http.cookies import SimpleCookie
 from pathlib import Path
 from decimal import Decimal, ROUND_HALF_UP
@@ -63,6 +64,10 @@ _emergency_calendar_lock=threading.Lock()
 _emergency_calendar_cache=None
 EMERGENCY_SPREADSHEET_ID='1QWdVWbsQAYShuAL-Tb9uwNS_IuTprG9MXKMrS-ktQsI'
 EMERGENCY_SHEET_GID=2029186526
+MEASUREMENT_SPREADSHEET_ID='1-mBFlT5jZnY3h8LQEElifVUobAXemD-utJ6tGXltbCI'
+MEASUREMENT_PRODUCTION_GID=1548040447
+_measurement_lock=threading.Lock()
+_measurement_cache={}
 _program_sync_previews={}
 # SQLite prepara o conjunto dos executados uma vez, usando o índice por status.
 EXECUTED_ORDER_PREDICATE="""COALESCE(TRIM(s.execution_order) IN (
@@ -961,6 +966,105 @@ def emergency_calendar(start,end):
   'source_title':title,'source_url':f'https://docs.google.com/spreadsheets/d/{EMERGENCY_SPREADSHEET_ID}/edit?gid={EMERGENCY_SHEET_GID}',
   'last_date':last_date}
 
+def measurement_values(section):
+ ranges={
+  'production':("'PRODUÇÃO'!A:N","'BASE.PRODUCAO'!A:C"),
+  'budget':("'CAD.OPEX'!A:D","'CAD.CAPEX'!A:D","'CAD.OBRAS'!A:D"),
+ }[section]
+ with _measurement_lock:
+  cached=_measurement_cache.get(section)
+  if cached and time.monotonic()<cached[0]:
+   return cached[1]
+  if not GOOGLE_SERVICE_ACCOUNT_FILE.is_file():
+   raise ValueError('Credencial do Google Sheets ausente no servidor.')
+  try:
+   import requests
+   from google.auth.transport.requests import Request
+   from google.oauth2 import service_account
+   credentials=service_account.Credentials.from_service_account_file(str(GOOGLE_SERVICE_ACCOUNT_FILE),
+    scopes=['https://www.googleapis.com/auth/spreadsheets.readonly'])
+   credentials.refresh(Request())
+   response=requests.get(f'https://sheets.googleapis.com/v4/spreadsheets/{MEASUREMENT_SPREADSHEET_ID}/values:batchGet',
+    headers={'Authorization':f'Bearer {credentials.token}'},
+    params={'ranges':ranges,'valueRenderOption':'UNFORMATTED_VALUE'},timeout=(8,20))
+   response.raise_for_status()
+   values=[item.get('values',[]) for item in response.json()['valueRanges']]
+   if len(values)!=len(ranges): raise ValueError('Resposta da planilha incompleta.')
+  except Exception as error:
+   raise ValueError('Não foi possível ler a planilha de medição.') from error
+  _measurement_cache[section]=(time.monotonic()+90,values)
+  return values
+
+def measurement_decimal(value):
+ if type(value) in (int,float):
+  amount=Decimal(str(value))
+  return amount if amount.is_finite() else None
+ text=str(value or '').replace('R$','').strip()
+ if not re.fullmatch(r'-?\d+(?:\.\d{3})*(?:,\d+)?',text): return None
+ return Decimal(text.replace('.','').replace(',','.'))
+
+def measurement_production(period=None):
+ goals,entries=measurement_values('production')
+ if not goals or not entries or service_price_key(goals[0][0]) not in ('EQUPE','EQUIPE') or entries[0][:3]!=['EQUIPE','DATA','VALOR']:
+  raise ValueError('Estrutura da aba de produção mudou.')
+ if period is None:
+  first=program_sheet_date(goals[1][2])
+  last=program_sheet_date(goals[1][3])
+  if not first or not last: raise ValueError('Período da produção indisponível.')
+  period=(datetime.date.fromisoformat(first),datetime.date.fromisoformat(last))
+ start,end=period
+ first,last=start.isoformat(),end.isoformat()
+ monthly_targets={}
+ teams=list(dict.fromkeys(str(row[0]).strip() for row in goals[1:] if row and str(row[0]).strip()))
+ for row in goals[1:]:
+  if len(row)<12 or not str(row[11]).strip(): continue
+  target=measurement_decimal(row[10])
+  if target is not None: monthly_targets.setdefault(str(row[11]).strip(),target)
+ totals={}
+ counts={}
+ for row in entries[1:]:
+  if len(row)<3 or not str(row[0]).strip(): continue
+  day=program_sheet_date(row[1])
+  value=measurement_decimal(row[2])
+  if day and first<=day<=last and value is not None:
+   team=str(row[0]).strip()
+   totals[team]=totals.get(team,Decimal(0))+value
+   counts[team]=counts.get(team,0)+1
+ days=(end-start).days+1
+ denominator=monthrange(start.year,start.month)[1]
+ result=[]
+ for team in dict.fromkeys([*teams,*monthly_targets,*sorted(totals)]):
+  goal=monthly_targets.get(team)
+  period_goal=goal*days/denominator if goal is not None else None
+  produced=totals.get(team,Decimal(0))
+  result.append({'team':team,'entries':counts.get(team,0),'produced_cents':service_price_cents(produced),
+   'monthly_goal_cents':service_price_cents(goal) if goal is not None else None,
+   'period_goal_cents':service_price_cents(period_goal) if period_goal is not None else None,
+   'monthly_ratio':float(produced/goal) if goal else None,
+   'period_ratio':float(produced/period_goal) if period_goal else None})
+ return {'start':first,'end':last,'teams':result,'source_url':
+  f'https://docs.google.com/spreadsheets/d/{MEASUREMENT_SPREADSHEET_ID}/edit?gid={MEASUREMENT_PRODUCTION_GID}'}
+
+def measurement_budget_items():
+ catalogs=measurement_values('budget')
+ items=[]
+ for category,rows in zip(('OPEX','CAPEX','OBRAS'),catalogs):
+  if not rows or rows[0][:4]!=['TIPO','SERVIÇOS','VALORES','UNIDADE']:
+   raise ValueError('Estrutura do catálogo de orçamento mudou.')
+  seen=set()
+  for index,row in enumerate(rows[1:],2):
+   if len(row)<4 or not str(row[1]).strip(): continue
+   name=str(row[1]).strip()
+   unit=str(row[3] or 'UN').strip().upper()
+   value=measurement_decimal(row[2])
+   if value is None or value<0: continue
+   cents=service_price_cents(value)
+   key=(service_price_key(name),unit,cents)
+   if key in seen: continue
+   seen.add(key)
+   items.append({'id':f'{category}-{index}','type':category,'name':name,'unit':unit,'unit_cents':cents})
+ return sorted(items,key=lambda item:(item['type'],service_price_key(item['name']),item['unit'],item['unit_cents']))
+
 def build_google_preview(c, rows):
  results=[]; seen=set(); counts={'new_count':0,'changed_count':0,'same_count':0,'invalid_count':0,'duplicate_count':0}
  for idx,data_in in enumerate(rows,2):
@@ -1400,6 +1504,22 @@ class Handler(BaseHTTPRequestHandler):
    return send(self,200,{'setup_required':count==0})
   if not self._authorize(): return
   if path=='/api/auth/me': return send(self,200,{'user':self.user})
+  if path in ('/api/measurement/production','/api/measurement/budget'):
+   period=None
+   if path.endswith('/production') and ('start' in q or 'end' in q):
+    try:
+     start=datetime.date.fromisoformat(q['start'][0])
+     end=datetime.date.fromisoformat(q['end'][0])
+     if end<start: raise ValueError()
+     period=(start,end)
+    except (KeyError,ValueError):
+     return send(self,400,{'error':'Selecione um período de produção válido.'})
+   try:
+    result=measurement_production(period) if path.endswith('/production') else {'items':measurement_budget_items()}
+   except ValueError as error:
+    LOGGER.warning('Falha ao ler dados de medição: %s',error)
+    return send(self,502,{'error':'Não foi possível carregar os dados da planilha de medição. Tente novamente.'})
+   return send(self,200,result,compress=True)
   if path=='/api/emergency-calendar':
    try:
     start,end=siprog_week(q.get('start',[None])[0],q.get('end',[None])[0])

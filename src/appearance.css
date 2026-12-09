@@ -800,3 +800,30 @@ input::placeholder, textarea::placeholder { color: var(--muted); opacity: 1; }
 .values-result dt { color: var(--muted); font-size: 12px; }
 .values-result dd { margin: 2px 0 0; }
 @media (max-width: 680px) { .service-values { grid-template-columns: minmax(0, 1fr); } }
+
+.measurement-panel { display: grid; gap: 13px; }
+.measurement-toolbar { display: flex; flex-wrap: wrap; align-items: end; gap: 10px; }
+.measurement-toolbar label { display: grid; gap: 5px; min-width: 0; font-size: 12px; color: var(--muted); }
+.measurement-toolbar :is(input:not([type="search"]), select), .measurement-quantity {
+  border: 1px solid var(--border); border-radius: var(--radius-control); background: var(--surface); color: var(--text); padding: 8px 9px;
+}
+.measurement-toolbar > button, .measurement-panel td > button {
+  display: inline-flex; align-items: center; gap: 5px; padding: 7px 9px; background: var(--surface);
+  border: 1px solid var(--border); border-radius: var(--radius-control); cursor: pointer;
+}
+.measurement-toolbar button:disabled,.measurement-panel .confirmrow button:disabled { opacity: .5; cursor: not-allowed; }
+.measurement-period { margin: 0; gap: 10px; }
+.measurement-period a { display: inline-flex; align-items: center; gap: 5px; }
+.measurement-panel .tablewrap table { font-size: 12px; font-variant-numeric: tabular-nums; }
+.measurement-panel .tablewrap th[scope="row"] { background: var(--surface); }
+.measurement-panel .weekly-report-metrics { margin-top: 0; }
+.measurement-teams { margin: 0; min-width: 0; border: 1px solid var(--border); border-radius: var(--radius-control); }
+.measurement-teams legend { padding-inline: 5px; font-size: 12px; font-weight: 650; }
+.measurement-teams > div { display: flex; flex-wrap: wrap; gap: 6px 14px; }
+.measurement-teams label,.budget-line-teams label { display: flex; align-items: center; gap: 4px; font-size: 12px; }
+.budget-line-teams { display: grid; gap: 4px; margin-top: 5px; }
+.measurement-service-picker label:nth-child(2) { flex: 1 1 290px; }
+.measurement-service-picker select { min-width: 0; max-width: 100%; }
+.measurement-service-picker .search { width: min(100%,280px); }
+.measurement-quantity { width: 82px; }
+.measurement-panel .confirmrow { margin-top: 0; }
