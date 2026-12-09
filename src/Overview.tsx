@@ -42,23 +42,31 @@ function dateKey(value: Date) {
 }
 
 const transitionDate = '2027-01-04';
-const transitionTime = Date.parse(transitionDate);
-const transitionClock = new Intl.DateTimeFormat('en-US', {
-  timeZone: 'America/Sao_Paulo', year: 'numeric', month: '2-digit', day: '2-digit',
-});
-const transitionDateLabel = new Intl.DateTimeFormat('pt-BR', { dateStyle: 'long', timeZone: 'UTC' }).format(transitionTime);
+const transitionTime = Date.parse(transitionDate + 'T00:00:00-03:00');
+const transitionDayEnd = Date.parse('2027-01-05T00:00:00-03:00');
 
-function daysToTransition(now: Date = new Date()) {
-  const parts = Object.fromEntries(transitionClock.formatToParts(now).map(({ type, value }) => [type, value]));
-  const localDay = Date.UTC(Number(parts.year), Number(parts.month) - 1, Number(parts.day));
-  return (transitionTime - localDay) / 86_400_000;
+function transitionRemaining(now: number) {
+  if (now >= transitionDayEnd) return null;
+  const seconds = Math.max(0, Math.ceil((transitionTime - now) / 1000));
+  return {
+    days: Math.floor(seconds / 86_400),
+    hours: Math.floor(seconds / 3_600) % 24,
+    minutes: Math.floor(seconds / 60) % 60,
+    seconds: seconds % 60,
+    today: now >= transitionTime,
+  };
 }
 
-function TransitionCountdown() {
-  const [days, setDays] = useState(daysToTransition);
+export function TransitionCountdown() {
+  const [now, setNow] = useState(Date.now);
   useEffect(() => {
-    const update = () => setDays(daysToTransition());
-    const timer = window.setInterval(update, 30_000);
+    if (Date.now() >= transitionDayEnd) return;
+    const update = () => {
+      const current = Date.now();
+      setNow(current);
+      if (current >= transitionDayEnd) window.clearInterval(timer);
+    };
+    const timer = window.setInterval(update, 1_000);
     window.addEventListener('focus', update);
     return () => {
       window.clearInterval(timer);
@@ -66,15 +74,18 @@ function TransitionCountdown() {
     };
   }, []);
 
-  if (days < 0) return null;
-  return <section className="overview-card overview-countdown" aria-labelledby="transition-title">
-    <span className="overview-icon" data-tone="blue"><CalendarDays size={20} aria-hidden="true"/></span>
-    <div>
-      <h2 id="transition-title">Virada para o sistema</h2>
-      <time dateTime={transitionDate}>{transitionDateLabel}</time>
-    </div>
-    <strong aria-live="polite">{days===0?'É hoje':days===1?'Falta 1 dia':'Faltam '+number.format(days)+' dias'}</strong>
-  </section>;
+  const remaining = transitionRemaining(now);
+  if (!remaining) return null;
+  const { days, hours, minutes, seconds, today } = remaining;
+  const pad = (value: number) => String(value).padStart(2, '0');
+  const timeLabel = days + ' dias, ' + hours + ' horas, ' + minutes + ' minutos e ' + seconds + ' segundos';
+  return <p className="overview-countdown" title="Virada em 4 de janeiro de 2027, à meia-noite no horário de Brasília">
+    <span>Virada <time dateTime={transitionDate}>04/01</time></span>
+    <span aria-hidden="true">·</span>
+    <span role="timer" aria-label={today ? 'A virada é hoje' : timeLabel}>
+      <span aria-hidden="true">{today ? 'É hoje' : days + 'd ' + pad(hours) + 'h ' + pad(minutes) + 'm ' + pad(seconds) + 's'}</span>
+    </span>
+  </p>;
 }
 
 export default function Overview({ onOpenCalendar }: { onOpenCalendar: (date: string) => void }) {
@@ -111,12 +122,9 @@ export default function Overview({ onOpenCalendar }: { onOpenCalendar: (date: st
   }
 
   if (!data) {
-    return <div className="overview">
-      <TransitionCountdown/>
-      <div className="overview-message panel" role="status">
-        {error || 'Carregando Visão Geral…'}
-        {error && <button type="button" onClick={() => setRetry(value => value + 1)}>Tentar novamente</button>}
-      </div>
+    return <div className="overview overview-message panel" role="status">
+      {error || 'Carregando Visão Geral…'}
+      {error && <button type="button" onClick={() => setRetry(value => value + 1)}>Tentar novamente</button>}
     </div>;
   }
 
@@ -131,7 +139,6 @@ export default function Overview({ onOpenCalendar }: { onOpenCalendar: (date: st
   const last = data.days[data.days.length - 1].date;
 
   return <div className="overview">
-    <TransitionCountdown/>
     {error && <div className="notice" role="status">{error}<button type="button" onClick={() => setRetry(value => value + 1)}>Tentar novamente</button></div>}
     <section className="overview-metrics" aria-label="Indicadores da programação">
       {metrics.map(({ label, value, detail, icon: Icon, tone }) => <div className="overview-card overview-metric" key={label}>

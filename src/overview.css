@@ -139,18 +139,11 @@
 
 .overview-countdown {
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 9px 12px;
-  border-inline-start: 3px solid var(--accent-text);
-}
-.overview-countdown h2 { margin: 0 0 3px; font-size: 14px; }
-.overview-countdown time { color: var(--muted); font-size: 12px; }
-.overview-countdown strong {
-  margin-inline-start: auto;
-  padding: 6px 10px;
-  border-radius: var(--radius-control);
-  background: var(--info-bg);
-  color: var(--info-text);
-  font-size: 15px;
+  align-items: baseline;
+  gap: 6px;
+  margin: 4px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }

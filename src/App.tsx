@@ -5,7 +5,7 @@ import {readWorkbook,ImportedRow} from './importWorkbook';
 import * as XLSX from 'xlsx';
 import { goalPercent, goalStatus } from './teamGoals';
 import WeeklyReports from './WeeklyReports';
-import Overview from './Overview';
+import Overview, { TransitionCountdown } from './Overview';
 import EmergencyCalendar from './EmergencyCalendar';
 import ServiceValues from './ServiceValues';
 import { DAYS, br, iso, isoWeekInfo, monday, todayISO } from './calendarDates';
@@ -1214,7 +1214,7 @@ setProgramConflict(false);setModalDirty(false);setEditing(p);setOs(p.execution_o
    </div>
   </div>
  </aside>
- <main><header className="page-header"><div className="page-heading"><h1>{section==='Elisandro'?'SIPROG':section==='Demandas Extras'?'Demandas extras':section}</h1>{section==='Demandas Extras'&&<p className="page-subtitle">Registre ocorrências emergenciais. Os campos podem ser completados ou corrigidos depois do lançamento.</p>}{section==='Indisponibilidades'&&<p className="page-subtitle">Cadastre folgas, feriados, férias, afastamentos e outras indisponibilidades. Um mesmo lançamento pode abranger várias equipes.</p>}</div><div className="header-controls">
+ <main><header className="page-header"><div className="page-heading"><h1>{section==='Elisandro'?'SIPROG':section==='Demandas Extras'?'Demandas extras':section}</h1>{section==='Visão Geral'&&<TransitionCountdown/>}{section==='Demandas Extras'&&<p className="page-subtitle">Registre ocorrências emergenciais. Os campos podem ser completados ou corrigidos depois do lançamento.</p>}{section==='Indisponibilidades'&&<p className="page-subtitle">Cadastre folgas, feriados, férias, afastamentos e outras indisponibilidades. Um mesmo lançamento pode abranger várias equipes.</p>}</div><div className="header-controls">
    {themeControl}
    {['Cadastro de serviços','Demandas Extras','Indisponibilidades','Elisandro'].includes(section)&&
     <label className="appearance-control">Densidade
