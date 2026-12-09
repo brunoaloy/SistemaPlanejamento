@@ -116,7 +116,7 @@ def init_db():
   CREATE TABLE IF NOT EXISTS extra_demand_cities(id INTEGER PRIMARY KEY AUTOINCREMENT,name TEXT NOT NULL UNIQUE);
   CREATE TABLE IF NOT EXISTS extra_demands(
    id INTEGER PRIMARY KEY AUTOINCREMENT, locality TEXT NOT NULL DEFAULT '', occurrence TEXT NOT NULL DEFAULT '',
-   nds TEXT NOT NULL DEFAULT '', team_code TEXT NOT NULL DEFAULT '', completion_date TEXT NOT NULL DEFAULT '',
+   nds TEXT NOT NULL DEFAULT '', team_code TEXT NOT NULL DEFAULT '', scheduled_date TEXT NOT NULL DEFAULT '', completion_date TEXT NOT NULL DEFAULT '',
    execution_order TEXT NOT NULL DEFAULT '', al TEXT NOT NULL DEFAULT '', component_no TEXT NOT NULL DEFAULT '',
    busbar TEXT NOT NULL DEFAULT '', anomaly_description TEXT NOT NULL DEFAULT '', defect_qty TEXT NOT NULL DEFAULT '',
    si TEXT NOT NULL DEFAULT '', reason_observation TEXT NOT NULL DEFAULT 'ACIONAMENTO EMERGENCIAL',
@@ -154,6 +154,7 @@ def init_db():
   if 'updated_by' not in team_cols: c.execute("ALTER TABLE teams ADD COLUMN updated_by TEXT NOT NULL DEFAULT 'Registro anterior'")
   c.execute('CREATE TABLE IF NOT EXISTS app_settings(key TEXT PRIMARY KEY,value TEXT NOT NULL)')
   extra_cols={r['name'] for r in c.execute('PRAGMA table_info(extra_demands)').fetchall()}
+  if 'scheduled_date' not in extra_cols: c.execute("ALTER TABLE extra_demands ADD COLUMN scheduled_date TEXT NOT NULL DEFAULT ''")
   if 'updated_by' not in extra_cols: c.execute("ALTER TABLE extra_demands ADD COLUMN updated_by TEXT NOT NULL DEFAULT 'Registro anterior'")
   c.executescript('''
    CREATE TABLE IF NOT EXISTS app_users(
@@ -1183,6 +1184,13 @@ def programming_batch(p):
   raise InvalidRequest('Informe uma data de programação válida.') from None
  return revisions,date
 
+def validate_extra_schedule(value):
+ if value:
+  try:
+   if datetime.date.fromisoformat(value).isoformat()!=value: raise ValueError()
+  except ValueError:
+   raise InvalidRequest('Data de programação inválida.') from None
+
 class InvalidRequest(ValueError):
  pass
 
@@ -1910,7 +1918,7 @@ class Handler(BaseHTTPRequestHandler):
     items=p.get('items')
     if not isinstance(items,list) or not items:
      return send(self,400,{'error':'Selecione ao menos uma demanda para alterar.'})
-    fields={'team_code','completion_date','status','si'}
+    fields={'team_code','scheduled_date','completion_date','status','si'}
     updates={}
     for item in items:
      if not isinstance(item,dict) or type(item.get('id')) is not int or item['id']<=0 or item['id'] in updates:
@@ -1921,6 +1929,7 @@ class Handler(BaseHTTPRequestHandler):
      changes={key:value.strip() for key,value in changes.items()}
      if 'status' in changes and changes['status'] not in {'Executado','Pendente','Reprogramada','N/A'}:
       return send(self,400,{'error':'Status inválido.'})
+     validate_extra_schedule(changes.get('scheduled_date'))
      if 'completion_date' in changes:
       value=changes['completion_date']
       if value:
@@ -1955,6 +1964,9 @@ class Handler(BaseHTTPRequestHandler):
    if path=='/api/extra-demands':
     fields=['locality','occurrence','nds','team_code','completion_date','execution_order','al','component_no','busbar','anomaly_description','defect_qty','si','reason_observation','status','month']
     data={k:str(p.get(k,'') or '').strip() for k in fields}
+    fields.append('scheduled_date')
+    data['scheduled_date']=str(p.get('scheduled_date','') or '').strip()
+    validate_extra_schedule(data['scheduled_date'])
     allowed_status={'Executado','Pendente','Reprogramada','N/A'}
     if data['status'] not in allowed_status: data['status']='Pendente'
     with database() as c:
@@ -2283,6 +2295,10 @@ class Handler(BaseHTTPRequestHandler):
    try:
     p=self._json(); fields=['locality','occurrence','nds','team_code','completion_date','execution_order','al','component_no','busbar','anomaly_description','defect_qty','si','reason_observation','status','month']
     data={k:str(p.get(k,'') or '').strip() for k in fields}
+    if 'scheduled_date' in p:
+     fields.append('scheduled_date')
+     data['scheduled_date']=str(p['scheduled_date'] or '').strip()
+     validate_extra_schedule(data['scheduled_date'])
     if data['status'] not in {'Executado','Pendente','Reprogramada','N/A'}: return send(self,400,{'error':'Status inválido.'})
     with database() as c:
      actor=require_operator(c); now=datetime.datetime.now().isoformat(timespec='seconds')
