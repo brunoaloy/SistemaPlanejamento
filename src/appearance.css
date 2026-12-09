@@ -659,7 +659,6 @@ input::placeholder, textarea::placeholder { color: var(--muted); opacity: 1; }
 .shell .cadastro-table tr[data-selected="true"] > td:first-child {
   box-shadow: inset 3px 0 0 var(--accent-text);
 }
-.overview-ups :is(th,td) { font-variant-numeric: tabular-nums; }
 
 .siprog-changes { margin-top: 12px; padding: 12px; border: 1px solid var(--border); border-radius: var(--radius-control); background: var(--surface-muted); }
 .siprog-changes-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
@@ -691,8 +690,6 @@ input::placeholder, textarea::placeholder { color: var(--muted); opacity: 1; }
 
 .service-price { display: inline-grid; gap: 2px; font-variant-numeric: tabular-nums; }
 .service-price small { color: var(--muted); font-size: 10px; }
-.overview-ups td > div { display: inline; }
-.overview-ups td small { margin-inline-start: 9px; color: inherit; font-size: 11px; }
 
 .calendar-cell-summary .calendar-value {
   background: var(--surface);

@@ -131,11 +131,15 @@
 }
 
 .overview-ups .tablewrap { overflow-x: auto; }
-.overview-ups table { width: 100%; }
-.overview-ups :is(th, td) { padding: 8px 12px; white-space: nowrap; text-align: right; }
-.overview-ups th[scope="row"], .overview-ups th:first-child { text-align: left; }
+.overview-ups table { width: 100%; border-collapse: separate; border-spacing: 0; font-variant-numeric: tabular-nums; }
+.overview-ups :is(th, td) { padding: 6px 9px; white-space: nowrap; text-align: right; }
+.overview-ups .overview-date-heading { text-align: center; }
+.overview-ups .overview-day-start { border-inline-start: 1px solid var(--border); }
+.overview-ups .overview-team-column { position: sticky; inset-inline-start: 0; z-index: 1; text-align: left; }
+.overview-ups tbody th.overview-team-column { background: var(--surface); }
+.overview-ups .overview-value-cell { font-weight: 600; }
 .overview-ups [data-selected="true"] { background: var(--info-bg); color: var(--info-text); }
-.overview-ups tfoot { border-top: 1px solid var(--border); font-weight: 700; }
+.overview-ups tfoot :is(th, td) { border-top: 1px solid var(--border); font-weight: 700; }
 
 .overview-countdown {
   display: flex;

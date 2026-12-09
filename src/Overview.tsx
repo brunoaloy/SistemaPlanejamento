@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { Fragment, useEffect, useState } from 'react';
 import { ArrowRight, CalendarDays, CheckCircle2, ChevronLeft, ChevronRight, Clock3, ListChecks } from 'lucide-react';
 import './overview.css';
 
@@ -86,6 +86,46 @@ export function TransitionCountdown() {
       <span aria-hidden="true">{today ? 'É hoje' : days + 'd ' + pad(hours) + 'h ' + pad(minutes) + 'm ' + pad(seconds) + 's'}</span>
     </span>
   </p>;
+}
+
+function TeamDayCells({ ups, cents, selected }: { ups:number; cents:number; selected:boolean }) {
+  return <>
+    <td className="overview-day-start" data-selected={selected}>{upsNumber.format(ups)}</td>
+    <td className="overview-value-cell" data-selected={selected}>{brl.format(cents / 100)}</td>
+  </>;
+}
+
+function TeamValuesTable({ data, selectedDay }: { data:OverviewData; selectedDay:string }) {
+  const teamRows = Object.entries(data.ups_by_team);
+  const teamValues = data.price_cents_by_team ?? {};
+  return <div className="tablewrap" role="region" aria-label="Tabela semanal por equipe" tabIndex={0}>
+    <table aria-label="UPS e valor por equipe e dia">
+      <colgroup span={1}/>
+      {data.days.map(day => <colgroup key={day.date} span={2}/>)}
+      <thead>
+        <tr>
+          <th className="overview-team-column" scope="col" rowSpan={2}>Equipe</th>
+          {data.days.map(day => <th key={day.date} className="overview-date-heading overview-day-start"
+            scope="colgroup" colSpan={2} data-selected={day.date === selectedDay}>{shortDay.format(dateOf(day.date))}</th>)}
+        </tr>
+        <tr>{data.days.map(day => <Fragment key={day.date}>
+          <th className="overview-day-start" scope="col" data-selected={day.date === selectedDay}>UPS</th>
+          <th scope="col" data-selected={day.date === selectedDay}>Valor</th>
+        </Fragment>)}</tr>
+      </thead>
+      <tbody>{teamRows.map(([team, totals]) => <tr key={team}>
+        <th className="overview-team-column" scope="row">{team}</th>
+        {data.days.map(day => <TeamDayCells key={day.date} selected={day.date === selectedDay}
+          ups={totals[day.date] ?? 0} cents={teamValues[team]?.[day.date] ?? 0}/>)}
+      </tr>)}</tbody>
+      <tfoot><tr>
+        <th className="overview-team-column" scope="row">Total do dia</th>
+        {data.days.map(day => <TeamDayCells key={day.date} selected={day.date === selectedDay}
+          ups={teamRows.reduce((total, [, values]) => total + (values[day.date] ?? 0), 0)}
+          cents={Object.values(teamValues).reduce((total, values) => total + (values[day.date] ?? 0), 0)}/>)}
+      </tr></tfoot>
+    </table>
+  </div>;
 }
 
 export default function Overview({ onOpenCalendar }: { onOpenCalendar: (date: string) => void }) {
@@ -196,20 +236,7 @@ export default function Overview({ onOpenCalendar }: { onOpenCalendar: (date: st
       <div className="overview-section-head"><h2><CalendarDays size={18} aria-hidden="true"/> UPS e valor por equipe</h2></div>
       <p className="overview-period">{fullDay.format(dateOf(first))} a {fullDay.format(dateOf(last))}</p>
       <p className="overview-period">Valor de referência por programação. Preços por metro e serviços sem correspondência ficam fora da soma{data.excluded_values!==undefined?` (${number.format(data.excluded_values)} na semana)`:''}.</p>
-      <div className="tablewrap">
-        <table>
-          <thead><tr><th scope="col">Equipe</th>{data.days.map(day => <th key={day.date} scope="col" data-selected={day.date === selectedDay}>{shortDay.format(dateOf(day.date))}</th>)}</tr></thead>
-          <tbody>{Object.entries(data.ups_by_team).map(([team, totals]) => <tr key={team}>
-            <th scope="row">{team}</th>
-            {data.days.map(day => <td key={day.date} data-selected={day.date === selectedDay}><div>{upsNumber.format(totals[day.date] ?? 0)} UPS</div>
-              <small>{brl.format((data.price_cents_by_team?.[team]?.[day.date] ?? 0)/100)}</small></td>)}
-          </tr>)}</tbody>
-          <tfoot><tr><th scope="row">Total do dia</th>{data.days.map(day => <td key={day.date} data-selected={day.date === selectedDay}>
-            <div>{upsNumber.format(Object.values(data.ups_by_team).reduce((total, team) => total + (team[day.date] ?? 0), 0))} UPS</div>
-            <small>{brl.format(Object.values(data.price_cents_by_team ?? {}).reduce((total,team)=>total+(team[day.date]??0),0)/100)}</small>
-          </td>)}</tr></tfoot>
-        </table>
-      </div>
+      <TeamValuesTable data={data} selectedDay={selectedDay}/>
     </section>}
   </div>;
 }
