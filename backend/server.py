@@ -11,7 +11,7 @@ from io import BytesIO
 import gzip
 from xml.sax.saxutils import escape
 from zipfile import ZipFile, ZIP_DEFLATED
-import sqlite3, json, datetime, re, unicodedata, uuid
+import sqlite3, json, datetime, re, time, unicodedata, uuid
 
 BASE=Path(__file__).resolve().parent
 DATA_DIR=BASE.parent/'dados'; DATA_DIR.mkdir(exist_ok=True)
@@ -59,6 +59,10 @@ GOOGLE_PREVIEW_TTL=datetime.timedelta(minutes=45)
 LOGGER=logging.getLogger("planejamento")
 _google_previews={}
 _google_previews_lock=threading.Lock()
+_emergency_calendar_lock=threading.Lock()
+_emergency_calendar_cache=None
+EMERGENCY_SPREADSHEET_ID='1QWdVWbsQAYShuAL-Tb9uwNS_IuTprG9MXKMrS-ktQsI'
+EMERGENCY_SHEET_GID=2029186526
 _program_sync_previews={}
 # SQLite prepara o conjunto dos executados uma vez, usando o índice por status.
 EXECUTED_ORDER_PREDICATE="""COALESCE(TRIM(s.execution_order) IN (
@@ -778,7 +782,7 @@ def map_google_sheet_values(values):
   raise ValueError('A aba não possui linhas preenchidas nas colunas mapeadas A:Z.')
  return GOOGLE_SHEET_PUBLIC_HEADERS, rows
 
-def google_sheet_rows(spreadsheet_id, gid):
+def read_google_sheet_values(spreadsheet_id, gid):
  if not GOOGLE_SERVICE_ACCOUNT_FILE.is_file():
   raise ValueError('Credencial não encontrada. Coloque o JSON da Conta de Serviço em secrets\\google_sheets_service_account.json no computador servidor.')
  try:
@@ -848,12 +852,55 @@ def google_sheet_rows(spreadsheet_id, gid):
     for offset in range(expected):
      values.append(page[offset] if offset<len(page) else [])
     start_row=end_row+1
-  mapped_headers, rows=map_google_sheet_values(values)
-  return target, mapped_headers, rows, info.get('client_email','')
+  return target, values, info.get('client_email','')
  except ValueError:
   raise
  except Exception as exc:
   raise ValueError(f'Não foi possível conectar ao Google Sheets: {exc}') from exc
+
+def google_sheet_rows(spreadsheet_id,gid):
+ target,values,email=read_google_sheet_values(spreadsheet_id,gid)
+ headers,rows=map_google_sheet_values(values)
+ return target,headers,rows,email
+
+def emergency_calendar_rows(values):
+ # A aba tem duas colunas OCORRENCIA: o número em C e a descrição em S.
+ columns={
+  0:('note','NOTA'),2:('occurrence','OCORRENCIA'),3:('team','PREFIXO'),6:('circuit','CIRCUITO'),
+  8:('city','CIDADE'),9:('status','STATUS'),10:('date','DATA'),15:('started','INICIO'),
+  16:('expected_end','PREVISAO DE TERMINO'),17:('finished','CONCLUIDA EM CAMPO'),
+  18:('description','OCORRENCIA'),25:('notes','OBS'),
+ }
+ def cell(row,column):
+  value=str(row[column]).strip() if column<len(row) and row[column] is not None else ''
+  return '' if value.startswith(('#REF!','#N/A','#VALUE!','#ERROR!','#DIV/0!','#NAME?','#NUM!','#NULL!')) else value
+ def header(value):
+  return ''.join(c for c in unicodedata.normalize('NFKD',value.upper()) if not unicodedata.combining(c)).rstrip(':').strip()
+ if not values or any(header(cell(values[0],index))!=label for index,(_,label) in columns.items()):
+  raise ValueError('O cabeçalho da aba de acionamentos mudou. Confira as colunas na planilha.')
+ items=[]
+ for line,row in enumerate(values[1:],2):
+  record={key:cell(row,index) for index,(key,_) in columns.items()}
+  date=program_sheet_date(record['date'])
+  if not date or not any(record[key] for key in ('occurrence','note','team','city','description')):
+   continue
+  record.update(line=line,date=date,team=record['team'].upper())
+  items.append(record)
+ return items
+
+def emergency_calendar(start,end):
+ global _emergency_calendar_cache
+ with _emergency_calendar_lock:
+  now=time.monotonic()
+  if _emergency_calendar_cache is None or now>=_emergency_calendar_cache[0]:
+   title,values,_=read_google_sheet_values(EMERGENCY_SPREADSHEET_ID,EMERGENCY_SHEET_GID)
+   items=emergency_calendar_rows(values)
+   last_date=max((item['date'] for item in items),default='')
+   _emergency_calendar_cache=(time.monotonic()+60,title,items,last_date)
+  _,title,items,last_date=_emergency_calendar_cache
+ return {'items':[item for item in items if start<=item['date']<=end],
+  'source_title':title,'source_url':f'https://docs.google.com/spreadsheets/d/{EMERGENCY_SPREADSHEET_ID}/edit?gid={EMERGENCY_SHEET_GID}',
+  'last_date':last_date}
 
 def build_google_preview(c, rows):
  results=[]; seen=set(); counts={'new_count':0,'changed_count':0,'same_count':0,'invalid_count':0,'duplicate_count':0}
@@ -1284,6 +1331,17 @@ class Handler(BaseHTTPRequestHandler):
    return send(self,200,{'setup_required':count==0})
   if not self._authorize(): return
   if path=='/api/auth/me': return send(self,200,{'user':self.user})
+  if path=='/api/emergency-calendar':
+   try:
+    start,end=siprog_week(q.get('start',[None])[0],q.get('end',[None])[0])
+    if datetime.date.fromisoformat(start).weekday()!=0: raise ValueError()
+   except (InvalidRequest,ValueError):
+    return send(self,400,{'error':'Selecione uma semana de segunda a domingo.'})
+   try:
+    return send(self,200,emergency_calendar(start,end),compress=True)
+   except ValueError as error:
+    LOGGER.warning('Falha na leitura da agenda de emergências: %s',error)
+    return send(self,502,{'error':'Não foi possível consultar a aba de acionamentos no Google Sheets. Tente novamente.'})
   if path=='/api/admin/users':
    if not self._require_admin(): return
    with database() as c: rows=c.execute("SELECT id,display_name,username,role,status,created_at,approved_at,is_primary FROM app_users ORDER BY CASE status WHEN 'pending' THEN 0 WHEN 'active' THEN 1 ELSE 2 END,display_name COLLATE NOCASE").fetchall()

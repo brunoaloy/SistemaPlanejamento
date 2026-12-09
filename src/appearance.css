@@ -674,3 +674,21 @@ input::placeholder, textarea::placeholder { color: var(--muted); opacity: 1; }
 .daily-report .daily-count[aria-pressed="true"] { background: var(--info-bg); color: var(--info-text); }
 .daily-detail { margin-block-start: 16px; scroll-margin-block-start: 20px; }
 .daily-detail .tablewrap { max-height: 420px; }
+
+.emergency-calendar .toolbar { flex-wrap: wrap; }
+.emergency-calendar :is(input[type="date"],select) {
+  padding: 7px 9px; border: 1px solid var(--border); border-radius: var(--radius-control);
+  background: var(--surface); color: var(--text);
+}
+.emergency-calendar .toolbar button { display: inline-flex; align-items: center; gap: 6px; }
+.emergency-calendar .calendar .emergency-cell { background: var(--surface); }
+.emergency-status {
+  align-self: flex-start; padding: 2px 5px; border-radius: 4px;
+  color: var(--info-text); background: var(--info-bg); font-size: 10px; font-weight: 700;
+}
+.emergency-status[data-tone="positive"] { color: var(--positive-text); background: var(--positive-bg); }
+.emergency-status[data-tone="warning"] { color: var(--warning-text); background: var(--warning-bg); }
+.emergency-item p,.emergency-item dl { margin: 3px 0; }
+.emergency-item dl { display: flex; flex-wrap: wrap; gap: 6px 16px; }
+.emergency-item dt { color: var(--muted); }
+.emergency-item dd { margin: 0; }

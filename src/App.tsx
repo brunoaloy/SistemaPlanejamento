@@ -6,6 +6,8 @@ import * as XLSX from 'xlsx';
 import { goalPercent, goalStatus } from './teamGoals';
 import WeeklyReports from './WeeklyReports';
 import Overview from './Overview';
+import EmergencyCalendar from './EmergencyCalendar';
+import { DAYS, br, iso, isoWeekInfo, monday, todayISO } from './calendarDates';
 const API='';
 type ThemePreference='system'|'light'|'dark';
 type TableDensity='comfortable'|'compact';
@@ -96,7 +98,6 @@ function databaseColumnClass(header:string){
 }
 const EMPTY_PROGRAMS:Program[]=[];
 const PRIMARY=['RS-OSO-P001M','RS-OSO-P002M','RS-OSO-P005M','RS-OSO-P006M','RS-OSO-V002M','RS-OSO-V003M','RS-OSO-T001M','RS-OSO-T002M','RS-OSO-T003M','RS-OSO-O001M','RS-OSO-O002M','RS-OSO-O003M','RS-OSO-O004M'];
-const DAYS=['Segunda','Terça','Quarta','Quinta','Sexta','Sábado','Domingo'];
 const HIDDEN_BASE_COLUMNS=['Executado','STATUS EXECUÇÃO','TIPO ACESSO','LOCALIZAÇÃO'];
 const HIDDEN_BASE_FILTERS=['NOTA DA ORDEM','PRIO DEF','CLASSE DO ALVO','qtd_def','ROTA','CONJUNTO','DATA INSPEÇÃO','ORDEM DE INSPEÇÃO','STATUS EXECUÇÃO','TIPO ACESSO','OBSERVAÇÕES','LATITUDE DEFEITO','LONGITUDE DEFEITO','Executado'];
 function filterTitle(h:string){return h==='_status'?'Status':h==='Pacote_Mês'?'PACOTE/MÊS':h==='qtd_def'?'QTD_DEF':h}
@@ -142,9 +143,6 @@ function extraNeedsShutdown(demand: ExtraDemand) {
 }
 
 type ExtraDemand={id:number;service_price?:ServicePrice|null;locality:string;occurrence:string;nds:string;team_code:string;scheduled_date:string;completion_date:string;execution_order:string;al:string;component_no:string;busbar:string;anomaly_description:string;defect_qty:string;si:string;reason_observation:string;status:string;month:string;created_by:string;created_at:string;updated_at:string}; type Team={code:string;category:string}; type Unavailability={id:number;group_id:string;start_date:string;end_date:string;team_code:string;type:string;description:string;observation:string;created_by:string;created_at:string}; type Program={id:number;service_price?:ServicePrice|null;revision:number;summary?:boolean;has_program_return?:boolean;shutdown_mode?:ShutdownMode;sequence_no?:number;execution_order:string;origin:string;team_code:string;scheduled_date:string;authorization:string;status:string;reason:string;observation:string;lookup:any;return_history?:any[];program_return_history?:any[]};
-const monday=(d:Date)=>{const x=new Date(d);x.setHours(12,0,0,0);x.setDate(x.getDate()-((x.getDay()+6)%7));return x}; const iso=(d:Date)=>`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
-const todayISO=()=>iso(new Date()); const br=(s:string)=>s?new Date(`${s}T12:00:00`).toLocaleDateString('pt-BR'):'—';
-function isoWeekInfo(date:Date){const d=new Date(Date.UTC(date.getFullYear(),date.getMonth(),date.getDate()));d.setUTCDate(d.getUTCDate()+4-(d.getUTCDay()||7));const year=d.getUTCFullYear();const yearStart=new Date(Date.UTC(year,0,1));const week=Math.ceil((((d.getTime()-yearStart.getTime())/86400000)+1)/7);return {year,week}}
 
 function shareText(p:Program){return [`Equipe: ${p.team_code||''}`,`Ordem de serviço: ${p.execution_order||''}`,`Descrição do serviço: ${p.lookup?.descricao??''}`,`AL: ${p.lookup?.al??''}`,`N° de comp: ${p.lookup?.comp??''}`,`GEO NOVO: ${p.lookup?.geo_novo??''}`,`GEO ANTIGO: ${p.lookup?.geo_antigo??''}`,`SI: ${p.authorization??''}`,`Origem: ${p.origin??''}`].join('\n')}
 async function copyTextCompat(text:string):Promise<boolean>{
@@ -1160,7 +1158,7 @@ setProgramConflict(false);setModalDirty(false);setEditing(p);setOs(p.execution_o
   }catch(error){setNotice(error instanceof Error ? error.message : 'Falha na alteração em massa')}
   finally{setExtraBulkBusy(false)}
  }
- const nav=[['Visão Geral',LayoutDashboard],['Calendário',CalendarDays],['Indisponibilidades',CalendarX],['Demandas Extras',FileSpreadsheet],['Base de dados',Database],['Cadastro de serviços',ClipboardList],['Equipes',Users],['Elisandro',FileSpreadsheet],['Relatórios',FileText]] as const;
+ const nav=[['Visão Geral',LayoutDashboard],['Calendário',CalendarDays],['Agenda de emergências',AlertCircle],['Indisponibilidades',CalendarX],['Demandas Extras',FileSpreadsheet],['Base de dados',Database],['Cadastro de serviços',ClipboardList],['Equipes',Users],['Elisandro',FileSpreadsheet],['Relatórios',FileText]] as const;
  const appNav=currentUser?.role==='admin'?[...nav,['Usuários',Users] as const]:nav;
  const currentDay=todayISO();
  const visiblePrograms=section==='Calendário'?calendarPrograms:programs;
@@ -1232,6 +1230,7 @@ setProgramConflict(false);setModalDirty(false);setEditing(p);setOs(p.execution_o
  {notice&&<div className="notice"><CheckCircle2 size={16}/>{notice}<button onClick={()=>setNotice('')}><X size={15}/></button></div>}
  {section==='Relatórios'&&<WeeklyReports initialWeek={reportStart} revision={reportRevision} onOpenOrder={openProgramById}/> }
  {section==='Visão Geral'&&<Overview onOpenCalendar={day=>{setWeek(monday(new Date(`${day}T12:00:00`)));setSection('Calendário')}}/>}
+ {section==='Agenda de emergências'&&<EmergencyCalendar/>}
  {section==='Calendário'?<><div className="intro"><div><h2>Programação semanal</h2><p>{calendarTeams.length} equipes · {dates.length} dias</p></div></div><div className="toolbar"><div className="week"><button onClick={()=>setWeek(d=>new Date(d.getFullYear(),d.getMonth(),d.getDate()-7,12))}><ChevronLeft/></button><button onClick={()=>setWeek(monday(new Date()))}>Hoje</button><button onClick={()=>setWeek(d=>new Date(d.getFullYear(),d.getMonth(),d.getDate()+7,12))}><ChevronRight/></button><b>Semana {isoWeekInfo(week).week} / {isoWeekInfo(week).year} · {br(iso(dates[0]))} — {br(iso(dates[6]))}</b></div><label className="search"><Search size={16}/><input value={search} onChange={e=>setSearch(e.target.value)} placeholder="Buscar Ordem de Serviço ou equipe"/></label></div><div className="calendar-legend"><span><i aria-hidden="true" className="legend-green"></i> Serviço agendado</span><span><i className="legend-orange"></i> Sem retorno após o dia programado</span><span><i className="legend-white"></i> Sem agendamento</span><span><i className="legend-red"></i> Indisponibilidade</span><span><i className="legend-blue"></i> Demandas extras</span><span><i className="legend-shutdown"></i> Desligamento</span></div><div className="gridwrap calendar-scroll" tabIndex={0} role="region" aria-label="Grade semanal por equipe"><div className="calendar"><div className="corner">EQUIPE</div>{dates.map((d,i)=><div className="dayhead" key={i} aria-current={iso(d)===currentDay?'date':undefined}><b>{DAYS[i]}</b><small>{br(iso(d))}{iso(d)===currentDay&&<span className="calendar-today">Hoje</span>}</small></div>)}{calendarTeams.map(t=><div className="teamrow" key={t}><div className="teamname"><span>{t||'Sem equipe'}</span>
    <small className="calendar-team-goal" title={goalWorkdays&&calendarGoals[t]!==undefined?`Meta de referência em ${goalWorkdays} dias trabalhados: ${brlPrice.format(calendarGoals[t]*goalWorkdays/100)}`:undefined}>{calendarGoals[t]!==undefined?`Meta ${brlPrice.format(calendarGoals[t]/100)}`:'Sem meta'}</small>
   </div>{dates.map((d,i)=>{const day=iso(d);const items=visible.filter(p=>p.team_code===t&&p.scheduled_date===day).sort((a,b)=>(a.sequence_no||999999)-(b.sequence_no||999999));const dayPrograms=calendarPrograms.filter(p=>p.team_code===t&&p.scheduled_date===day);const overdue=day<currentDay&&dayPrograms.some(p=>!p.program_return_history?.length);const unavailable=unavailabilities.filter(u=>u.team_code===t&&u.start_date<=day&&u.end_date>=day);const extras=extraCalendarDays.get(t)?.get(day)??[];const dayTotal=calendarServiceTotal(dayPrograms);const target=calendarGoals[t];const progress=calendarExecutionGoal(target,dayTotal);const shutdowns=dayPrograms.filter(programNeedsShutdown).length+extras.filter(extraNeedsShutdown).length;return <div data-today={day===currentDay||undefined} className={`cell${unavailable.length?' cell-unavailable':extras.length?' cell-extra':dayPrograms.length?(overdue?' cell-overdue':' cell-scheduled'):''}${shutdowns?' cell-shutdown':''}`} key={i}>{(shutdowns>0||unavailable.length>0||extras.length>0||dayPrograms.length>0)&&
@@ -1276,7 +1275,7 @@ setProgramConflict(false);setModalDirty(false);setEditing(p);setOs(p.execution_o
  {section==='Equipes'?<section className="panel"><div className="panelhead"><div><h2>Equipes</h2><p>As 12 primárias são fixas no calendário. Equipes de retorno não alteram suas linhas.</p></div><button onClick={addTeam}><Plus size={16}/> Adicionar retorno</button></div><div className="tablewrap"><table><thead><tr><th>Equipe</th><th>Categoria</th><th>Calendário</th></tr></thead><tbody>{teams.map(t=><tr key={t.code}><td>{t.code}</td><td>{t.category}</td><td>{t.category==='primaria'?'Sim':'Não'}</td></tr>)}</tbody></table></div></section>:null}
  {section==='Usuários'&&currentUser.role==='admin'?<UserAdminPanel onNotice={setNotice}/>:null}
  {section==='Configurações'?<AccountSettings user={currentUser} onLogout={logout} onNotice={setNotice}/>:null}
- {!['Visão Geral','Calendário','Indisponibilidades','Demandas Extras','Cadastro de serviços','Base de dados','Serviços Executados','Ordens excluídas','Equipes','Configurações','Elisandro','Usuários','Relatórios'].includes(section)?<section className="panel empty"><Settings/><b>{section}</b><span>Área prevista para etapa futura.</span></section>:null}
+ {!['Visão Geral','Calendário','Agenda de emergências','Indisponibilidades','Demandas Extras','Cadastro de serviços','Base de dados','Serviços Executados','Ordens excluídas','Equipes','Configurações','Elisandro','Usuários','Relatórios'].includes(section)?<section className="panel empty"><Settings/><b>{section}</b><span>Área prevista para etapa futura.</span></section>:null}
  <footer>
   <div>© 2026 Sistema de Planejamento V1.1.44. Todos os direitos reservados.</div>
   <div>Desenvolvido por Gilmar Armichi e Bruno Aloy.</div>
