@@ -11,7 +11,7 @@ from io import BytesIO
 import gzip
 from xml.sax.saxutils import escape
 from zipfile import ZipFile, ZIP_DEFLATED
-import sqlite3, json, datetime, re, time, unicodedata, uuid
+import sqlite3, json, datetime, re, sys, time, unicodedata, uuid
 
 BASE=Path(__file__).resolve().parent
 DATA_DIR=BASE.parent/'dados'; DATA_DIR.mkdir(exist_ok=True)
@@ -84,7 +84,10 @@ CALENDAR_TEAMS=tuple(dict.fromkeys([*PRIMARY_TEAMS,*TEAM_DAILY_GOALS]))
 SPECIAL_TEAMS=['Viabilizador','Emergencial']
 
 def connect():
- c=sqlite3.connect(DB); c.row_factory=sqlite3.Row; c.execute('PRAGMA foreign_keys=ON'); c.execute('PRAGMA journal_mode=WAL'); return c
+ c=sqlite3.connect(DB)
+ c.row_factory=sqlite3.Row
+ c.execute('PRAGMA foreign_keys=ON')
+ return c
 
 @contextmanager
 def database():
@@ -94,6 +97,7 @@ def database():
 
 def init_db():
  with database() as c:
+  c.execute('PRAGMA journal_mode=WAL')
   c.executescript('''
   CREATE TABLE IF NOT EXISTS service_price_catalog(
    description_key TEXT PRIMARY KEY,description TEXT NOT NULL,amount TEXT NOT NULL,unit TEXT NOT NULL,
@@ -469,6 +473,58 @@ def latest_service_payloads(c,orders):
    JOIN services AS service ON service.id=latest.latest_id""",batch)
   result.update((row['order_key'],payload(row)) for row in rows)
  return result
+
+PROGRAM_LIST_ORDER="p.scheduled_date,p.team_code,CASE WHEN p.sequence_no=0 THEN 999999 ELSE p.sequence_no END,p.updated_at DESC,p.id"
+PROGRAM_PENDING="(TRIM(p.scheduled_date)='' OR TRIM(p.team_code)='')"
+
+def program_summaries(c,rows):
+ sources=latest_service_payloads(c,(row['execution_order'] for row in rows))
+ prices=service_prices(c)
+ result=[]
+ for row in rows:
+  source=sources.get(row['execution_order'])
+  lookup=program_lookup_fields(source) if source is not None else None
+  result.append({**dict(row),'lookup':lookup,'summary':True,
+   'service_price':price_for(prices,lookup.get('descricao')) if lookup else None})
+ return result
+
+def page_bounds(q,default=100):
+ try: return max(10,min(250,int(q.get('limit',[default])[0]))),max(0,int(q.get('offset',[0])[0]))
+ except ValueError: return default,0
+
+def program_list_page(c,q):
+ limit,offset=page_bounds(q,25)
+ term=q.get('q',[''])[0].lower()
+ filters=json.loads(q.get('filters',['{}'])[0])
+ if not isinstance(filters,dict): raise ValueError()
+ clauses=[]; params=[]
+ for column in ('team_code','scheduled_date','status','origin'):
+  values=filters.get(column,[])
+  if not isinstance(values,list) or any(not isinstance(x,str) for x in values): raise ValueError()
+  if values:
+   clauses.append(f'p.{column} IN (SELECT value FROM json_each(?))')
+   params.append(json.dumps(['' if v=='__blank__' and column in ('scheduled_date','status') else v for v in values]))
+ joins=''
+ if term:
+  def matches(execution_order,team,source_payload):
+   lead=' '.join((execution_order,team)).lower()
+   if term in lead: return True
+   source=payload({'source_payload':source_payload})
+   return term in ' '.join((lead,str(source.get('DESCRIÇÃO DA AÇÃO P/ DEF') or ''),str(source.get('GEO NOVO') or ''))).lower()
+  c.create_function('matches_program_search',3,matches)
+  # O + remove a afinidade do valor externo, para o SQLite usar o índice de TRIM.
+  joins='LEFT JOIN services s ON s.id=(SELECT MAX(s2.id) FROM services s2 WHERE TRIM(s2.execution_order)=+p.execution_order)'
+  clauses.append('matches_program_search(p.execution_order,p.team_code,s.source_payload)')
+ where=' WHERE '+' AND '.join(clauses) if clauses else ''
+ ids=[row[0] for row in c.execute(f'SELECT p.id FROM program_services p {joins}{where} ORDER BY {PROGRAM_LIST_ORDER}',params)]
+ offset=min(offset,((max(1,len(ids))-1)//limit)*limit)
+ rows=c.execute('''SELECT p.*, EXISTS(SELECT 1 FROM service_return_history rh
+  WHERE rh.program_service_id=p.id AND rh.execution_order=p.execution_order) AS has_program_return
+  FROM json_each(?) selected JOIN program_services p ON p.id=selected.value ORDER BY selected.key''',
+  (json.dumps(ids[offset:offset+limit]),)).fetchall()
+ options={key:[row[0] for row in c.execute(f"SELECT DISTINCT {key} FROM program_services WHERE {key}<>'' ORDER BY {key}")]
+  for key in ('team_code','scheduled_date','origin')}
+ return {'services':program_summaries(c,rows),'matched_ids':ids,'total':len(ids),'offset':offset,'options':options}
 
 def program_lookup_fields(p):
  return {'al':p.get('AL'),'comp':p.get('Nº COMP INSPEÇÃO'),'geo_antigo':p.get('GEO ANTIGO'),'geo_novo':p.get('GEO NOVO'),'descricao':p.get('DESCRIÇÃO DA AÇÃO P/ DEF'),'texto_adicional_defeito':p.get('TEXTO ADICIONAL DEFEITO'),'observacoes':p.get('OBSERVAÇÕES'),'qtd_defeito':p.get('qtd_def'),'executado_origem':p.get('Executado'),'origem':p.get('ORIGEM')}
@@ -1272,6 +1328,9 @@ class Handler(BaseHTTPRequestHandler):
    raise InvalidRequest('Envie um objeto JSON válido.')
   return data
  def _internal_error(self):
+  if isinstance(sys.exc_info()[1],(BrokenPipeError,ConnectionResetError,ConnectionAbortedError)):
+   LOGGER.debug('Cliente encerrou a conexão em %s %s',self.command,urlparse(self.path).path)
+   return
   LOGGER.exception('Erro interno em %s %s',self.command,urlparse(self.path).path)
   return send(self,500,{'error':'Erro interno no servidor. Tente novamente ou avise o administrador.'})
  def _cookie_token(self):
@@ -1287,14 +1346,21 @@ class Handler(BaseHTTPRequestHandler):
   token=self._cookie_token()
   if not token: return None
   token_hash=hashlib.sha256(token.encode()).hexdigest()
-  now=datetime.datetime.now(datetime.timezone.utc).isoformat(timespec='seconds')
+  current=datetime.datetime.now(datetime.timezone.utc)
+  now=current.isoformat(timespec='seconds')
+  cutoff=(current-datetime.timedelta(minutes=1)).isoformat(timespec='seconds')
   with database() as c:
-   row=c.execute('''SELECT u.id,u.display_name,u.username,u.role,u.status,s.token_hash,s.expires_at
+   row=c.execute('''SELECT u.id,u.display_name,u.username,u.role,u.status,s.expires_at,s.last_seen_at
     FROM app_sessions s JOIN app_users u ON u.id=s.user_id WHERE s.token_hash=?''',(token_hash,)).fetchone()
    if not row: return None
    if row['status']!='active' or row['expires_at']<now:
     c.execute('DELETE FROM app_sessions WHERE token_hash=?',(token_hash,)); return None
-   c.execute('UPDATE app_sessions SET last_seen_at=? WHERE token_hash=?',(now,token_hash))
+   if row['last_seen_at']<=cutoff:
+    c.execute('PRAGMA busy_timeout=0')
+    try:
+     c.execute('UPDATE app_sessions SET last_seen_at=? WHERE token_hash=? AND last_seen_at<=?',(now,token_hash,cutoff))
+    except sqlite3.OperationalError as error:
+     if error.sqlite_errorcode & 0xff not in (sqlite3.SQLITE_BUSY,sqlite3.SQLITE_LOCKED): raise
    user={'id':row['id'],'display_name':row['display_name'],'username':row['username'],'role':row['role']}
    self.session_token_hash=token_hash
    return user
@@ -1433,50 +1499,63 @@ class Handler(BaseHTTPRequestHandler):
      data['_valor_servico']=price_for(prices,data.get('DESCRIÇÃO DA AÇÃO P/ DEF'))
     send(self,200,{'rows':page,'total':total,'offset':offset,'limit':limit,'view':'excluded','diagnostics':{'excluded_orders':total,'returned_rows':len(page)}})
    elif path=='/api/services/data':
-    try: limit=max(10,min(250,int(q.get('limit',['100'])[0]))); offset=max(0,int(q.get('offset',['0'])[0]))
-    except ValueError: limit,offset=100,0
+    limit,offset=page_bounds(q)
     filters=json.loads(q.get('filters',['{}'])[0] or '{}')
+    if not isinstance(filters,dict): return send(self,400,{'error':'Filtros inválidos.'})
     view=q.get('view',['base'])[0]
-    rows=c.execute('SELECT execution_order,source_payload,source_row FROM services ORDER BY batch_id,source_row,id').fetchall()
-    excluded_orders={str(x['execution_order']).strip() for x in c.execute('SELECT execution_order FROM service_base_exclusions').fetchall()}
+    c.execute('BEGIN')
+    c.create_function('normalized_order',1,order_text,deterministic=True)
+    c.create_function('order_trim',1,lambda value:str(value or '').strip(),deterministic=True)
     executed_orders=executed_order_set(c)
+    excluded_count=c.execute("SELECT COUNT(DISTINCT order_trim(execution_order)) FROM service_base_exclusions").fetchone()[0]
     stored_rows=c.execute('SELECT COUNT(*) n FROM services').fetchone()['n']
     stored_orders=c.execute("SELECT COUNT(DISTINCT TRIM(execution_order)) n FROM services WHERE execution_order IS NOT NULL AND TRIM(execution_order)<>''").fetchone()['n']
-    def belongs_to_view(order):
-     is_executed=order in executed_orders
-     return is_executed if view=='executed' else not is_executed
-    visible_source_rows=[r for r in rows if order_text(r['execution_order'] or '') not in excluded_orders and belongs_to_view(order_text(r['execution_order'] or ''))]
-    db_rows=len(visible_source_rows)
-    db_orders=len({order_text(r['execution_order'] or '') for r in visible_source_rows if order_text(r['execution_order'] or '')})
-    candidates=[]
-    for r in rows:
-     data=payload(r); os=order_text(r['execution_order'] or '')
-     if os in excluded_orders or not belongs_to_view(os): continue
-     ok=True
-     for key,value in filters.items():
-      if key=='_status': continue
-      if key=='_search':
-       needle=str(value or '').strip().lower()
-       if needle and needle not in json.dumps(data,ensure_ascii=False,default=str).lower(): ok=False; break
-      else:
-       selected=value if isinstance(value,list) else ([value] if value else [])
-       selected_norm={str(x).strip().lower() for x in selected if str(x).strip()}
-       if selected_norm and str(data.get(key,'') or '').strip().lower() not in selected_norm: ok=False; break
-     if ok: candidates.append((r,data,os))
+    execution='IN' if view=='executed' else 'NOT IN'
+    visible=f'''FROM services s WHERE normalized_order(s.execution_order) NOT IN
+     (SELECT order_trim(execution_order) FROM service_base_exclusions)
+     AND normalized_order(s.execution_order) {execution}
+     (SELECT normalized_order(execution_order) FROM service_returns WHERE status='Executado' AND normalized_order(execution_order)<>'')'''
+    db_rows,db_orders=c.execute(f"SELECT COUNT(*),COUNT(DISTINCT NULLIF(normalized_order(s.execution_order),'')) {visible}").fetchone()
     selected_status=filters.get('_status',[])
     selected_status=selected_status if isinstance(selected_status,list) else ([selected_status] if selected_status else [])
     selected_status_norm={str(x).strip().lower() for x in selected_status if str(x).strip()}
+    needle=str(filters.get('_search','') or '').strip().lower()
+    selections={}
+    for key,value in filters.items():
+     if key in ('_search','_status'): continue
+     selected=value if isinstance(value,list) else ([value] if value else [])
+     wanted={str(x).strip().lower() for x in selected if str(x).strip()}
+     if wanted: selections[key]=wanted
     state_cache={}; return_cache={}; program_cache={}
-    if selected_status_norm and candidates:
-     return_cache,program_cache=current_program_state_maps(c,[x[2] for x in candidates])
-     filtered=[]
-     for item in candidates:
-      r,data,os=item; ret=return_cache.get(os); program=program_cache.get(os)
-      state=ret['status'] if ret else ('Programado' if program and program.get('scheduled_date') else 'Não programado')
-      if state.strip().lower() in selected_status_norm:
-       filtered.append(item); state_cache[os]=state
-     candidates=filtered
-    total=len(candidates); page=candidates[offset:offset+limit]
+    if not needle and not selections and not selected_status_norm:
+     total=db_rows
+     rows=c.execute(f'''SELECT s.source_payload,s.source_row,normalized_order(s.execution_order) AS order_key
+      {visible} ORDER BY s.batch_id,s.source_row,s.id LIMIT ? OFFSET ?''',(limit,min(offset,2**63-1)))
+     page=[(r,payload(r),r['order_key']) for r in rows]
+    else:
+     columns='s.source_payload,' if needle or selections else ''
+     rows=c.execute(f'''SELECT {columns}s.id,s.source_row,normalized_order(s.execution_order) AS order_key
+      {visible} ORDER BY s.batch_id,s.source_row,s.id''')
+     candidates=[]
+     for r in rows:
+      data=payload(r) if columns else None
+      if needle and needle not in json.dumps(data,ensure_ascii=False,default=str).lower(): continue
+      if any(str(data.get(key,'') or '').strip().lower() not in wanted for key,wanted in selections.items()): continue
+      candidates.append((r,data,r['order_key']))
+     if selected_status_norm and candidates:
+      return_cache,program_cache=current_program_state_maps(c,[x[2] for x in candidates])
+      filtered=[]
+      for item in candidates:
+       r,data,os=item; ret=return_cache.get(os); program=program_cache.get(os)
+       state=ret['status'] if ret else ('Programado' if program and program.get('scheduled_date') else 'Não programado')
+       if state.strip().lower() in selected_status_norm:
+        filtered.append(item); state_cache[os]=state
+      candidates=filtered
+     total=len(candidates); page=candidates[offset:offset+limit]
+     if page and not columns:
+      details={row['id']:payload(row) for row in c.execute('''SELECT id,source_payload FROM services
+       WHERE id IN (SELECT value FROM json_each(?))''',(json.dumps([r['id'] for r,_,_ in page]),))}
+      page=[(r,details[r['id']],os) for r,_,os in page]
     if page:
      page_orders=[x[2] for x in page]
      if not return_cache:
@@ -1500,7 +1579,7 @@ class Handler(BaseHTTPRequestHandler):
      sample=c.execute('SELECT source_payload FROM services ORDER BY id DESC LIMIT 1').fetchone()
      headers=[h for h in payload(sample).keys() if not h.startswith('_')] if sample else []
     send(self,200,{'rows':result_rows,'headers':headers,'total':total,'offset':offset,'limit':limit,'view':view,
-     'diagnostics':{'database_rows':db_rows,'database_orders':db_orders,'stored_rows':stored_rows,'stored_orders':stored_orders,'excluded_orders':len(excluded_orders),'executed_orders':len(executed_orders),'view':view,'filtered_rows':total,'returned_rows':len(result_rows)}})
+     'diagnostics':{'database_rows':db_rows,'database_orders':db_orders,'stored_rows':stored_rows,'stored_orders':stored_orders,'excluded_orders':excluded_count,'executed_orders':len(executed_orders),'view':view,'filtered_rows':total,'returned_rows':len(result_rows)}})
    elif path=='/api/services/export':
     filters=json.loads(q.get('filters',['{}'])[0] or '{}')
     view=q.get('view',['base'])[0]
@@ -1537,20 +1616,21 @@ class Handler(BaseHTTPRequestHandler):
     send(self,200,{'rows':matched,'total':len(matched)})
    elif path=='/api/services/return-history':
     os=order_text(q.get('os',[''])[0]); send(self,200,{'history':service_order_audit_history(c,os)})
+   elif path=='/api/program-services/page':
+    try:
+     c.execute('BEGIN')
+     result=program_list_page(c,q)
+    except ValueError:
+     return send(self,400,{'error':'Filtros da programação inválidos.'})
+    return send(self,200,result,compress=True)
    elif path=='/api/program-services':
     term=q.get('q',[''])[0].strip()
     summary=q.get('summary',[''])[0]=='1'
-    columns=('program_services.*,EXISTS(SELECT 1 FROM service_return_history AS rh WHERE rh.program_service_id=program_services.id AND rh.execution_order=program_services.execution_order) AS has_program_return' if summary else '*')
-    rows=c.execute(f"SELECT {columns} FROM program_services WHERE (?='' OR execution_order LIKE '%'||?||'%' OR team_code LIKE '%'||?||'%') ORDER BY scheduled_date,team_code,CASE WHEN sequence_no=0 THEN 999999 ELSE sequence_no END,updated_at DESC",(term,term,term)).fetchall()
+    columns=('p.*,EXISTS(SELECT 1 FROM service_return_history AS rh WHERE rh.program_service_id=p.id AND rh.execution_order=p.execution_order) AS has_program_return' if summary else '*')
+    pending=' AND '+PROGRAM_PENDING if q.get('pending',['0'])[0]=='1' else ''
+    rows=c.execute(f"SELECT {columns} FROM program_services p WHERE (?='' OR p.execution_order LIKE '%'||?||'%' OR p.team_code LIKE '%'||?||'%'){pending} ORDER BY {PROGRAM_LIST_ORDER}",(term,term,term)).fetchall()
     if summary:
-     sources=latest_service_payloads(c,(row['execution_order'] for row in rows))
-     services=[]
-     prices=service_prices(c)
-     for row in rows:
-      source=sources.get(row['execution_order'])
-      lookup=program_lookup_fields(source) if source is not None else None
-      services.append({**dict(row),'lookup':lookup,'summary':True,
-       'service_price':price_for(prices,lookup.get('descricao')) if lookup else None})
+     services=program_summaries(c,rows)
     else:
      services=[out(c,row) for row in rows]
     return send(self,200,{'services':services},compress=summary)
@@ -1803,6 +1883,15 @@ class Handler(BaseHTTPRequestHandler):
     self._clear_session_cookie(); return send(self,200,{'ok':True})
    if not self._authorize(): return
    if path in ('/api/services/exclude','/api/services/restore') and not self._require_admin(): return
+   if path=='/api/program-services/selection':
+    ids=p.get('ids')
+    if not isinstance(ids,list) or not ids or any(type(value) is not int or not 0<value<2**63 for value in ids):
+     return send(self,400,{'error':'Seleção de programações inválida.'})
+    with database() as c:
+     rows=c.execute('''SELECT p.id,p.execution_order,p.scheduled_date,p.revision,p.team_code
+      FROM json_each(?) selected JOIN program_services p ON p.id=selected.value ORDER BY selected.key''',(json.dumps(ids),)).fetchall()
+    if len(rows)!=len(ids): return send(self,409,{'error':'A seleção mudou. Atualize a lista e tente novamente.'})
+    return send(self,200,{'services':[dict(row) for row in rows]},compress=True)
    if path=='/api/auth/change-password':
     current=str(p.get('current_password','')); new=str(p.get('new_password','')); confirm=str(p.get('confirm_password',''))
     if len(new)<12: return send(self,400,{'error':'A nova senha deve ter pelo menos 12 caracteres.'})

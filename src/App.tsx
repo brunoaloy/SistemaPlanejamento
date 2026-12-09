@@ -774,6 +774,12 @@ function PendingSchedule({rows,teams,canSchedule,onOpen,onScheduled,onRefresh}:{
  </section>;
 }
 
+type CadastroPageData={
+ services:Program[];matched_ids:number[];total:number;offset:number;
+ options:{team_code:string[];scheduled_date:string[];origin:string[]};
+};
+type BulkProgramTarget=Pick<Program,'id'|'revision'|'scheduled_date'|'execution_order'|'team_code'>;
+
 export default function App(){
  const [cadastroView,setCadastroView]=useState<'todos'|'pendentes'>('todos');
  const [bulkAuditOpen,setBulkAuditOpen]=useState(false);
@@ -793,9 +799,14 @@ export default function App(){
  const [modalDirty,setModalDirty]=useState(false); const [section,setSection]=useState('Visão Geral'),[week,setWeek]=useState(()=>monday(new Date())),[online,setOnline]=useState(false),[notice,setNotice]=useState(''),[busy,setBusy]=useState(false),[search,setSearch]=useState('');
  const [calendarData,setCalendarData]=useState<{start:string;services:Program[];teams?:string[];dailyGoals?:Record<string,number>;goalWorkdays?:number}>({start:'',services:[]});
  const refreshRequest=useRef<AbortController|null>(null);
- const [programs,setPrograms]=useState<Program[]>([]),[teams,setTeams]=useState<Team[]>([]),[unavailabilities,setUnavailabilities]=useState<Unavailability[]>([]),[extraDemands,setExtraDemands]=useState<ExtraDemand[]>([]),[extraCities,setExtraCities]=useState<string[]>([]),[showAdd,setShowAdd]=useState(false),[editing,setEditing]=useState<Program|null>(null);
+ const [pendingPrograms,setPendingPrograms]=useState<Program[]>([]),[teams,setTeams]=useState<Team[]>([]),[unavailabilities,setUnavailabilities]=useState<Unavailability[]>([]),[extraDemands,setExtraDemands]=useState<ExtraDemand[]>([]),[extraCities,setExtraCities]=useState<string[]>([]),[showAdd,setShowAdd]=useState(false),[editing,setEditing]=useState<Program|null>(null);
  const [cadastroPage,setCadastroPage]=useState(0);
  const [cadastroPageSize,setCadastroPageSize]=useState(25);
+ const [cadastroResult,setCadastroResult]=useState<{key:string;criteria:string;data:CadastroPageData}|null>(null);
+ const [cadastroRevision,setCadastroRevision]=useState(0);
+ const [cadastroLoading,setCadastroLoading]=useState(false);
+ const [cadastroError,setCadastroError]=useState('');
+ const [returnBulkTargets,setReturnBulkTargets]=useState<BulkProgramTarget[]>([]);
  const [operatorName,setOperatorName]=useState(''),[teamFilter,setTeamFilter]=useState<string[]>([]),[dateFilter,setDateFilter]=useState<string[]>([]),[statusFilter,setStatusFilter]=useState<string[]>([]),[originFilter,setOriginFilter]=useState<string[]>([]);
  const [calendarCell,setCalendarCell]=useState<{team:string;date:string}|null>(null); const [calendarOrder,setCalendarOrder]=useState<number[]>([]); const [routePositionDraft,setRoutePositionDraft]=useState<Record<number,string>>({}); const [orderSaving,setOrderSaving]=useState(false); const [copyNotice,setCopyNotice]=useState(''),[manualCopyText,setManualCopyText]=useState('');
  const calendarDialogRef=useRef<HTMLDialogElement>(null);
@@ -817,8 +828,8 @@ export default function App(){
  const [elisandroRows,setElisandroRows]=useState<any[]>([]),[elisandroLoading,setElisandroLoading]=useState(false),[elisandroLoaded,setElisandroLoaded]=useState(false),[elisandroFilters,setElisandroFilters]=useState<Record<string,string[]>>({});
  const reportWeek=isoWeekInfo(week);
  const reportStart=iso(week), reportEnd=iso(dates[6]);
- const refreshScope=useRef({section,reportStart,reportEnd});
- refreshScope.current={section,reportStart,reportEnd};
+ const refreshScope=useRef({section,reportStart,reportEnd,cadastroView});
+ refreshScope.current={section,reportStart,reportEnd,cadastroView};
  const calendarPrograms=calendarData.start===reportStart?calendarData.services:EMPTY_PROGRAMS;
  const extraCalendarDays=useMemo(()=>{
   const days=new Map<string,Map<string,ExtraDemand[]>>();
@@ -917,7 +928,9 @@ export default function App(){
     const range=new URLSearchParams({start:scope.reportStart,end:scope.reportEnd});
     tasks.push(load(`/api/calendar?${range}`,data=>setCalendarData({start:scope.reportStart,services:data.services||[],teams:data.teams,dailyGoals:data.daily_goals,goalWorkdays:data.goal_workdays})));
    }
-   if(scope.section==='Cadastro de serviços')tasks.push(load('/api/program-services?summary=1',data=>setPrograms(data.services||[])));
+   if(scope.section==='Cadastro de serviços'&&scope.cadastroView==='pendentes'){
+    tasks.push(load('/api/program-services?summary=1&pending=1',data=>setPendingPrograms(data.services||[])));
+   }
    if(scope.section==='Calendário'||scope.section==='Indisponibilidades')tasks.push(load('/api/unavailabilities',data=>setUnavailabilities(data.items||[])));
    if(scope.section==='Calendário'||scope.section==='Demandas Extras')tasks.push(load('/api/extra-demands',data=>setExtraDemands(data.items||[])));
    if(scope.section==='Demandas Extras')tasks.push(load('/api/extra-demands/cities',data=>setExtraCities(data.cities||[])));
@@ -925,6 +938,7 @@ export default function App(){
    if(!request.signal.aborted){
     setOnline(true);
     if(scope.section==='Relatórios')setReportRevision(value=>value+1);
+    if(scope.section==='Cadastro de serviços'&&scope.cadastroView==='todos')setCadastroRevision(value=>value+1);
    }
   }catch{
    if(!request.signal.aborted)setOnline(false);
@@ -944,9 +958,9 @@ export default function App(){
   }
   void poll(true);
   return ()=>{stopped=true;window.clearTimeout(timer);refreshRequest.current?.abort();};
- },[authMode,section,calendarScope]);
+ },[authMode,section,calendarScope,cadastroView]);
  async function handleAuthenticated(user:AuthUser){setCurrentUser(user);setOperatorName(user.display_name);setAuthMode('app');setSection('Visão Geral');setNotice(`Bem-vindo, ${user.display_name}.`)}
- async function logout(){try{await fetch(`${API}/api/auth/logout`,{method:'POST'})}finally{setCurrentUser(null);setOperatorName('');setPrograms([]);setCalendarData({start:'',services:[]});setAuthMode('login');setSection('Visão Geral')}}
+ async function logout(){try{await fetch(`${API}/api/auth/logout`,{method:'POST'})}finally{setCurrentUser(null);setOperatorName('');setPendingPrograms([]);setCadastroResult(null);setReturnBulkSelectedIds([]);setReturnBulkTargets([]);setCalendarData({start:'',services:[]});setAuthMode('login');setSection('Visão Geral')}}
  async function lookupOS(){setLookup(null);setLookupMsg('');if(!os.trim())return;try{const r=await fetch(`${API}/api/program-services/lookup?os=${encodeURIComponent(os.trim())}`);const d=await r.json();if(!r.ok)throw Error(d.error);setLookup(d);setLookupMsg(!d.found?'Ordem não encontrada na Base de dados.':d.state==='Já finalizada'?'Já finalizada':d.state==='Já programada'?'Já programada':'Encontrada e disponível. Campos E até J serão preenchidos automaticamente.')}catch(e){setLookupMsg(e instanceof Error?e.message:'Falha na consulta.')}}
  function openNew(){setModalDirty(false);if(!operatorName){setSection('Configurações');setNotice('Configure primeiro o nome do programador.');return}setEditing(null);setOs('');setTeam(PRIMARY[0]);setDate('');setAuth('');setIntervention('');setStatus('');setReason('');setObs('');setLookup(null);setLookupMsg('');setShowAdd(true)}
  async function openProgramById(id:number){
@@ -967,10 +981,10 @@ setProgramConflict(false);setModalDirty(false);setEditing(p);setOs(p.execution_o
  async function saveBulk(){if(!operatorName){setSection('Configurações');setNotice('Configure primeiro o nome do programador.');return}const valid=bulkItems.filter(x=>x.found&&x.eligible);if(!valid.length){setNotice('Não há ordens válidas para lançar.');return}if(!bulkTeam||!bulkDate){setNotice('Selecione a equipe e a data.');return}if(!window.confirm(`Confirmar lançamento de ${valid.length} serviço(s) para ${bulkTeam} em ${br(bulkDate)}? A ordem exibida será preservada.`))return;setBusy(true);try{const d=await submitProgramming(`${API}/api/program-services/bulk`,'POST',{team_code:bulkTeam,scheduled_date:bulkDate,items:valid.map(x=>({execution_order:x.execution_order,authorization:x.authorization?.trim()||'',shutdown_mode:bulkIntervention}))});if(!d)return;setNotice(`${d.created} serviço(s) lançados com sucesso, na sequência definida.`);setBulkOpen(false);setBulkItems([]);setBulkText('');await refresh()}catch(e){setNotice(e instanceof Error?e.message:'Erro no lançamento em massa')}finally{setBusy(false)}}
  async function deleteProgram(p:Program){if(!operatorName){setNotice('Configure o responsável em Configurações antes de excluir.');return}if(!window.confirm(`Excluir definitivamente o cadastro da Ordem de Serviço ${p.execution_order}?\n\nA programação e o histórico deste cadastro serão apagados. A Base de dados original permanecerá intacta. Esta ação não pode ser desfeita.`))return;setBusy(true);try{const r=await fetch(`${API}/api/program-services/${p.id}`,{method:'DELETE'});const d=await r.json();if(!r.ok)throw Error(d.error);setNotice(`Cadastro da Ordem ${p.execution_order} excluído definitivamente. A Base de dados original foi preservada.`);await refresh()}catch(e){setNotice(e instanceof Error?e.message:'Erro ao excluir cadastro')}finally{setBusy(false)}}
  const [programConflict,setProgramConflict]=useState(false);
- const [dateCorrection,setDateCorrection]=useState<{programs:Program[];bulk:boolean}|null>(null);
+ const [dateCorrection,setDateCorrection]=useState<{programs:BulkProgramTarget[];bulk:boolean}|null>(null);
  const [correctedDate,setCorrectedDate]=useState('');
  const [dateCorrectionError,setDateCorrectionError]=useState('');
- function openDateCorrection(programs:Program[],bulk=false){
+ function openDateCorrection(programs:BulkProgramTarget[],bulk=false){
   setDateCorrection({programs,bulk});
   setCorrectedDate(bulk?'':programs[0].scheduled_date);
   setDateCorrectionError('');
@@ -1178,27 +1192,65 @@ setProgramConflict(false);setModalDirty(false);setEditing(p);setOs(p.execution_o
   </button>;
  }
  const currentDay=todayISO();
- const visiblePrograms=section==='Calendário'?calendarPrograms:programs;
  const visible=useMemo(()=>{
   const term=search.toLowerCase();
-  return visiblePrograms.filter(p=>[p.execution_order,p.team_code,p.lookup?.descricao,p.lookup?.geo_novo].join(' ').toLowerCase().includes(term));
- },[visiblePrograms,search]);
- const filteredPrograms=useMemo(()=>visible.filter(p=>
-  (!teamFilter.length||teamFilter.includes(p.team_code))&&
-  (!dateFilter.length||dateFilter.some(v=>v==='__blank__'?!p.scheduled_date:p.scheduled_date===v))&&
-  (!statusFilter.length||statusFilter.some(v=>v==='__blank__'?!p.status:p.status===v))&&
-  (!originFilter.length||originFilter.includes(p.origin))
- ),[visible,teamFilter,dateFilter,statusFilter,originFilter]);
- const cadastroPageCount=Math.max(1,Math.ceil(filteredPrograms.length/cadastroPageSize));
- const currentCadastroPage=Math.min(cadastroPage,cadastroPageCount-1);
- const cadastroStart=currentCadastroPage*cadastroPageSize;
- const cadastroRows=filteredPrograms.slice(cadastroStart,cadastroStart+cadastroPageSize);
- useEffect(()=>{setCadastroPage(0)},[search,teamFilter,dateFilter,statusFilter,originFilter]);
- useEffect(()=>{setCadastroPage(page=>Math.min(page,cadastroPageCount-1))},[cadastroPageCount]);
+  return calendarPrograms.filter(p=>[p.execution_order,p.team_code,p.lookup?.descricao,p.lookup?.geo_novo].join(' ').toLowerCase().includes(term));
+ },[calendarPrograms,search]);
+ const cadastroCriteria=new URLSearchParams({q:search,filters:JSON.stringify({
+  team_code:teamFilter,scheduled_date:dateFilter,status:statusFilter,origin:originFilter,
+ })}).toString();
+ const cadastroQuery=cadastroCriteria+'&limit='+cadastroPageSize+'&offset='+cadastroPage*cadastroPageSize;
+ const cadastroActive=authMode==='app'&&section==='Cadastro de serviços'&&cadastroView==='todos';
+ const cadastroData=cadastroResult?.key===cadastroQuery?cadastroResult.data:null;
+ const matchingCadastroIds=cadastroResult?.criteria===cadastroCriteria?cadastroResult.data.matched_ids:[];
+ const cadastroRows=cadastroData?.services??[];
+ const cadastroTotal=cadastroData?.total??matchingCadastroIds.length;
  const selectedReturns=useMemo(()=>new Set(returnBulkSelectedIds),[returnBulkSelectedIds]);
+ const selectedCadastroIds=matchingCadastroIds.filter(id=>selectedReturns.has(id));
  const returnBulkParsed=parseReturnBulkPaste(returnBulkPaste);
- const returnBulkTargets=filteredPrograms.filter(p=>selectedReturns.has(p.id));
- const uniqueDates:string[]=Array.from(new Set(programs.map(p=>p.scheduled_date).filter((x):x is string=>Boolean(x)))).sort(); const uniqueOrigins:string[]=Array.from(new Set(programs.map(p=>p.origin).filter((x):x is string=>Boolean(x)))).sort(); const uniqueTeams:string[]=Array.from(new Set(programs.map(p=>p.team_code).filter((x):x is string=>Boolean(x)))).sort();
+ const uniqueDates=cadastroResult?.data.options.scheduled_date??[];
+ const uniqueOrigins=cadastroResult?.data.options.origin??[];
+ const uniqueTeams=cadastroResult?.data.options.team_code??[];
+
+ useEffect(()=>{setCadastroPage(0)},[cadastroCriteria]);
+ useEffect(()=>{
+  if(!cadastroActive)return;
+  const request=new AbortController();
+  setCadastroLoading(true);
+  setCadastroError('');
+  const delay=window.setTimeout(async()=>{
+   try{
+    const response=await fetch(API+'/api/program-services/page?'+cadastroQuery,{signal:request.signal});
+    const data:CadastroPageData&{error?:string}=await response.json();
+    if(!response.ok)throw Error(data.error||'Falha ao carregar o Cadastro.');
+    if(request.signal.aborted)return;
+    const actualPage=Math.floor(data.offset/cadastroPageSize);
+    const key=cadastroCriteria+'&limit='+cadastroPageSize+'&offset='+data.offset;
+    setCadastroResult({key,criteria:cadastroCriteria,data});
+    if(actualPage!==cadastroPage)setCadastroPage(actualPage);
+   }catch(error){
+    if(!request.signal.aborted)setCadastroError(error instanceof Error?error.message:'Falha ao carregar o Cadastro.');
+   }finally{
+    if(!request.signal.aborted)setCadastroLoading(false);
+   }
+  },120);
+  return ()=>{window.clearTimeout(delay);request.abort();};
+ },[cadastroActive,cadastroQuery,cadastroCriteria,cadastroPage,cadastroPageSize,cadastroRevision]);
+
+ async function openCadastroBulk(action:'return'|'date'){
+  if(busy||!selectedCadastroIds.length)return;
+  setBusy(true);
+  try{
+   const response=await fetch(API+'/api/program-services/selection',{
+    method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ids:selectedCadastroIds}),
+   });
+   const data=await response.json();
+   if(!response.ok)throw Error(data.error||'Falha ao consultar as programações selecionadas.');
+   if(action==='date')openDateCorrection(data.services,true);
+   else{setReturnBulkTargets(data.services);setReturnBulkPaste('');setReturnBulkOpen(true);}
+  }catch(error){setNotice(error instanceof Error?error.message:'Falha ao preparar a alteração em massa.');}
+  finally{setBusy(false);}
+ }
  if(authMode!=='app'||!currentUser)return <><div className="auth-theme">{themeControl}</div><AuthScreen mode={authMode} setMode={setAuthMode} onAuthenticated={handleAuthenticated}/></>;
  return <div className="shell" data-sidebar={sidebar} data-density={density}>
  <aside className="side" aria-label="Sistema de Planejamento">
@@ -1288,11 +1340,12 @@ setProgramConflict(false);setModalDirty(false);setEditing(p);setOs(p.execution_o
   <button type="button" aria-pressed={cadastroView==='pendentes'} onClick={()=>setCadastroView('pendentes')}>A programar</button>
  </nav>}
  {section==='Cadastro de serviços'&&cadastroView==='pendentes'&&
-  <PendingSchedule rows={programs.filter(row=>!row.scheduled_date.trim()||!row.team_code.trim())} teams={teams} canSchedule={Boolean(operatorName)}
+  <PendingSchedule rows={pendingPrograms} teams={teams} canSchedule={Boolean(operatorName)}
    onOpen={openEdit} onRefresh={refresh} onScheduled={async count=>{setNotice(`${count} ordem(ns) programada(s). Veja os serviços no calendário.`);await refresh();}}/>}
- {section==='Cadastro de serviços'&&cadastroView==='todos'?<section className="panel cadastro-panel"><div className="panelhead cadastro-head">{!operatorName&&<p className="cadastro-account-note">Configure o responsável em Configurações para liberar novos cadastros e alterações.</p>}<label className="search cadastro-search"><Search size={16}/><input value={search} onChange={e=>setSearch(e.target.value)} placeholder="Pesquisar Ordem de Serviço ou equipe"/></label><div className="cadastro-actions"><button type="button" onClick={()=>setBulkAuditOpen(true)}><Clock3 size={16}/> Histórico de alterações</button><button disabled={!operatorName} onClick={()=>{setBulkOpen(true);setBulkIntervention('');setBulkItems([]);setBulkText('')}}><ClipboardList size={16}/> Lançamento em massa</button><button disabled={!operatorName||!returnBulkSelectedIds.length} onClick={()=>{setReturnBulkPaste('');setReturnBulkOpen(true)}}><ClipboardList size={16}/> Retorno em massa ({returnBulkSelectedIds.length})</button><button type="button" disabled={!operatorName||busy||!returnBulkTargets.length} onClick={()=>openDateCorrection(returnBulkTargets,true)}><CalendarDays size={16}/> Trocar data em massa ({returnBulkTargets.length})</button></div></div><div className="filterbar cadastro-filterbar"><b>Filtros</b><SearchableMultiFilter label="Equipe" value={teamFilter} options={uniqueTeams} onChange={setTeamFilter}/><SearchableMultiFilter label="Data" value={dateFilter} options={['__blank__',...uniqueDates]} onChange={setDateFilter}/><SearchableMultiFilter label="Status" value={statusFilter} options={['__blank__','Executado','Não executado','Reprogramar']} onChange={setStatusFilter}/><SearchableMultiFilter label="Origem" value={originFilter} options={uniqueOrigins} onChange={setOriginFilter}/><button onClick={()=>{setSearch('');setTeamFilter([]);setDateFilter([]);setStatusFilter([]);setOriginFilter([]);setReturnBulkSelectedIds([])}}>Limpar filtros</button></div><SpreadsheetCopyArea key={JSON.stringify([currentCadastroPage,cadastroPageSize,search,teamFilter,dateFilter,statusFilter,originFilter])} className="tablewrap cadastro-table excel-copy-area"><table><thead><tr><th className="select-col"><input type="checkbox" aria-label="Selecionar todos os serviços filtrados" title="Selecionar os serviços filtrados de todas as páginas" checked={filteredPrograms.length>0&&filteredPrograms.every(p=>selectedReturns.has(p.id))} onChange={e=>setReturnBulkSelectedIds(e.target.checked?filteredPrograms.map(p=>p.id):[])}/></th>{['A · Origem','B · Equipe','C · Data Programação','D · Ordem Serviço','E · AL','F · Nº Comp','G · GEO ANTIGO','H · GEO NOVO','I · Descrição Anomalia','Valor de referência','J · QTD Defeito','K · SI','L · Programação','M · Status','N · Motivo','O · Observação','Ação'].map(x=><th key={x}>{x}</th>)}</tr></thead><tbody>{cadastroRows.map(p=><tr key={p.id} data-selected={selectedReturns.has(p.id)||undefined}><td onClick={e=>e.stopPropagation()}><input type="checkbox" aria-label={`Selecionar ordem ${p.execution_order}`} checked={selectedReturns.has(p.id)} onChange={e=>setReturnBulkSelectedIds(old=>e.target.checked?[...old,p.id]:old.filter(id=>id!==p.id))}/></td><td>{p.origin}</td><td>{p.team_code||'—'}</td><td>{br(p.scheduled_date)}</td><td><button className="order-detail-link" onClick={e=>{e.stopPropagation();openEdit(p)}} title="Clique para abrir os dados e o histórico desta Ordem de Serviço"><b>{p.execution_order}</b></button></td><td>{p.lookup?.al??'—'}</td><td>{p.lookup?.comp??'—'}</td><td>{p.lookup?.geo_antigo??'—'}</td><td>{p.lookup?.geo_novo??'—'}</td><td>{p.lookup?.descricao??'—'}</td><td><ServicePriceCell price={p.service_price}/></td><td>{p.lookup?.qtd_defeito??'—'}</td><td>{p.authorization||'—'}</td><td>{p.scheduled_date?'Programado':'Não programado'}</td><td>{p.status||'—'}</td><td>{p.reason||'—'}</td><td>{p.observation||'—'}</td><td><button type="button" className="return-btn" disabled={!operatorName||busy} onClick={()=>openDateCorrection([p])}><CalendarDays size={14}/> Trocar data</button><button className="return-btn" disabled={!operatorName} onClick={e=>{e.stopPropagation();openReturnForProgram(p)}}>{p.has_program_return||p.program_return_history?.length||p.status?'Corrigir retorno':'Registrar retorno'}</button><button className="return-btn danger" disabled={!operatorName||busy} title="Excluir cadastro definitivamente" onClick={e=>{e.stopPropagation();deleteProgram(p)}}><Trash2 size={14}/> Excluir</button></td></tr>)}</tbody></table></SpreadsheetCopyArea><RecordsPagination label="Paginação do Cadastro de serviços" page={currentCadastroPage} pageSize={cadastroPageSize} total={filteredPrograms.length}
-  visibleCount={cadastroRows.length} onPage={setCadastroPage} onPageSize={size=>{setCadastroPageSize(size);setCadastroPage(0)}}/>
-  {!filteredPrograms.length&&<p>Nenhum cadastro encontrado com esses filtros.</p>}
+ {section==='Cadastro de serviços'&&cadastroView==='todos'?<section className="panel cadastro-panel"><div className="panelhead cadastro-head">{!operatorName&&<p className="cadastro-account-note">Configure o responsável em Configurações para liberar novos cadastros e alterações.</p>}<label className="search cadastro-search"><Search size={16}/><input value={search} onChange={e=>setSearch(e.target.value)} placeholder="Pesquisar Ordem de Serviço ou equipe"/></label><div className="cadastro-actions"><button type="button" onClick={()=>setBulkAuditOpen(true)}><Clock3 size={16}/> Histórico de alterações</button><button disabled={!operatorName} onClick={()=>{setBulkOpen(true);setBulkIntervention('');setBulkItems([]);setBulkText('')}}><ClipboardList size={16}/> Lançamento em massa</button><button disabled={!operatorName||busy||!selectedCadastroIds.length} onClick={()=>openCadastroBulk('return')}><ClipboardList size={16}/> Retorno em massa ({selectedCadastroIds.length})</button><button type="button" disabled={!operatorName||busy||!selectedCadastroIds.length} onClick={()=>openCadastroBulk('date')}><CalendarDays size={16}/> Trocar data em massa ({selectedCadastroIds.length})</button></div></div><div className="filterbar cadastro-filterbar"><b>Filtros</b><SearchableMultiFilter label="Equipe" value={teamFilter} options={uniqueTeams} onChange={setTeamFilter}/><SearchableMultiFilter label="Data" value={dateFilter} options={['__blank__',...uniqueDates]} onChange={setDateFilter}/><SearchableMultiFilter label="Status" value={statusFilter} options={['__blank__','Executado','Não executado','Reprogramar']} onChange={setStatusFilter}/><SearchableMultiFilter label="Origem" value={originFilter} options={uniqueOrigins} onChange={setOriginFilter}/><button onClick={()=>{setSearch('');setTeamFilter([]);setDateFilter([]);setStatusFilter([]);setOriginFilter([]);setReturnBulkSelectedIds([])}}>Limpar filtros</button></div><SpreadsheetCopyArea key={cadastroQuery} className="tablewrap cadastro-table excel-copy-area"><table><thead><tr><th className="select-col"><input type="checkbox" aria-label="Selecionar todos os serviços filtrados" title="Selecionar os serviços filtrados de todas as páginas" checked={matchingCadastroIds.length>0&&selectedCadastroIds.length===matchingCadastroIds.length} disabled={!matchingCadastroIds.length} onChange={e=>setReturnBulkSelectedIds(e.target.checked?matchingCadastroIds:[])}/></th>{['A · Origem','B · Equipe','C · Data Programação','D · Ordem Serviço','E · AL','F · Nº Comp','G · GEO ANTIGO','H · GEO NOVO','I · Descrição Anomalia','Valor de referência','J · QTD Defeito','K · SI','L · Programação','M · Status','N · Motivo','O · Observação','Ação'].map(x=><th key={x}>{x}</th>)}</tr></thead><tbody>{cadastroRows.map(p=><tr key={p.id} data-selected={selectedReturns.has(p.id)||undefined}><td onClick={e=>e.stopPropagation()}><input type="checkbox" aria-label={`Selecionar ordem ${p.execution_order}`} checked={selectedReturns.has(p.id)} onChange={e=>setReturnBulkSelectedIds(old=>e.target.checked?[...old,p.id]:old.filter(id=>id!==p.id))}/></td><td>{p.origin}</td><td>{p.team_code||'—'}</td><td>{br(p.scheduled_date)}</td><td><button className="order-detail-link" onClick={e=>{e.stopPropagation();openEdit(p)}} title="Clique para abrir os dados e o histórico desta Ordem de Serviço"><b>{p.execution_order}</b></button></td><td>{p.lookup?.al??'—'}</td><td>{p.lookup?.comp??'—'}</td><td>{p.lookup?.geo_antigo??'—'}</td><td>{p.lookup?.geo_novo??'—'}</td><td>{p.lookup?.descricao??'—'}</td><td><ServicePriceCell price={p.service_price}/></td><td>{p.lookup?.qtd_defeito??'—'}</td><td>{p.authorization||'—'}</td><td>{p.scheduled_date?'Programado':'Não programado'}</td><td>{p.status||'—'}</td><td>{p.reason||'—'}</td><td>{p.observation||'—'}</td><td><button type="button" className="return-btn" disabled={!operatorName||busy} onClick={()=>openDateCorrection([p])}><CalendarDays size={14}/> Trocar data</button><button className="return-btn" disabled={!operatorName} onClick={e=>{e.stopPropagation();openReturnForProgram(p)}}>{p.has_program_return||p.program_return_history?.length||p.status?'Corrigir retorno':'Registrar retorno'}</button><button className="return-btn danger" disabled={!operatorName||busy} title="Excluir cadastro definitivamente" onClick={e=>{e.stopPropagation();deleteProgram(p)}}><Trash2 size={14}/> Excluir</button></td></tr>)}</tbody></table></SpreadsheetCopyArea><RecordsPagination label="Paginação do Cadastro de serviços" page={cadastroPage} pageSize={cadastroPageSize} total={cadastroTotal}
+  visibleCount={cadastroRows.length} loading={cadastroLoading} onPage={setCadastroPage} onPageSize={size=>{setCadastroPageSize(size);setCadastroPage(0)}}/>
+  {cadastroError&&<p role="alert">{cadastroError} <button type="button" onClick={()=>setCadastroRevision(value=>value+1)}>Tentar novamente</button></p>}
+  {!cadastroLoading&&cadastroData&&!cadastroTotal&&<p>Nenhum cadastro encontrado com esses filtros.</p>}
   <p>Para ações em massa, as seleções são mantidas ao trocar de página e seguem a ordem da lista filtrada.</p></section>:null}
  {section==='Indisponibilidades'?<section className="panel unavailability-panel"><div className="tablewrap"><table><thead><tr><th>Data Início</th><th>Data Fim</th><th>Equipe(s)</th><th>Tipo</th><th>Descrição</th><th>Observação</th><th>Responsável</th><th>Ação</th></tr></thead><tbody>{unavailabilityWindow.visible.map(group=>{const u=group[0];return <tr key={u.group_id}><td>{br(u.start_date)}</td><td>{br(u.end_date)}</td><td>{group.map(x=>x.team_code).join(', ')}</td><td>{u.type}</td><td>{u.description}</td><td>{u.observation||'—'}</td><td>{u.created_by}</td><td><button className="return-btn danger" disabled={!operatorName||busy} onClick={()=>deleteUnavailability(u.group_id)}><Trash2 size={14}/> Excluir</button></td></tr>})}</tbody></table></div><RecordsPagination label="Paginação das Indisponibilidades" {...unavailabilityWindow.pagination}/><p>{groupedUnavailabilities.length} lançamento(s) · {unavailabilities.length} vínculo(s) de equipe.</p></section>:null}
  {section==='Demandas Extras'?<section className="panel extra-panel"><div className="extra-filters"><label className="search"><Search size={15}/><input value={extraSearch} onChange={e=>setExtraSearch(e.target.value)} placeholder="Pesquisar ocorrência, equipe, ordem, cidade..."/></label><SearchableSelect value={extraLocalityFilter} options={Array.from(new Set(extraDemands.map(x=>x.locality).filter(Boolean))).sort((a,b)=>a.localeCompare(b,'pt-BR'))} onChange={setExtraLocalityFilter} placeholder="Localidade"/><select value={extraTeamFilter} onChange={e=>setExtraTeamFilter(e.target.value)}><option value="">Equipe</option>{PRIMARY.map(x=><option key={x}>{x}</option>)}</select><select value={extraStatusFilter} onChange={e=>setExtraStatusFilter(e.target.value)}><option value="">Status</option>{Array.from(new Set(extraDemands.map(x=>x.status).filter(Boolean))).sort().map(x=><option key={x}>{x}</option>)}</select><select value={extraMonthFilter} onChange={e=>setExtraMonthFilter(e.target.value)}><option value="">Mês</option>{extraMonths.map(x=><option key={x}>{x}</option>)}</select><input aria-label="Data de conclusão" title="Data de conclusão" type="date" value={extraDateFilter} onChange={e=>setExtraDateFilter(e.target.value)}/><button onClick={()=>{setExtraSearch('');setExtraLocalityFilter('');setExtraTeamFilter('');setExtraStatusFilter('');setExtraMonthFilter('');setExtraDateFilter('')}}>Limpar filtros</button></div><div className="extra-toolbar-actions"><button type="button" onClick={()=>setBulkAuditOpen(true)}><Clock3 size={15}/> Histórico de alterações</button><button onClick={exportExtraExcel}><Download size={15}/> Exportar Excel</button><button onClick={()=>{setModalDirty(false);setExtraBulkOpen(true);extraBulkOriginals.current.clear();setExtraBulkRows([]);setExtraSelectedIds([]);setExtraBulkOccurrence('');setExtraBulkTeam('');setExtraBulkDate('');setExtraBulkSchedule('');setExtraBulkStatus('');setExtraBulkSI('')}}><ClipboardList size={15}/> Alteração em massa</button></div><div className="tablewrap"><table><thead><tr><th>Localidade</th><th>Ocorrência</th><th>NDS</th><th>Nome Equipe</th><th>Data de Programação</th><th>Data de Conclusão</th><th>Ordem Serviço</th><th>AL</th><th>Nº Comp</th><th>Barramento</th><th>Descrição Anomalia</th><th>Valor de referência</th><th>Qtd_def</th><th>SI</th><th>Motivo / Observação</th><th>Status</th><th>Mês</th><th>Ação</th></tr></thead><tbody>{extraWindow.visible.map(x=><tr key={x.id}><td>{x.locality||'—'}</td><td>{x.occurrence||'—'}</td><td>{x.nds||'—'}</td><td>{x.team_code||'—'}</td><td>{x.scheduled_date?br(x.scheduled_date):'—'}</td><td>{x.completion_date?br(x.completion_date):'—'}</td><td>{x.execution_order||'—'}</td><td>{x.al||'—'}</td><td>{x.component_no||'—'}</td><td>{x.busbar||'—'}</td><td>{x.anomaly_description||'—'}</td><td><ServicePriceCell price={x.service_price}/></td><td>{x.defect_qty||'—'}</td><td>{x.si||'—'}</td><td>{x.reason_observation||'—'}</td><td><span className={`extra-status ${x.status==='Executado'?'done':x.status==='Pendente'?'pending':''}`}>{x.status}</span></td><td>{x.month||'—'}</td><td><div className="extra-actions"><button onClick={()=>openExtraEdit(x)}>Editar</button><button className="danger" onClick={()=>deleteExtra(x.id)}><Trash2 size={13}/> Excluir</button></div></td></tr>)}</tbody></table></div><RecordsPagination label="Paginação das Demandas Extras" {...extraWindow.pagination}/><p>{filteredExtraDemands.length} de {extraDemands.length} demanda(s) extra(s). O calendário usa a data de programação. Se ela estiver vazia, usa a data de conclusão.</p></section>:null}

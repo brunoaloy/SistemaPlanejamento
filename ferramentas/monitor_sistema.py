@@ -2,6 +2,7 @@
 import argparse
 import json
 import sqlite3
+import subprocess
 import time
 from contextlib import closing
 from datetime import date, datetime, timedelta, timezone
@@ -121,12 +122,30 @@ def record_operational_snapshot(db, path):
         )
 
 
+def request_recovery(db, task):
+    try:
+        subprocess.run(
+            ["schtasks.exe", "/Run", "/TN", task],
+            check=True, timeout=10, capture_output=True, creationflags=subprocess.CREATE_NO_WINDOW,
+        )
+        status = "solicitado"
+    except (OSError, subprocess.SubprocessError):
+        status = "falhou"
+    stamp = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    with db:
+        db.execute(
+            "INSERT INTO recovery_attempts(checked_at,status) VALUES(?,?)",
+            (stamp, status),
+        )
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--url", default="http://127.0.0.1:8766/api/health")
     parser.add_argument("--intervalo", type=int, default=30, help="Intervalo em segundos")
     parser.add_argument("--banco", type=Path, default=DEFAULT_DB)
     parser.add_argument("--base-operacional", type=Path, help="Banco do sistema a consultar em modo somente leitura")
+    parser.add_argument("--tarefa-reinicio", help="Tarefa do Windows a iniciar se a API ficar indisponível")
     parser.add_argument("--uma-vez", action="store_true", help="Verifica e termina")
     args = parser.parse_args()
     target = urlsplit(args.url)
@@ -166,7 +185,17 @@ def main():
                     summary TEXT NOT NULL
                 )
             """)
+        if args.tarefa_reinicio:
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS recovery_attempts(
+                    id INTEGER PRIMARY KEY,
+                    checked_at TEXT NOT NULL,
+                    status TEXT NOT NULL
+                )
+            """)
         next_analysis = 0.0
+        next_recovery = 0.0
+        consecutive_failures = 0
         try:
             while True:
                 if maintenance_flag.is_file():
@@ -174,6 +203,11 @@ def main():
                 else:
                     state, message = probe(args.url)
                 record(db, args.url, state, message)
+                consecutive_failures = consecutive_failures + 1 if state == "indisponivel" else 0
+                if args.tarefa_reinicio and consecutive_failures >= 2 and time.monotonic() >= next_recovery:
+                    if not maintenance_flag.is_file():
+                        request_recovery(db, args.tarefa_reinicio)
+                        next_recovery = time.monotonic() + 180
                 if state != "manutencao" and args.base_operacional and time.monotonic() >= next_analysis:
                     record_operational_snapshot(db, args.base_operacional)
                     next_analysis = time.monotonic() + 3600
