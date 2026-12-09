@@ -1,12 +1,13 @@
 import {Fragment,useEffect,useMemo,useRef,useState} from 'react';
 import {createPortal} from 'react-dom';
-import {LayoutDashboard,CalendarDays,CalendarX,Database,ClipboardList,Users,FileText,Settings,ChevronLeft,ChevronRight,Plus,Upload,Search,Download,CheckCircle2,AlertCircle,X,FileSpreadsheet,HardDrive,RefreshCw,Save,Trash2,Copy,Eye,EyeOff,Clock3,PanelLeftClose,PanelLeftOpen} from 'lucide-react';
+import {LayoutDashboard,CalendarDays,CalendarX,Database,Calculator,ClipboardList,Users,FileText,Settings,ChevronLeft,ChevronRight,Plus,Upload,Search,Download,CheckCircle2,AlertCircle,X,FileSpreadsheet,HardDrive,RefreshCw,Save,Trash2,Copy,Eye,EyeOff,Clock3,PanelLeftClose,PanelLeftOpen} from 'lucide-react';
 import {readWorkbook,ImportedRow} from './importWorkbook';
 import * as XLSX from 'xlsx';
 import { goalPercent, goalStatus } from './teamGoals';
 import WeeklyReports from './WeeklyReports';
 import Overview from './Overview';
 import EmergencyCalendar from './EmergencyCalendar';
+import ServiceValues from './ServiceValues';
 import { DAYS, br, iso, isoWeekInfo, monday, todayISO } from './calendarDates';
 const API='';
 type ThemePreference='system'|'light'|'dark';
@@ -1158,7 +1159,7 @@ setProgramConflict(false);setModalDirty(false);setEditing(p);setOs(p.execution_o
   }catch(error){setNotice(error instanceof Error ? error.message : 'Falha na alteração em massa')}
   finally{setExtraBulkBusy(false)}
  }
- const nav=[['Visão Geral',LayoutDashboard],['Calendário',CalendarDays],['Agenda de emergências',AlertCircle],['Indisponibilidades',CalendarX],['Demandas Extras',FileSpreadsheet],['Base de dados',Database],['Cadastro de serviços',ClipboardList],['Equipes',Users],['Elisandro',FileSpreadsheet],['Relatórios',FileText]] as const;
+ const nav=[['Visão Geral',LayoutDashboard],['Calendário',CalendarDays],['Agenda de emergências',AlertCircle],['Indisponibilidades',CalendarX],['Demandas Extras',FileSpreadsheet],['Base de dados',Database],['Cadastro de serviços',ClipboardList],['Valores',Calculator],['Equipes',Users],['Elisandro',FileSpreadsheet],['Relatórios',FileText]] as const;
  const appNav=currentUser?.role==='admin'?[...nav,['Usuários',Users] as const]:nav;
  const currentDay=todayISO();
  const visiblePrograms=section==='Calendário'?calendarPrograms:programs;
@@ -1231,6 +1232,7 @@ setProgramConflict(false);setModalDirty(false);setEditing(p);setOs(p.execution_o
  {section==='Relatórios'&&<WeeklyReports initialWeek={reportStart} revision={reportRevision} onOpenOrder={openProgramById}/> }
  {section==='Visão Geral'&&<Overview onOpenCalendar={day=>{setWeek(monday(new Date(`${day}T12:00:00`)));setSection('Calendário')}}/>}
  {section==='Agenda de emergências'&&<EmergencyCalendar/>}
+ {section==='Valores'&&<ServiceValues/>}
  {section==='Calendário'?<><div className="intro"><div><h2>Programação semanal</h2><p>{calendarTeams.length} equipes · {dates.length} dias</p></div></div><div className="toolbar"><div className="week"><button onClick={()=>setWeek(d=>new Date(d.getFullYear(),d.getMonth(),d.getDate()-7,12))}><ChevronLeft/></button><button onClick={()=>setWeek(monday(new Date()))}>Hoje</button><button onClick={()=>setWeek(d=>new Date(d.getFullYear(),d.getMonth(),d.getDate()+7,12))}><ChevronRight/></button><b>Semana {isoWeekInfo(week).week} / {isoWeekInfo(week).year} · {br(iso(dates[0]))} — {br(iso(dates[6]))}</b></div><label className="search"><Search size={16}/><input value={search} onChange={e=>setSearch(e.target.value)} placeholder="Buscar Ordem de Serviço ou equipe"/></label></div><div className="calendar-legend"><span><i aria-hidden="true" className="legend-green"></i> Serviço agendado</span><span><i className="legend-orange"></i> Sem retorno após o dia programado</span><span><i className="legend-white"></i> Sem agendamento</span><span><i className="legend-red"></i> Indisponibilidade</span><span><i className="legend-blue"></i> Demandas extras</span><span><i className="legend-shutdown"></i> Desligamento</span></div><div className="gridwrap calendar-scroll" tabIndex={0} role="region" aria-label="Grade semanal por equipe"><div className="calendar"><div className="corner">EQUIPE</div>{dates.map((d,i)=><div className="dayhead" key={i} aria-current={iso(d)===currentDay?'date':undefined}><b>{DAYS[i]}</b><small>{br(iso(d))}{iso(d)===currentDay&&<span className="calendar-today">Hoje</span>}</small></div>)}{calendarTeams.map(t=><div className="teamrow" key={t}><div className="teamname"><span>{t||'Sem equipe'}</span>
    <small className="calendar-team-goal" title={goalWorkdays&&calendarGoals[t]!==undefined?`Meta de referência em ${goalWorkdays} dias trabalhados: ${brlPrice.format(calendarGoals[t]*goalWorkdays/100)}`:undefined}>{calendarGoals[t]!==undefined?`Meta ${brlPrice.format(calendarGoals[t]/100)}`:'Sem meta'}</small>
   </div>{dates.map((d,i)=>{const day=iso(d);const items=visible.filter(p=>p.team_code===t&&p.scheduled_date===day).sort((a,b)=>(a.sequence_no||999999)-(b.sequence_no||999999));const dayPrograms=calendarPrograms.filter(p=>p.team_code===t&&p.scheduled_date===day);const overdue=day<currentDay&&dayPrograms.some(p=>!p.program_return_history?.length);const unavailable=unavailabilities.filter(u=>u.team_code===t&&u.start_date<=day&&u.end_date>=day);const extras=extraCalendarDays.get(t)?.get(day)??[];const dayTotal=calendarServiceTotal(dayPrograms);const target=calendarGoals[t];const progress=calendarExecutionGoal(target,dayTotal);const shutdowns=dayPrograms.filter(programNeedsShutdown).length+extras.filter(extraNeedsShutdown).length;return <div data-today={day===currentDay||undefined} className={`cell${unavailable.length?' cell-unavailable':extras.length?' cell-extra':dayPrograms.length?(overdue?' cell-overdue':' cell-scheduled'):''}${shutdowns?' cell-shutdown':''}`} key={i}>{(shutdowns>0||unavailable.length>0||extras.length>0||dayPrograms.length>0)&&
@@ -1275,7 +1277,7 @@ setProgramConflict(false);setModalDirty(false);setEditing(p);setOs(p.execution_o
  {section==='Equipes'?<section className="panel"><div className="panelhead"><div><h2>Equipes</h2><p>As 12 primárias são fixas no calendário. Equipes de retorno não alteram suas linhas.</p></div><button onClick={addTeam}><Plus size={16}/> Adicionar retorno</button></div><div className="tablewrap"><table><thead><tr><th>Equipe</th><th>Categoria</th><th>Calendário</th></tr></thead><tbody>{teams.map(t=><tr key={t.code}><td>{t.code}</td><td>{t.category}</td><td>{t.category==='primaria'?'Sim':'Não'}</td></tr>)}</tbody></table></div></section>:null}
  {section==='Usuários'&&currentUser.role==='admin'?<UserAdminPanel onNotice={setNotice}/>:null}
  {section==='Configurações'?<AccountSettings user={currentUser} onLogout={logout} onNotice={setNotice}/>:null}
- {!['Visão Geral','Calendário','Agenda de emergências','Indisponibilidades','Demandas Extras','Cadastro de serviços','Base de dados','Serviços Executados','Ordens excluídas','Equipes','Configurações','Elisandro','Usuários','Relatórios'].includes(section)?<section className="panel empty"><Settings/><b>{section}</b><span>Área prevista para etapa futura.</span></section>:null}
+ {!['Visão Geral','Calendário','Agenda de emergências','Indisponibilidades','Demandas Extras','Cadastro de serviços','Base de dados','Serviços Executados','Ordens excluídas','Equipes','Configurações','Elisandro','Usuários','Relatórios','Valores'].includes(section)?<section className="panel empty"><Settings/><b>{section}</b><span>Área prevista para etapa futura.</span></section>:null}
  <footer>
   <div>© 2026 Sistema de Planejamento V1.1.44. Todos os direitos reservados.</div>
   <div>Desenvolvido por Gilmar Armichi e Bruno Aloy.</div>

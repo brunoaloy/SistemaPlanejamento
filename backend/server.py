@@ -442,10 +442,13 @@ def service_price_key(description):
  text=unicodedata.normalize('NFKD',str(description or ''))
  return ' '.join(''.join(char for char in text if not unicodedata.combining(char)).upper().split())
 
+def service_price_cents(amount):
+ return int(Decimal(amount).quantize(Decimal('0.01'),rounding=ROUND_HALF_UP)*100)
+
 def service_prices(c):
  prices={}
  for row in c.execute('SELECT * FROM service_price_catalog'):
-  cents=int(Decimal(row['amount']).quantize(Decimal('0.01'),rounding=ROUND_HALF_UP)*100)
+  cents=service_price_cents(row['amount'])
   prices[row['description_key']]={'amount':row['amount'],'unit':row['unit'],'status':row['status'],
    'confidence':row['confidence'],'codes':row['codes'],
    'program_cents':None if 'METRO' in row['unit'].upper() else cents}
@@ -1357,6 +1360,11 @@ class Handler(BaseHTTPRequestHandler):
    return send(self,200,{'credential_found':GOOGLE_SERVICE_ACCOUNT_FILE.is_file(),'service_account_email':email,'spreadsheet_id':cfg['spreadsheet_id'],'gid':cfg['gid'],'last_sync_at':last_sync,'last_sync_by':last_actor,'last_sync_counts':json.loads(last_counts) if last_counts else None})
   with database() as c:
    if path=='/api/settings': send(self,200,{'operator_name':self.user['display_name'],'locked':True})
+   elif path=='/api/service-prices':
+    rows=c.execute('SELECT description_key,description,unit,codes,amount FROM service_price_catalog ORDER BY description_key')
+    return send(self,200,{'services':[{'id':row['description_key'],'description':row['description'],
+     'unit':row['unit'],'codes':row['codes'],'unit_cents':service_price_cents(row['amount']),
+     'by_meter':'METRO' in row['unit'].upper()} for row in rows]},compress=True)
    elif path=='/api/teams': send(self,200,{'teams':[dict(x) for x in c.execute("SELECT * FROM teams WHERE active=1 AND code NOT LIKE 'EQ__' ORDER BY CASE category WHEN 'primaria' THEN 0 ELSE 1 END,id") ]})
    elif path=='/api/bulk-change-audit':
     try:

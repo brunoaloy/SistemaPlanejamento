@@ -692,3 +692,23 @@ input::placeholder, textarea::placeholder { color: var(--muted); opacity: 1; }
 .emergency-item dl { display: flex; flex-wrap: wrap; gap: 6px 16px; }
 .emergency-item dt { color: var(--muted); }
 .emergency-item dd { margin: 0; }
+
+.service-values { display: grid; grid-template-columns: minmax(0, 7fr) minmax(0, 4fr); gap: 20px; }
+.values-inputs { display: grid; align-content: start; gap: 12px; min-width: 0; }
+.values-field { display: grid; gap: 5px; color: var(--muted); font-weight: 600; font-size: 13px; }
+.values-field select,.values-field > input {
+  max-width: 100%; min-width: 0; padding: 9px 10px; border: 1px solid var(--border);
+  border-radius: var(--radius-control); background: var(--surface); color: var(--text);
+}
+.values-quantity { max-width: 190px; }
+.values-inputs p { margin: 0; color: var(--muted); }
+.values-result {
+  align-self: start; min-width: 0; padding: 16px; border: 1px solid var(--border);
+  border-radius: var(--radius-control); background: var(--surface-muted);
+}
+.values-result h2 { margin: 0 0 6px; font-size: 14px; }
+.values-result output { color: var(--accent-text); font-size: clamp(21px, 3vw, 30px); font-weight: 700; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.values-result dl { display: grid; gap: 8px; margin: 14px 0 0; }
+.values-result dt { color: var(--muted); font-size: 12px; }
+.values-result dd { margin: 2px 0 0; }
+@media (max-width: 680px) { .service-values { grid-template-columns: minmax(0, 1fr); } }
