@@ -1,6 +1,6 @@
 import {Fragment,useEffect,useMemo,useRef,useState} from 'react';
 import {createPortal} from 'react-dom';
-import {LayoutDashboard,CalendarDays,CalendarX,Database,Calculator,ClipboardList,Users,FileText,Settings,ChevronLeft,ChevronRight,Plus,Upload,Search,Download,CheckCircle2,AlertCircle,X,FileSpreadsheet,HardDrive,RefreshCw,Save,Trash2,Copy,Eye,EyeOff,Clock3,PanelLeftClose,PanelLeftOpen} from 'lucide-react';
+import {LayoutDashboard,CalendarDays,CalendarX,Database,Calculator,ClipboardList,Users,FileText,Settings,ChevronLeft,ChevronRight,ChevronDown,Layers,Bell,FolderOpen,Plus,Upload,Search,Download,CheckCircle2,AlertCircle,X,FileSpreadsheet,HardDrive,RefreshCw,Save,Trash2,Copy,Eye,EyeOff,Clock3,PanelLeftClose,PanelLeftOpen} from 'lucide-react';
 import {readWorkbook,ImportedRow} from './importWorkbook';
 import * as XLSX from 'xlsx';
 import { goalPercent, goalStatus } from './teamGoals';
@@ -1159,14 +1159,18 @@ setProgramConflict(false);setModalDirty(false);setEditing(p);setOs(p.execution_o
   }catch(error){setNotice(error instanceof Error ? error.message : 'Falha na alteração em massa')}
   finally{setExtraBulkBusy(false)}
  }
+ const [openNavigationGroup,setOpenNavigationGroup]=useState<string|null>(null);
  const navigationGroups=[
-  {id:'programacao',label:'Programação',items:[['Calendário',CalendarDays],['Cadastro de serviços',ClipboardList],['Indisponibilidades',CalendarX]]},
-  {id:'ocorrencias',label:'Ocorrências',items:[['Agenda de emergências',AlertCircle],['Demandas Extras',FileSpreadsheet]]},
-  {id:'consultas',label:'Consultas',items:[['Base de dados',Database],['Valores',Calculator],['Elisandro',FileSpreadsheet],['Relatórios',FileText]]},
-  {id:'gestao',label:'Gestão',items:[['Equipes',Users],...(currentUser?.role==='admin'?[['Usuários',Users] as const]:[])]},
+  {id:'programacao',label:'Programação',icon:Layers,items:[['Calendário',CalendarDays],['Cadastro de serviços',ClipboardList],['Indisponibilidades',CalendarX]]},
+  {id:'ocorrencias',label:'Ocorrências',icon:Bell,items:[['Agenda de emergências',AlertCircle],['Demandas Extras',FileSpreadsheet]]},
+  {id:'consultas',label:'Consultas',icon:FolderOpen,items:[['Base de dados',Database],['Valores',Calculator],['Elisandro',FileSpreadsheet],['Relatórios',FileText]]},
+  {id:'gestao',label:'Gestão',icon:Settings,items:[['Equipes',Users],...(currentUser?.role==='admin'?[['Usuários',Users] as const]:[])]},
  ] as const;
+ const activeNavigationSection=['Serviços Executados','Ordens excluídas'].includes(section)?'Base de dados':section;
+ const activeNavigationGroup=navigationGroups.find(group=>group.items.some(([name])=>name===activeNavigationSection))?.id??null;
+ useEffect(()=>setOpenNavigationGroup(activeNavigationGroup),[activeNavigationGroup,section]);
  function navigationButton([name,Icon]:readonly [string,typeof LayoutDashboard]){
-  const active=section===name||name==='Base de dados'&&['Serviços Executados','Ordens excluídas'].includes(section);
+  const active=activeNavigationSection===name;
   const label=name==='Elisandro'?'SIPROG':name==='Demandas Extras'?'Demandas extras':name;
   return <button type="button" className={active?'selected':''} aria-current={active?'page':undefined}
    title={label} onClick={()=>setSection(name)} key={name}>
@@ -1207,10 +1211,21 @@ setProgramConflict(false);setModalDirty(false);setEditing(p);setOs(p.execution_o
   </button>
   <nav id="planning-nav" className="primary-nav" aria-label="Navegação principal">
    {navigationButton(['Visão Geral',LayoutDashboard])}
-   {navigationGroups.map(({id,label,items})=><div key={id} className="nav-group" role="group" aria-labelledby={'nav-group-'+id}>
-    <p id={'nav-group-'+id} className="nav-group-title nav-label">{label}</p>
-    {items.map(navigationButton)}
-   </div>)}
+   {navigationGroups.map(({id,label,icon:Icon,items})=>{
+    const expanded=openNavigationGroup===id;
+    const controls='nav-group-'+id;
+    return <div key={id} className="nav-group">
+     <button type="button" className="nav-group-toggle" title={label}
+      aria-expanded={expanded} aria-controls={controls} data-active={activeNavigationGroup===id||undefined}
+      onClick={()=>setOpenNavigationGroup(current=>current===id?null:id)}>
+      <Icon size={18} aria-hidden="true"/><span className="nav-label">{label}</span>
+      <ChevronDown size={14} className="nav-group-chevron" aria-hidden="true"/>
+     </button>
+     <div id={controls} className="nav-group-items" role="group" aria-label={label} hidden={!expanded}>
+      {items.map(navigationButton)}
+     </div>
+    </div>;
+   })}
   </nav>
   <div className="bottom">
    <nav className="secondary-nav" aria-label="Conta e equipes">
