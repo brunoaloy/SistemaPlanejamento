@@ -412,7 +412,20 @@ function PasswordField({label,value,onChange,autoComplete='new-password',placeho
  return <label className="password-field"><span>{label}</span><div className="password-field-control"><input required={required} minLength={minLength} type={visible?'text':'password'} autoComplete={autoComplete} value={value} onChange={e=>onChange(e.target.value)} onBlur={onBlur} placeholder={placeholder}/><button type="button" className="password-visibility-toggle" onClick={()=>setVisible(v=>!v)} aria-label={visible?'Ocultar senha':'Mostrar senha'} aria-pressed={visible} title={visible?'Ocultar senha':'Mostrar senha'}>{visible?<EyeOff size={17}/>:<Eye size={17}/>}</button></div></label>;
 }
 
-type AuthUser={id:number;display_name:string;username:string;role:'admin'|'user'};
+const profileNames={admin:'Administrador',user:'Usuário comum',planner:'Planejador',supervisor:'Supervisor de equipe',viewer:'Consulta',finance:'Financeiro'};
+type AccountProfile='planner'|'supervisor'|'viewer'|'finance';
+type AuthUser={id:number;display_name:string;username:string;role:'admin'|'user';profile?:AccountProfile|null;can_view_values?:boolean;can_export?:boolean};
+function ProfileOptions(){
+ return <>{Object.entries(profileNames).map(([value,label])=><option key={value} value={value}>{label}</option>)}</>;
+}
+function profileSectionAllowed(user:AuthUser|null,section:string){
+ if(!user?.profile)return true;
+ if(['Calendário','Cadastro de serviços','Indisponibilidades','Agenda de emergências','Demandas Extras','Equipes','Configurações'].includes(section))return true;
+ if(['Visão Geral','Valores'].includes(section))return !!user.can_view_values;
+ if(['Orçamento','Produção'].includes(section))return user.profile==='finance'&&!!user.can_view_values;
+ if(section==='Relatórios')return !!user.can_view_values;
+ return false;
+}
 type AuthMode='loading'|'setup'|'login'|'register'|'pending'|'app';
 function AuthScreen({mode,setMode,onAuthenticated}:{mode:AuthMode;setMode:(v:AuthMode)=>void;onAuthenticated:(u:AuthUser)=>void}){
  const [name,setName]=useState('Administrador'),[username,setUsername]=useState('PlanejamentoSetup'),[password,setPassword]=useState(''),[confirm,setConfirm]=useState(''),[loading,setLoading]=useState(false),[error,setError]=useState('');
@@ -442,7 +455,11 @@ function AuthScreen({mode,setMode,onAuthenticated}:{mode:AuthMode;setMode:(v:Aut
  </form></div>;
 }
 
-function UserAdminPanel({onNotice}:{onNotice:(s:string)=>void}){
+function UserAdminPanel({onNotice,teams}:{onNotice:(s:string)=>void;teams:Team[]}){
+ const [profileTarget,setProfileTarget]=useState<number|null>(null);
+ const [assignedTeams,setAssignedTeams]=useState<string[]>([]);
+ const [seeValues,setSeeValues]=useState(false);
+ const [allowExport,setAllowExport]=useState(false);
  const [users,setUsers]=useState<any[]>([]),[loading,setLoading]=useState(false),[roles,setRoles]=useState<Record<number,string>>({});
  const [newName,setNewName]=useState(''),[newUsername,setNewUsername]=useState(''),[newPassword,setNewPassword]=useState(''),[newRole,setNewRole]=useState('user');
  const [createBusy,setCreateBusy]=useState(false),[createError,setCreateError]=useState(''),[createSuccess,setCreateSuccess]=useState('');
@@ -481,15 +498,28 @@ function UserAdminPanel({onNotice}:{onNotice:(s:string)=>void}){
  const pending=users.filter(u=>u.status==='pending'),active=users.filter(u=>u.status==='active'),inactive=users.filter(u=>u.status==='inactive'||u.status==='rejected');
  return <section className="panel user-admin-panel">
   <div className="panelhead"><div><h2>Gerenciamento de usuários</h2><p>Aprove solicitações, defina permissões e controle as contas individuais.</p></div><button onClick={load} disabled={loading}><RefreshCw size={15}/> Atualizar</button></div>
-  <div className="user-limits"><div><b>Administradores</b><strong>{active.filter(u=>u.role==='admin').length} / 2</strong></div><div><b>Usuários comuns</b><strong>{active.filter(u=>u.role==='user').length} / 5</strong></div><div><b>Solicitações pendentes</b><strong>{pending.length}</strong></div></div>
+  <div className="user-limits"><div><b>Administradores</b><strong>{active.filter(u=>u.role==='admin').length} / 2</strong></div><div><b>Usuários comuns</b><strong>{active.filter(u=>u.role!=='admin').length} / 5</strong></div><div><b>Solicitações pendentes</b><strong>{pending.length}</strong></div></div>
   <h3>Solicitações aguardando aprovação</h3>
-  {pending.length===0?<p className="muted">Nenhuma solicitação pendente.</p>:<div className="tablewrap"><table><thead><tr><th>Nome</th><th>Login</th><th>Solicitado em</th><th>Perfil a conceder</th><th>Ações</th></tr></thead><tbody>{pending.map(u=><tr key={u.id}><td>{u.display_name}</td><td>{u.username}</td><td>{u.created_at?new Date(u.created_at).toLocaleString('pt-BR'):'—'}</td><td><select value={roles[u.id]||'user'} onChange={e=>setRoles(v=>({...v,[u.id]:e.target.value}))}><option value="user">Usuário comum</option><option value="admin">Administrador</option></select></td><td><div className="user-actions"><button className="primary" onClick={()=>approve(u.id)}>Aprovar</button><button className="danger" onClick={()=>{if(window.confirm(`Recusar cadastro de ${u.display_name}?`))act(u.id,'reject',{},'Solicitação recusada.')}}>Recusar</button></div></td></tr>)}</tbody></table></div>}
+  {pending.length===0?<p className="muted">Nenhuma solicitação pendente.</p>:<div className="tablewrap"><table><thead><tr><th>Nome</th><th>Login</th><th>Solicitado em</th><th>Perfil a conceder</th><th>Ações</th></tr></thead><tbody>{pending.map(u=><tr key={u.id}><td>{u.display_name}</td><td>{u.username}</td><td>{u.created_at?new Date(u.created_at).toLocaleString('pt-BR'):'—'}</td><td><select value={roles[u.id]||'user'} onChange={e=>setRoles(v=>({...v,[u.id]:e.target.value}))}><ProfileOptions/></select></td><td><div className="user-actions"><button className="primary" onClick={()=>approve(u.id)}>Aprovar</button><button className="danger" onClick={()=>{if(window.confirm(`Recusar cadastro de ${u.display_name}?`))act(u.id,'reject',{},'Solicitação recusada.')}}>Recusar</button></div></td></tr>)}</tbody></table></div>}
   <h3>Contas ativas</h3>
-  <div className="tablewrap"><table><thead><tr><th>Nome</th><th>Login</th><th>Perfil</th><th>Situação</th><th>Ações</th></tr></thead><tbody>{active.map(u=><tr key={u.id}><td>{u.display_name}{u.is_primary&&<span className="primary-account-tag">Conta principal</span>}</td><td>{u.username}</td><td>{u.is_primary?<b className="primary-role-label">Administrador principal</b>:<select value={u.role} onChange={e=>changeRole(u.id,e.target.value)}><option value="user">Usuário comum</option><option value="admin">Administrador</option></select>}</td><td><span className="account-state active">Ativa</span></td><td><div className="user-actions"><button onClick={()=>resetPassword(u)}>Redefinir senha</button>{u.is_primary?<span className="protected-account">Protegida</span>:<button className="danger" onClick={()=>{if(window.confirm(`Desativar a conta de ${u.display_name}? As sessões abertas serão encerradas.`))toggleActive(u)}}>Desativar</button>}</div></td></tr>)}</tbody></table></div>
-  {inactive.length>0&&<><h3>Contas desativadas ou recusadas</h3><p className="muted">As vagas contam apenas contas ativas. Exclua definitivamente contas antigas para liberar o login para reutilização; os históricos operacionais já registrados são preservados.</p><div className="tablewrap"><table><thead><tr><th>Nome</th><th>Login</th><th>Perfil</th><th>Situação</th><th>Ações</th></tr></thead><tbody>{inactive.map(u=><tr key={u.id}><td>{u.display_name}</td><td>{u.username}</td><td>{u.role==='admin'?'Administrador':u.role==='user'?'Usuário comum':'—'}</td><td><span className="account-state">{u.status==='inactive'?'Desativada':'Recusada'}</span></td><td><div className="user-actions">{u.status==='inactive'&&<button onClick={()=>toggleActive(u)}>Reativar</button>}<button className="danger" onClick={()=>deleteAccount(u)}>Excluir definitivamente</button></div></td></tr>)}</tbody></table></div></>}
+  <div className="tablewrap"><table><thead><tr><th>Nome</th><th>Login</th><th>Perfil</th><th>Situação</th><th>Ações</th></tr></thead><tbody>{active.map(u=><tr key={u.id}><td>{u.display_name}{u.is_primary&&<span className="primary-account-tag">Conta principal</span>}</td><td>{u.username}</td><td>{u.is_primary?<b className="primary-role-label">Administrador principal</b>:<select aria-label={`Perfil de ${u.display_name}`} value={u.profile||u.role} onChange={e=>changeRole(u.id,e.target.value)}><ProfileOptions/></select>}</td><td><span className="account-state active">Ativa</span></td><td><div className="user-actions">{u.profile&&<button type="button" onClick={()=>{setProfileTarget(u.id);setAssignedTeams(JSON.parse(u.profile_teams||'[]'));setSeeValues(!!u.can_view_values);setAllowExport(!!u.can_export)}}>Permissões</button>}<button onClick={()=>resetPassword(u)}>Redefinir senha</button>{u.is_primary?<span className="protected-account">Protegida</span>:<button className="danger" onClick={()=>{if(window.confirm(`Desativar a conta de ${u.display_name}? As sessões abertas serão encerradas.`))toggleActive(u)}}>Desativar</button>}</div></td></tr>)}</tbody></table></div>
+  {inactive.length>0&&<><h3>Contas desativadas ou recusadas</h3><p className="muted">As vagas contam apenas contas ativas. Exclua definitivamente contas antigas para liberar o login para reutilização; os históricos operacionais já registrados são preservados.</p><div className="tablewrap"><table><thead><tr><th>Nome</th><th>Login</th><th>Perfil</th><th>Situação</th><th>Ações</th></tr></thead><tbody>{inactive.map(u=><tr key={u.id}><td>{u.display_name}</td><td>{u.username}</td><td>{profileNames[(u.profile||u.role) as keyof typeof profileNames]||'—'}</td><td><span className="account-state">{u.status==='inactive'?'Desativada':'Recusada'}</span></td><td><div className="user-actions">{u.status==='inactive'&&<button onClick={()=>toggleActive(u)}>Reativar</button>}<button className="danger" onClick={()=>deleteAccount(u)}>Excluir definitivamente</button></div></td></tr>)}</tbody></table></div></>}
   <h3>Criar conta diretamente</h3>
-  <form className="user-create-form" onSubmit={create} noValidate><label>Nome completo<input maxLength={100} autoComplete="off" value={newName} onChange={e=>{setNewName(e.target.value);setCreateError('');setCreateSuccess('')}} placeholder="Nome e sobrenome"/></label><label>Login<input minLength={3} maxLength={32} autoComplete="off" value={newUsername} onChange={e=>{setNewUsername(e.target.value);setCreateError('');setCreateSuccess('')}} placeholder="Ex.: maria.silva"/></label><PasswordField label="Senha inicial" value={newPassword} onChange={v=>{setNewPassword(v);setCreateError('');setCreateSuccess('')}} placeholder="Mínimo de 12 caracteres"/><label>Perfil<select value={newRole} onChange={e=>setNewRole(e.target.value)}><option value="user">Usuário comum</option><option value="admin">Administrador</option></select></label>{createError&&<div className="create-feedback error" role="alert">{createError}</div>}{createSuccess&&<div className="create-feedback success" role="status">{createSuccess}</div>}<button className="primary" type="submit" disabled={createBusy||loading}>{createBusy?'Criando conta...':'Criar e liberar acesso'}</button><small className="create-help">Login: 3 a 32 caracteres, sem espaços ou acentos. Senha: mínimo de 12 caracteres.</small></form>
+  <form className="user-create-form" onSubmit={create} noValidate><label>Nome completo<input maxLength={100} autoComplete="off" value={newName} onChange={e=>{setNewName(e.target.value);setCreateError('');setCreateSuccess('')}} placeholder="Nome e sobrenome"/></label><label>Login<input minLength={3} maxLength={32} autoComplete="off" value={newUsername} onChange={e=>{setNewUsername(e.target.value);setCreateError('');setCreateSuccess('')}} placeholder="Ex.: maria.silva"/></label><PasswordField label="Senha inicial" value={newPassword} onChange={v=>{setNewPassword(v);setCreateError('');setCreateSuccess('')}} placeholder="Mínimo de 12 caracteres"/><label>Perfil<select value={newRole} onChange={e=>setNewRole(e.target.value)}><ProfileOptions/></select></label>{createError&&<div className="create-feedback error" role="alert">{createError}</div>}{createSuccess&&<div className="create-feedback success" role="status">{createSuccess}</div>}<button className="primary" type="submit" disabled={createBusy||loading}>{createBusy?'Criando conta...':'Criar e liberar acesso'}</button><small className="create-help">Login: 3 a 32 caracteres, sem espaços ou acentos. Senha: mínimo de 12 caracteres.</small></form>
   <small className="auth-note">Limites controlados no servidor: até 2 administradores ativos e 5 usuários comuns ativos. A aprovação e a desativação também revogam o acesso conforme as permissões.</small>
+  {profileTarget!==null&&(()=>{const user=active.find(item=>item.id===profileTarget);return user?.profile&&<div className="overlay"><form className="modal reset-password-modal" onSubmit={async event=>{
+   event.preventDefault();
+   await act(user.id,'role',{role:user.profile,team_codes:assignedTeams,can_view_values:seeValues,can_export:allowExport},'Permissões atualizadas.');
+   setProfileTarget(null);
+  }}>
+   <div className="modalhead"><h2>Permissões de {user.display_name}</h2></div>
+   {['planner','supervisor'].includes(user.profile)&&<fieldset><legend>Equipes autorizadas a editar</legend><div className="bulk-support-options">
+   {teams.map(team=><label key={team.code}><input type="checkbox" checked={assignedTeams.includes(team.code)} onChange={event=>setAssignedTeams(previous=>event.target.checked?[...previous,team.code]:previous.filter(code=>code!==team.code))}/>{team.code}</label>)}
+   </div></fieldset>}
+   <div className="bulk-support-options"><label><input type="checkbox" checked={seeValues} onChange={event=>setSeeValues(event.target.checked)}/> Ver valores</label>
+   <label><input type="checkbox" checked={allowExport} onChange={event=>setAllowExport(event.target.checked)}/> Exportar relatórios</label></div>
+   <div className="confirmrow"><button type="button" onClick={()=>setProfileTarget(null)}>Cancelar</button><button className="primary" type="submit">Salvar permissões</button></div>
+  </form></div>})()}
   {resetTarget&&<div className="overlay" onClick={()=>{if(!resetBusy)setResetTarget(null)}}><form className="modal reset-password-modal" onSubmit={submitResetPassword} onClick={e=>e.stopPropagation()}><div className="modalhead"><div><h2>Redefinir senha</h2><small>Conta: {resetTarget.display_name} · Login: {resetTarget.username}</small></div><button type="button" onClick={()=>setResetTarget(null)} disabled={resetBusy}><X/></button></div><PasswordField label="Nova senha" value={resetValue} onChange={setResetValue} placeholder="Mínimo de 12 caracteres"/><PasswordField label="Confirmar nova senha" value={resetConfirm} onChange={setResetConfirm} placeholder="Repita a nova senha"/><small className="create-help">A senha deve conter pelo menos 12 caracteres. As sessões anteriores serão encerradas após a redefinição.</small>{resetError&&<div className="create-feedback error" role="alert">{resetError}</div>}<div className="confirmrow"><button type="button" onClick={()=>setResetTarget(null)} disabled={resetBusy}>Cancelar</button><button className="primary" type="submit" disabled={resetBusy}>{resetBusy?'Salvando...':'Redefinir senha'}</button></div></form></div>}
  </section>;
 }
@@ -988,7 +1018,7 @@ export default function App(){
   void poll(true);
   return ()=>{stopped=true;window.clearTimeout(timer);refreshRequest.current?.abort();};
  },[authMode,section,calendarScope,cadastroView]);
- async function handleAuthenticated(user:AuthUser){setCurrentUser(user);setOperatorName(user.display_name);setAuthMode('app');setSection('Visão Geral');setNotice(`Bem-vindo, ${user.display_name}.`)}
+ async function handleAuthenticated(user:AuthUser){setCurrentUser(user);setOperatorName(user.display_name);setAuthMode('app');setSection(profileSectionAllowed(user,'Visão Geral')?'Visão Geral':'Calendário');setNotice(`Bem-vindo, ${user.display_name}.`)}
  async function logout(){try{await fetch(`${API}/api/auth/logout`,{method:'POST'})}finally{setCurrentUser(null);setOperatorName('');setPendingPrograms([]);setCadastroResult(null);setReturnBulkSelectedIds([]);setReturnBulkTargets([]);setCalendarData({start:'',services:[]});setAuthMode('login');setSection('Visão Geral')}}
  async function lookupOS(){setLookup(null);setLookupMsg('');if(!os.trim())return;try{const r=await fetch(`${API}/api/program-services/lookup?os=${encodeURIComponent(os.trim())}`);const d=await r.json();if(!r.ok)throw Error(d.error);setLookup(d);setLookupMsg(!d.found?'Ordem não encontrada na Base de dados.':d.state==='Já finalizada'?'Já finalizada':d.state==='Já programada'?'Já programada':'Encontrada e disponível. Campos E até J serão preenchidos automaticamente.')}catch(e){setLookupMsg(e instanceof Error?e.message:'Falha na consulta.')}}
  function openNew(){setModalDirty(false);if(!operatorName){setSection('Configurações');setNotice('Configure primeiro o nome do programador.');return}setEditing(null);setOs('');setTeam(PRIMARY[0]);setDate('');setAuth('');setIntervention('');setStatus('');setReason('');setObs('');setLookup(null);setLookupMsg('');setShowAdd(true)}
@@ -1215,6 +1245,9 @@ setProgramConflict(false);setModalDirty(false);setEditing(p);setOs(p.execution_o
   {id:'consultas',label:'Consultas',icon:FolderOpen,items:[['Base de dados',Database],['Valores',Calculator],['Orçamento',ClipboardList],['Produção',LayoutDashboard],['Elisandro',FileSpreadsheet],['Relatórios',FileText]]},
   {id:'gestao',label:'Gestão',icon:Settings,items:[['Equipes',Users],...(currentUser?.role==='admin'?[['Usuários',Users] as const,['Relatos',ClipboardList] as const]:[])]},
  ] as const;
+ useEffect(()=>{
+  if(currentUser&&!profileSectionAllowed(currentUser,section))setSection('Calendário');
+ },[currentUser,section]);
  const activeNavigationSection=['Serviços Executados','Ordens excluídas'].includes(section)?'Base de dados':section;
  const activeNavigationGroup=navigationGroups.find(group=>group.items.some(([name])=>name===activeNavigationSection))?.id??null;
  useEffect(()=>setOpenNavigationGroup(activeNavigationGroup),[activeNavigationGroup,section]);
@@ -1298,8 +1331,10 @@ setProgramConflict(false);setModalDirty(false);setEditing(p);setOs(p.execution_o
    <span className="nav-label">Recolher menu</span>
   </button>
   <nav id="planning-nav" className="primary-nav" aria-label="Navegação principal">
-   {navigationButton(['Visão Geral',LayoutDashboard])}
-   {navigationGroups.map(({id,label,icon:Icon,items})=>{
+   {profileSectionAllowed(currentUser,'Visão Geral')&&navigationButton(['Visão Geral',LayoutDashboard])}
+   {navigationGroups.map(({id,label,icon:Icon,items:allItems})=>{
+    const items=allItems.filter(([name])=>profileSectionAllowed(currentUser,name));
+    if(!items.length)return null;
     const expanded=openNavigationGroup===id;
     const controls='nav-group-'+id;
     return <div key={id} className="nav-group">
@@ -1322,7 +1357,7 @@ setProgramConflict(false);setModalDirty(false);setEditing(p);setOs(p.execution_o
    </nav>
    <div className="profile">
     <span className="profile-avatar" aria-hidden="true">{operatorName?operatorName.slice(0,1).toUpperCase():'?'}</span>
-    <span className="profile-info"><b>{operatorName||'Responsável não configurado'}</b><small>{currentUser.role==='admin'?'Administrador':'Usuário'}</small></span>
+    <span className="profile-info"><b>{operatorName||'Responsável não configurado'}</b><small>{profileNames[currentUser.profile||currentUser.role]}</small></span>
    </div>
   </div>
  </aside>
@@ -1345,8 +1380,8 @@ setProgramConflict(false);setModalDirty(false);setEditing(p);setOs(p.execution_o
   </div>
  </header>
  {notice&&<div className="notice"><CheckCircle2 size={16}/>{notice}<button onClick={()=>setNotice('')}><X size={15}/></button></div>}
- {section==='Relatórios'&&<WeeklyReports initialWeek={reportStart} revision={reportRevision} onOpenOrder={openProgramById}/> }
- {section==='Visão Geral'&&<Overview onOpenCalendar={day=>{setWeek(monday(new Date(`${day}T12:00:00`)));setSection('Calendário')}}/>}
+ {section==='Relatórios'&&<WeeklyReports allowExport={!currentUser.profile||!!currentUser.can_export} initialWeek={reportStart} revision={reportRevision} onOpenOrder={openProgramById}/> }
+ {section==='Visão Geral'&&profileSectionAllowed(currentUser,section)&&<Overview onOpenCalendar={day=>{setWeek(monday(new Date(`${day}T12:00:00`)));setSection('Calendário')}}/>}
  {section==='Agenda de emergências'&&<EmergencyCalendar/>}
  {section==='Valores'&&<ServiceValues/>}
  {section==='Produção'&&<ProductionSheet/>}
@@ -1395,7 +1430,7 @@ setProgramConflict(false);setModalDirty(false);setEditing(p);setOs(p.execution_o
  {section==='Elisandro'?<section className="panel"><div className="panelhead"><div><h2>Relação da semana SIPROG</h2><p>Serviços programados na semana selecionada, cruzados com a Base de Dados.</p></div><div className="buttons"><button onClick={copyElisandro} disabled={!filteredElisandroRows.length}><Copy size={15}/> Copiar para Excel</button><button onClick={requestSiprogExport} disabled={!filteredElisandroRows.length||exportingSiprog}><Download size={15}/> {exportingSiprog?'Exportando…':'Exportar Excel'}</button></div></div><div className="toolbar"><div className="week"><button title="Semana anterior" onClick={()=>{setWeek(d=>new Date(d.getFullYear(),d.getMonth(),d.getDate()-7,12));setElisandroLoaded(false);setElisandroRows([]);setElisandroFilters({})}}><ChevronLeft/></button><button onClick={()=>{setWeek(monday(new Date()));setElisandroLoaded(false);setElisandroRows([]);setElisandroFilters({})}}>Semana atual</button><button title="Próxima semana" onClick={()=>{setWeek(d=>new Date(d.getFullYear(),d.getMonth(),d.getDate()+7,12));setElisandroLoaded(false);setElisandroRows([]);setElisandroFilters({})}}><ChevronRight/></button><b>Semana {reportWeek.week} / {reportWeek.year}</b></div><b>{br(reportStart)} — {br(reportEnd)}</b><button className="primary" onClick={loadElisandro} disabled={elisandroLoading}>{elisandroLoading?'Consultando...':'Consultar serviços da semana'}</button></div><SiprogExportChanges start={reportStart} end={reportEnd} refreshVersion={siprogExportVersion}/>{elisandroLoaded?<><div className="dbstatus"><HardDrive size={17}/><div><b>{filteredElisandroRows.length.toLocaleString('pt-BR')} de {elisandroRows.length.toLocaleString('pt-BR')} serviço(s)</b><small>Use a seta em cada coluna para filtrar. Os filtros combinam entre si.</small></div><span className="ok">Semana {reportWeek.week}</span></div><div className="tablewrap siprog-table"><table><thead><tr>{elisandroCols.map(h=><Fragment key={h}><th><HeaderColumnFilter label={h} values={Array.from(new Set(elisandroRows.map(r=>String(r[h]??'—')))).sort((a,b)=>a.localeCompare(b,'pt-BR'))} selected={elisandroFilters[h]||[]} onChange={v=>setElisandroFilters(old=>({...old,[h]:v}))}/></th>{h==='Descrição de anomalia'&&<th>Valor de referência</th>}</Fragment>)}</tr></thead><tbody>{filteredElisandroRows.map((r,i)=><tr key={`${r['Ordem de serviço']}-${r['Data de programação']}-${i}`}>{elisandroCols.map(h=><Fragment key={h}><td>{r[h]||'—'}</td>{h==='Descrição de anomalia'&&<td><ServicePriceCell price={r._valor_servico}/></td>}</Fragment>)}</tr>)}</tbody></table></div>{!filteredElisandroRows.length&&<div className="empty">Nenhum serviço encontrado com os filtros selecionados.</div>}</>:<div className="empty"><FileSpreadsheet/><b>Selecione a semana e consulte</b><span>A relação será montada somente com os serviços programados no período.</span></div>}</section>:null}
  {section==='Equipes'?<section className="panel"><div className="panelhead"><div><h2>Equipes</h2><p>As 12 primárias são fixas no calendário. Equipes de retorno não alteram suas linhas.</p></div><button onClick={addTeam}><Plus size={16}/> Adicionar retorno</button></div><div className="tablewrap"><table><thead><tr><th>Equipe</th><th>Categoria</th><th>Calendário</th></tr></thead><tbody>{teams.map(t=><tr key={t.code}><td>{t.code}</td><td>{t.category}</td><td>{t.category==='primaria'?'Sim':'Não'}</td></tr>)}</tbody></table></div></section>:null}
  {section==='Relatos'&&currentUser.role==='admin'&&<FeedbackAdmin/>}
- {section==='Usuários'&&currentUser.role==='admin'?<UserAdminPanel onNotice={setNotice}/>:null}
+ {section==='Usuários'&&currentUser.role==='admin'?<UserAdminPanel onNotice={setNotice} teams={teams}/>:null}
  {section==='Configurações'?<AccountSettings user={currentUser} onLogout={logout} onNotice={setNotice}/>:null}
  {!['Visão Geral','Calendário','Agenda de emergências','Indisponibilidades','Demandas Extras','Cadastro de serviços','Base de dados','Serviços Executados','Ordens excluídas','Equipes','Configurações','Elisandro','Usuários','Relatos','Relatórios','Valores','Produção','Orçamento'].includes(section)?<section className="panel empty"><Settings/><b>{section}</b><span>Área prevista para etapa futura.</span></section>:null}
  <footer>

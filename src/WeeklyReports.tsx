@@ -67,7 +67,7 @@ const matchesDailyFilter = (order:DailyOrder, filter:DailyFilter) => {
   return order.status==='Executado'&&(filter==='executed'||order.cents===null);
 };
 
-function DailyReport({revision,onOpenOrder}:{revision:number;onOpenOrder:(id:number)=>void}){
+function DailyReport({revision,onOpenOrder,allowExport}:{revision:number;allowExport:boolean;onOpenOrder:(id:number)=>void}){
   const [day,setDay]=useState(todayKey);
   const [result,setResult]=useState<DailyResult|null>(null);
   const [selection,setSelection]=useState<{team:string|null;filter:DailyFilter}|null>(null);
@@ -127,7 +127,7 @@ function DailyReport({revision,onOpenOrder}:{revision:number;onOpenOrder:(id:num
   }
 
   async function exportDaily(){
-    if(!report||exporting)return;
+    if(!allowExport||!report||exporting)return;
     setExporting(true);
     setError('');
     try{
@@ -141,9 +141,9 @@ function DailyReport({revision,onOpenOrder}:{revision:number;onOpenOrder:(id:num
     <div className="panelhead"><h2>Fechamento diário por equipe</h2></div>
     <div className="weekly-report-toolbar">
       <label>Data do relatório<input type="date" value={day} disabled={exporting} onChange={event=>{if(event.target.value){setSelection(null);setDay(event.target.value);}}}/></label>
-      <button type="button" className="primary" disabled={!report||exporting} onClick={exportDaily}>
+      {allowExport&&<button type="button" className="primary" disabled={!report||exporting} onClick={exportDaily}>
         <Download size={16}/> {exporting?'Gerando resumo…':'Exportar PowerPoint diário'}
-      </button>
+      </button>}
     </div>
     {error&&<div className="notice" role="alert">{error} <button type="button" onClick={()=>setRetry(value=>value+1)}>Tentar novamente</button></div>}
     {!report&&!error&&<p role="status">Consultando o dia selecionado…</p>}
@@ -193,7 +193,7 @@ function weekRange(value: string) {
   return [monday.toISOString().slice(0, 10), sunday.toISOString().slice(0, 10)];
 }
 
-export default function WeeklyReports({ initialWeek, revision, onOpenOrder }: { initialWeek: string; revision:number; onOpenOrder:(id:number)=>void }) {
+export default function WeeklyReports({ initialWeek, revision, onOpenOrder, allowExport=true }: { initialWeek: string; allowExport?:boolean; revision:number; onOpenOrder:(id:number)=>void }) {
   const [day, setDay] = useState(initialWeek);
   const [start, end] = weekRange(day || initialWeek);
   const [result, setResult] = useState<WeeklyReport | null>(null);
@@ -221,7 +221,7 @@ export default function WeeklyReports({ initialWeek, revision, onOpenOrder }: { 
   }, [start, end, retry, revision]);
 
   async function exportPowerPoint() {
-    if (!report || exporting) return;
+    if (!allowExport || !report || exporting) return;
     setExporting(true);
     setError('');
     try {
@@ -238,15 +238,15 @@ export default function WeeklyReports({ initialWeek, revision, onOpenOrder }: { 
   }
 
   return <>
-  <DailyReport revision={revision} onOpenOrder={onOpenOrder}/>
+  <DailyReport allowExport={allowExport} revision={revision} onOpenOrder={onOpenOrder}/>
   <section className="panel weekly-report">
     <div className="panelhead"><h2>Relatório semanal Check-out</h2></div>
     <div className="weekly-report-toolbar">
       <label>Escolha um dia da semana<input type="date" value={day} disabled={exporting} onChange={event => { if (event.target.value) setDay(event.target.value); }}/></label>
       <strong>{reportDate(start)} a {reportDate(end)}</strong>
-      <button type="button" className="primary" onClick={exportPowerPoint} disabled={!report || exporting}>
+      {allowExport&&<button type="button" className="primary" onClick={exportPowerPoint} disabled={!report || exporting}>
         <Download size={16}/> {exporting ? 'Gerando apresentação…' : 'Exportar PowerPoint'}
-      </button>
+      </button>}
     </div>
     {error && <div className="notice" role="alert">{error} <button type="button" onClick={() => setRetry(value => value + 1)}>Tentar novamente</button></div>}
     {!report && !error && <p role="status">Consultando programação da semana…</p>}

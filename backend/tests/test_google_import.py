@@ -82,6 +82,32 @@ class GoogleImportTest(unittest.TestCase):
             "preview_id": preview, "approved_updates": [] if approvals is None else approvals
         })
 
+    def test_special_profiles_and_team_permissions(self):
+        user_id = self.user_ids["usuario"]
+        profile = f"/admin/users/{user_id}/role"
+        team, other = self.app.PRIMARY_TEAMS[:2]
+        self.assertEqual(self.call("/auth/me", "usuario")[1]["user"]["role"], "user")
+        self.assertEqual(self.call(profile, "usuario", {"role": "admin"})[0], 403)
+
+        for role in ("viewer", "finance", "supervisor", "planner"):
+            self.assertEqual(self.call(profile, "admin-a", {"role": role, "team_codes": [team]})[0], 200)
+            identity = self.call("/auth/me", "usuario")[1]["user"]
+            self.assertEqual(identity["profile"], role)
+            self.assertEqual(self.call("/teams", "usuario")[0], 200)
+            self.assertEqual(self.call("/admin/users", "usuario")[0], 403)
+            self.assertEqual(self.call("/services/export", "usuario")[0], 403)
+            self.assertEqual(self.call("/service-prices", "usuario")[0], 200 if role == "finance" else 403)
+            if role != "planner":
+                self.assertEqual(self.call("/program-services", "usuario", {})[0], 403)
+
+        unavailable = {"teams": [team], "start_date": "2026-12-10", "end_date": "2026-12-10",
+                       "type": "Folga", "description": "Turno Inteiro"}
+        self.assertEqual(self.call("/unavailabilities", "usuario", unavailable)[0], 201)
+        self.assertEqual(self.call("/unavailabilities", "usuario", dict(unavailable, teams=[team, other]))[0], 403)
+        self.assertEqual(self.call("/unavailabilities", "usuario")[1]["items"][0]["team_code"], team)
+        self.assertEqual(self.call(profile, "admin-a", {"role": "user"})[0], 200)
+        self.assertIsNone(self.call("/auth/me", "usuario")[1]["user"]["profile"])
+
     def test_concurrent_retry_and_persisted_receipt(self):
         self.preview("current")
         barrier = Barrier(2)
