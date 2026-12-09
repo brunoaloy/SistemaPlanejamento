@@ -656,6 +656,7 @@ def program_sync_plan(c,spreadsheet_id,prepared):
   local=current.get(key,[])
   baseline=snapshots.get(key)
   issue=''
+  conflict={}
   if len(local)>1:
    issue='Há mais de um cadastro no sistema para a mesma ordem, data e equipe.'
   elif local:
@@ -667,15 +668,19 @@ def program_sync_plan(c,spreadsheet_id,prepared):
     continue
    if baseline is None:
     issue='Cadastro existente sem referência anterior. Confira as diferenças antes de alterar.'
+    conflict={field:{'system':before[field],'sheet':value} for field,value in data.items() if value!=before[field]}
    else:
     diff={field:value for field,value in data.items() if value!=baseline[field] and value!=before[field]}
     if not diff:
      identical+=1
      continue
-    if any(before[field]!=baseline[field] for field in diff):
+    conflict={field:{'previous':baseline[field],'system':before[field],'sheet':value}
+     for field,value in diff.items() if before[field]!=baseline[field]}
+    if conflict:
      issue='O mesmo campo foi alterado na planilha e no sistema.'
     elif 'status' in diff and not diff['status'] and before['status']:
      issue='A planilha apagou um retorno que está registrado no sistema.'
+     conflict={'status':{'previous':baseline['status'],'system':before['status'],'sheet':diff['status']}}
     else:
      changes.append({'kind':'update','line':line,'key':key,'id':row['id'],'revision':row['revision'],
       'data':data,'before':{k:before[k] for k in diff},'changes':diff})
@@ -692,7 +697,9 @@ def program_sync_plan(c,spreadsheet_id,prepared):
   else:
    changes.append({'kind':'insert','line':line,'key':key,'data':data})
   if issue:
-   review.append(program_sync_issue(line,key,issue))
+   row=program_sync_issue(line,key,issue)
+   if conflict: row['conflict']=conflict
+   review.append(row)
  # A confirmação não pode criar dois agendamentos inéditos na mesma operação sem revisão.
  new_by_order={}
  for item in changes:
@@ -938,15 +945,15 @@ def siprog_week(start,end):
 def siprog_schedule_fields(row):
  return {'order':row['execution_order'],'date':row['scheduled_date'],'team':row['team_code']}
 
-def weekly_report(c,start,end):
+def weekly_report(c,start,end,include_details=False):
  first=datetime.date.fromisoformat(start)
  last=datetime.date.fromisoformat(end)
  dates=[(first+datetime.timedelta(days=i)).isoformat() for i in range((last-first).days+1)]
  today=datetime.date.today().isoformat()
- programs=c.execute("""SELECT execution_order,team_code,scheduled_date,status,reason FROM program_services
-  WHERE scheduled_date BETWEEN ? AND ?""",(start,end)).fetchall()
- extras=c.execute("""SELECT team_code,completion_date,status,occurrence FROM extra_demands
-  WHERE completion_date BETWEEN ? AND ?""",(start,end)).fetchall()
+ programs=c.execute("""SELECT id,execution_order,team_code,scheduled_date,status,reason FROM program_services
+  WHERE scheduled_date BETWEEN ? AND ? ORDER BY team_code,id""",(start,end)).fetchall()
+ extras=c.execute("""SELECT id,team_code,completion_date,status,occurrence,execution_order FROM extra_demands
+  WHERE completion_date BETWEEN ? AND ? ORDER BY team_code,id""",(start,end)).fetchall()
  unavailable=c.execute("""SELECT team_code,start_date,end_date FROM unavailabilities
   WHERE start_date<=? AND end_date>=? AND type<>'Sobreaviso'""",(end,start)).fetchall()
  sources=latest_service_payloads(c,(row['execution_order'] for row in programs))
@@ -974,6 +981,7 @@ def weekly_report(c,start,end):
   if team not in teams:
    teams[team]=metrics()
   return all_metrics,teams[team],days[date]
+ details=[]
  statuses={'Executado':'executed','Não executado':'not_executed','Reprogramar':'reschedule','':'no_return'}
  for row in programs:
   date=row['scheduled_date']
@@ -984,6 +992,9 @@ def weekly_report(c,start,end):
   price=price_for(prices,source.get('DESCRIÇÃO DA AÇÃO P/ DEF'))
   cents=price['program_cents'] if price else None
   team=row['team_code'].strip()
+  if include_details:
+   details.append({'id':row['id'],'team':team,'order':row['execution_order'],
+    'description':source.get('DESCRIÇÃO DA AÇÃO P/ DEF') or '', 'status':status,'cents':cents})
   if team in goal_days:
    progress=goal_days[team][date]
    progress['programmed']+=1
@@ -1021,6 +1032,8 @@ def weekly_report(c,start,end):
   bucket['executed_ups']=float(bucket['executed_ups'])
  week=first.isocalendar()
  return {'start':start,'end':last.isoformat(),'week':week.week,'year':week.year,'totals':all_metrics,
+  **({'orders':details,'executed_extras':[{'id':r['id'],'team':r['team_code'].strip(),
+   'order':r['execution_order'],'occurrence':r['occurrence']} for r in extras if r['status']=='Executado']} if include_details else {}),
   'days':[{'date':day,**value} for day,value in days.items()],
   'goal_workdays':TEAM_GOAL_WORKDAYS,
   'goals':[{'team':team,'target_cents':target,'days':goal_days[team]} for team,target in sorted(TEAM_DAILY_GOALS.items())],
@@ -1487,7 +1500,7 @@ class Handler(BaseHTTPRequestHandler):
     except (TypeError,ValueError):
      return send(self,400,{'error':'Informe uma data válida para o resumo diário.'})
     c.execute('BEGIN')
-    return send(self,200,weekly_report(c,date,date))
+    return send(self,200,weekly_report(c,date,date,include_details=True))
    elif path=='/api/reports/weekly':
     try:
      start,end=siprog_week(q.get('start',[None])[0],q.get('end',[None])[0])

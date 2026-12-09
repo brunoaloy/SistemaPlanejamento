@@ -669,3 +669,8 @@ input::placeholder, textarea::placeholder { color: var(--muted); opacity: 1; }
 .program-sync-modal li span { color: var(--muted); }
 .shell .program-sync-trigger { display: inline-flex; width: auto; padding: 7px 10px; align-items: center; gap: 6px; white-space: nowrap; }
 .program-sync-modal :is(.primary,.confirmrow button) { display:inline-flex; align-items:center; gap:6px; }
+
+.daily-report .daily-count { min-width: 34px; padding: 4px 7px; color: var(--info-text); font-variant-numeric: tabular-nums; }
+.daily-report .daily-count[aria-pressed="true"] { background: var(--info-bg); color: var(--info-text); }
+.daily-detail { margin-block-start: 16px; scroll-margin-block-start: 20px; }
+.daily-detail .tablewrap { max-height: 420px; }

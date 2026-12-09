@@ -542,16 +542,18 @@ function BulkAuditDialog({onClose}:{onClose:()=>void}){
 }
 
 type ProgramSyncRow={line:number;order:string;date:string;team:string;message:string;kind?:'insert'|'update';
- before?:Record<string,string>;after?:Record<string,string>};
+ before?:Record<string,string>;after?:Record<string,string>;
+ conflict?:Record<string,{previous?:string;system:string;sheet:string}>};
 type ProgramSyncPreview={token:string;items:ProgramSyncRow[];review:ProgramSyncRow[];identical:number;duplicates:number;baseline:number};
 const programSyncFields:Record<string,string>={origin:'Origem',authorization:'SI',status:'Status',reason:'Motivo',observation:'Observação'};
 
 function ProgramSheetSync({onClose,onSynced}:{onClose:()=>void;onSynced:(message:string)=>Promise<void>}){
  const [preview,setPreview]=useState<ProgramSyncPreview|null>(null);
  const [busy,setBusy]=useState<'preview'|'commit'|null>(null);
- const [show,setShow]=useState<'changes'|'review'>('changes');
+ const [show,setShow]=useState<'changes'|'conflicts'|'review'>('changes');
  const [error,setError]=useState('');
- const rows=preview?(show==='changes'?preview.items:preview.review):[];
+ const conflicts=preview?.review.filter(row=>row.conflict)??[];
+ const rows=preview?(show==='changes'?preview.items:show==='conflicts'?conflicts:preview.review):[];
  const window=useTableWindow(rows,show+String(preview?.token||''));
 
  async function request(action:'preview'|'commit'){
@@ -567,7 +569,7 @@ function ProgramSheetSync({onClose,onSynced}:{onClose:()=>void;onSynced:(message
    if(!response.ok)throw Error(data.error||'Falha ao sincronizar o Cadastro de Serviços.');
    if(action==='preview'){
     setPreview(data);
-    setShow(data.items.length?'changes':'review');
+    setShow(data.items.length?'changes':data.review.some((row:ProgramSyncRow)=>row.conflict)?'conflicts':'review');
    }else{
     await onSynced(`Planilha sincronizada. ${data.inserted} cadastro(s) incluído(s), ${data.updated} atualizado(s) e ${data.review} pendência(s) para revisão.`);
    }
@@ -589,6 +591,7 @@ function ProgramSheetSync({onClose,onSynced}:{onClose:()=>void;onSynced:(message
     <p>{preview.items.filter(item=>item.kind==='insert').length} novos · {preview.items.filter(item=>item.kind==='update').length} atualizações · {preview.identical} já conferidos · {preview.review.length} pendências · {preview.duplicates} repetições idênticas</p>
     <div className="cadastro-views" aria-label="Resultados da comparação">
      <button type="button" aria-pressed={show==='changes'} disabled={Boolean(busy)} onClick={()=>setShow('changes')}>Alterações a aplicar</button>
+     <button type="button" aria-pressed={show==='conflicts'} disabled={Boolean(busy)} onClick={()=>setShow('conflicts')}>Conflitos ({conflicts.length})</button>
      <button type="button" aria-pressed={show==='review'} disabled={Boolean(busy)} onClick={()=>setShow('review')}>Pendências para revisão</button>
     </div>
     <div className="program-sync-results">
@@ -597,10 +600,13 @@ function ProgramSheetSync({onClose,onSynced}:{onClose:()=>void;onSynced:(message
       <tbody>{window.visible.map(row=><tr key={row.line}><td>{row.line}</td><td>{row.order}</td><td>{row.date?br(row.date):'Sem data'}</td><td>{row.team||'Sem equipe'}</td>
        <td><b>{row.message}</b>{row.after&&<ul>{Object.entries(row.after).filter(([field,value])=>row.before?.[field]!==undefined||value).map(([field,value])=>
         <li key={field}>{programSyncFields[field]||field} {row.before?.[field]!==undefined&&<><span>{row.before[field]||'—'}</span> → </>}{value||'—'}</li>
-       )}</ul>}</td>
+       )}</ul>}{row.conflict&&<ul>{Object.entries(row.conflict).map(([field,values])=><li key={field}>
+        <strong>{programSyncFields[field]||field}</strong>{values.previous!==undefined&&<> · Última versão sincronizada <span>{values.previous||'—'}</span></>}
+        {' · Sistema '}<span>{values.system||'—'}</span>{' · Planilha '}<span>{values.sheet||'—'}</span>
+       </li>)}</ul>}</td>
       </tr>)}</tbody>
      </table></div>
-     {!rows.length&&<p>{show==='changes'?'Nenhuma alteração pronta para aplicar.':'Nenhuma pendência encontrada.'}</p>}
+     {!rows.length&&<p>{show==='changes'?'Nenhuma alteração pronta para aplicar.':show==='conflicts'?'Nenhum conflito de campos encontrado.':'Nenhuma pendência encontrada.'}</p>}
      <RecordsPagination label="Paginação da prévia da sincronização" {...window.pagination} loading={Boolean(busy)}/>
     </div>
    </>}
@@ -869,6 +875,7 @@ export default function App(){
  }
  async function copyElisandro(){if(!filteredElisandroRows.length){setNotice('Não há serviços com os filtros atuais para copiar.');return}const cols=elisandroCols;const text=[cols.join('\t'),...filteredElisandroRows.map(x=>cols.map(k=>String(x[k]??'')).join('\t'))].join('\n');const copied=await copyTextCompat(text);setNotice(copied?'Tabela copiada. Pode colar diretamente no Excel.':'O navegador bloqueou a cópia automática. Use Exportar Excel para obter a tabela.')}
 
+ const [reportRevision,setReportRevision]=useState(0);
  async function refresh(){
   refreshRequest.current?.abort();
   const request=new AbortController();
@@ -902,7 +909,10 @@ export default function App(){
    if(scope.section==='Calendário'||scope.section==='Demandas Extras')tasks.push(load('/api/extra-demands',data=>setExtraDemands(data.items||[])));
    if(scope.section==='Demandas Extras')tasks.push(load('/api/extra-demands/cities',data=>setExtraCities(data.cities||[])));
    await Promise.all(tasks);
-   if(!request.signal.aborted)setOnline(true);
+   if(!request.signal.aborted){
+    setOnline(true);
+    if(scope.section==='Relatórios')setReportRevision(value=>value+1);
+   }
   }catch{
    if(!request.signal.aborted)setOnline(false);
   }finally{
@@ -926,18 +936,18 @@ export default function App(){
  async function logout(){try{await fetch(`${API}/api/auth/logout`,{method:'POST'})}finally{setCurrentUser(null);setOperatorName('');setPrograms([]);setCalendarData({start:'',services:[]});setAuthMode('login');setSection('Visão Geral')}}
  async function lookupOS(){setLookup(null);setLookupMsg('');if(!os.trim())return;try{const r=await fetch(`${API}/api/program-services/lookup?os=${encodeURIComponent(os.trim())}`);const d=await r.json();if(!r.ok)throw Error(d.error);setLookup(d);setLookupMsg(!d.found?'Ordem não encontrada na Base de dados.':d.state==='Já finalizada'?'Já finalizada':d.state==='Já programada'?'Já programada':'Encontrada e disponível. Campos E até J serão preenchidos automaticamente.')}catch(e){setLookupMsg(e instanceof Error?e.message:'Falha na consulta.')}}
  function openNew(){setModalDirty(false);if(!operatorName){setSection('Configurações');setNotice('Configure primeiro o nome do programador.');return}setEditing(null);setOs('');setTeam(PRIMARY[0]);setDate('');setAuth('');setIntervention('');setStatus('');setReason('');setObs('');setLookup(null);setLookupMsg('');setShowAdd(true)}
- async function openEdit(p:Program){
-  if(p.summary){
+ async function openProgramById(id:number){
    setBusy(true);
    try{
-    const response=await fetch(`${API}/api/program-services/${p.id}`);
+    const response=await fetch(`${API}/api/program-services/${id}`);
     const data=await response.json();
     if(!response.ok)throw Error(data.error||'Falha ao carregar os detalhes.');
     openEdit(data);
    }catch(error){setNotice(error instanceof Error?error.message:'Falha ao carregar os detalhes.');}
    finally{setBusy(false);}
-   return;
-  }
+ }
+ async function openEdit(p:Program){
+  if(p.summary)return openProgramById(p.id);
 setProgramConflict(false);setModalDirty(false);setEditing(p);setOs(p.execution_order);setTeam(p.team_code||PRIMARY[0]);setDate(p.scheduled_date||'');setAuth(p.authorization||'');setIntervention(p.shutdown_mode||'');setStatus(p.status||'');setReason(p.reason||'');setObs(p.observation||'');setLookup({found:true,data:p.lookup,eligible:true,already_registered:true});setLookupMsg('Cadastro carregado.');setShowAdd(true)}
  async function previewBulk(){setBusy(true);try{const r=await fetch(`${API}/api/program-services/bulk-preview?orders=${encodeURIComponent(bulkText)}`);const d=await r.json();if(!r.ok)throw Error(d.error);setBulkItems((d.items||[]).map((item: {execution_order:string})=>({...item,authorization:bulkItems.find(current=>current.execution_order===item.execution_order)?.authorization||''})));setBulkDuplicates(d.duplicates_in_paste||0);if(!d.items?.length)setNotice('Cole pelo menos uma Ordem de Serviço.')}catch(e){setNotice(e instanceof Error?e.message:'Falha ao consultar ordens')}finally{setBusy(false)}}
  function moveBulk(index:number,delta:number){setBulkItems(items=>{const next=[...items],to=index+delta;if(to<0||to>=next.length)return items;[next[index],next[to]]=[next[to],next[index]];return next})}
@@ -1205,7 +1215,7 @@ setProgramConflict(false);setModalDirty(false);setEditing(p);setOs(p.execution_o
    {section==='Calendário'?<button className="primary" onClick={openNew}><Plus size={16}/> Novo serviço</button>:section==='Cadastro de serviços'?<>{currentUser.role==='admin'&&<button type="button" className="connection-refresh program-sync-trigger" onClick={()=>setProgramSheetSyncOpen(true)}><RefreshCw size={16}/> Sincronizar planilha</button>}<button className="primary" disabled={!operatorName} onClick={openNew}><Plus size={16}/> Novo cadastro</button></>:section==='Demandas Extras'?<button className="primary" disabled={!operatorName} onClick={openExtraNew}><Plus size={16}/> Nova demanda extra</button>:section==='Indisponibilidades'?<button className="primary" disabled={!operatorName} onClick={openUnavailability}><Plus size={16}/> Nova indisponibilidade</button>:null}
   </div></header>
  {notice&&<div className="notice"><CheckCircle2 size={16}/>{notice}<button onClick={()=>setNotice('')}><X size={15}/></button></div>}
- {section==='Relatórios'&&<WeeklyReports initialWeek={reportStart}/> }
+ {section==='Relatórios'&&<WeeklyReports initialWeek={reportStart} revision={reportRevision} onOpenOrder={openProgramById}/> }
  {section==='Visão Geral'&&<Overview onOpenCalendar={day=>{setWeek(monday(new Date(`${day}T12:00:00`)));setSection('Calendário')}}/>}
  {section==='Calendário'?<><div className="intro"><div><h2>Programação semanal</h2><p>{calendarTeams.length} equipes · {dates.length} dias</p></div></div><div className="toolbar"><div className="week"><button onClick={()=>setWeek(d=>new Date(d.getFullYear(),d.getMonth(),d.getDate()-7,12))}><ChevronLeft/></button><button onClick={()=>setWeek(monday(new Date()))}>Hoje</button><button onClick={()=>setWeek(d=>new Date(d.getFullYear(),d.getMonth(),d.getDate()+7,12))}><ChevronRight/></button><b>Semana {isoWeekInfo(week).week} / {isoWeekInfo(week).year} · {br(iso(dates[0]))} — {br(iso(dates[6]))}</b></div><label className="search"><Search size={16}/><input value={search} onChange={e=>setSearch(e.target.value)} placeholder="Buscar Ordem de Serviço ou equipe"/></label></div><div className="calendar-legend"><span><i aria-hidden="true" className="legend-green"></i> Serviço agendado</span><span><i className="legend-orange"></i> Sem retorno após o dia programado</span><span><i className="legend-white"></i> Sem agendamento</span><span><i className="legend-red"></i> Indisponibilidade</span><span><i className="legend-blue"></i> Demandas extras</span><span><i className="legend-shutdown"></i> Desligamento</span></div><div className="gridwrap calendar-scroll" tabIndex={0} role="region" aria-label="Grade semanal por equipe"><div className="calendar"><div className="corner">EQUIPE</div>{dates.map((d,i)=><div className="dayhead" key={i} aria-current={iso(d)===currentDay?'date':undefined}><b>{DAYS[i]}</b><small>{br(iso(d))}{iso(d)===currentDay&&<span className="calendar-today">Hoje</span>}</small></div>)}{calendarTeams.map(t=><div className="teamrow" key={t}><div className="teamname"><span>{t||'Sem equipe'}</span>
    <small className="calendar-team-goal" title={goalWorkdays&&calendarGoals[t]!==undefined?`Meta de referência em ${goalWorkdays} dias trabalhados: ${brlPrice.format(calendarGoals[t]*goalWorkdays/100)}`:undefined}>{calendarGoals[t]!==undefined?`Meta ${brlPrice.format(calendarGoals[t]/100)}`:'Sem meta'}</small>
