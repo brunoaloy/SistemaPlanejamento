@@ -541,6 +541,79 @@ function BulkAuditDialog({onClose}:{onClose:()=>void}){
  </div>;
 }
 
+type ProgramSyncRow={line:number;order:string;date:string;team:string;message:string;kind?:'insert'|'update';
+ before?:Record<string,string>;after?:Record<string,string>};
+type ProgramSyncPreview={token:string;items:ProgramSyncRow[];review:ProgramSyncRow[];identical:number;duplicates:number;baseline:number};
+const programSyncFields:Record<string,string>={origin:'Origem',authorization:'SI',status:'Status',reason:'Motivo',observation:'Observação'};
+
+function ProgramSheetSync({onClose,onSynced}:{onClose:()=>void;onSynced:(message:string)=>Promise<void>}){
+ const [preview,setPreview]=useState<ProgramSyncPreview|null>(null);
+ const [busy,setBusy]=useState<'preview'|'commit'|null>(null);
+ const [show,setShow]=useState<'changes'|'review'>('changes');
+ const [error,setError]=useState('');
+ const rows=preview?(show==='changes'?preview.items:preview.review):[];
+ const window=useTableWindow(rows,show+String(preview?.token||''));
+
+ async function request(action:'preview'|'commit'){
+  if(busy)return;
+  setError('');
+  setBusy(action);
+  if(action==='preview')setPreview(null);
+  try{
+   const response=await fetch(`/api/google-sheets/program-sync/${action}`,{
+    method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(action==='commit'?{token:preview?.token}:{}),
+   });
+   const data=await response.json();
+   if(!response.ok)throw Error(data.error||'Falha ao sincronizar o Cadastro de Serviços.');
+   if(action==='preview'){
+    setPreview(data);
+    setShow(data.items.length?'changes':'review');
+   }else{
+    await onSynced(`Planilha sincronizada. ${data.inserted} cadastro(s) incluído(s), ${data.updated} atualizado(s) e ${data.review} pendência(s) para revisão.`);
+   }
+  }catch(error){setError(error instanceof Error?error.message:'Falha na sincronização.')}
+  finally{setBusy(null);}
+ }
+
+ return <div className="overlay" onClick={()=>{if(!busy)onClose();}}>
+  <section className="modal program-sync-modal" role="dialog" aria-modal="true" aria-labelledby="program-sync-title" onClick={event=>event.stopPropagation()}
+   onKeyDown={event=>{if(event.key==='Escape'&&!busy)onClose();}}>
+   <div className="modalhead"><div><h2 id="program-sync-title">Sincronizar Cadastro de Serviços</h2><small>Origem: aba Cadastro de serviço da planilha oficial.</small></div>
+    <button type="button" disabled={Boolean(busy)} aria-label="Fechar sincronização" onClick={onClose}><X/></button>
+   </div>
+   <div><button className="primary" type="button" disabled={Boolean(busy)} onClick={()=>request('preview')}>
+    <RefreshCw size={15}/> {busy==='preview'?'Consultando planilha…':'Buscar e comparar'}
+   </button></div>
+   {error&&<div className="warning" role="alert">{error}</div>}
+   {preview&&<>
+    <p>{preview.items.filter(item=>item.kind==='insert').length} novos · {preview.items.filter(item=>item.kind==='update').length} atualizações · {preview.identical} já conferidos · {preview.review.length} pendências · {preview.duplicates} repetições idênticas</p>
+    <div className="cadastro-views" aria-label="Resultados da comparação">
+     <button type="button" aria-pressed={show==='changes'} disabled={Boolean(busy)} onClick={()=>setShow('changes')}>Alterações a aplicar</button>
+     <button type="button" aria-pressed={show==='review'} disabled={Boolean(busy)} onClick={()=>setShow('review')}>Pendências para revisão</button>
+    </div>
+    <div className="program-sync-results">
+     <div className="tablewrap"><table>
+      <thead><tr><th scope="col">Linha</th><th scope="col">Ordem</th><th scope="col">Data</th><th scope="col">Equipe</th><th scope="col">Resultado</th></tr></thead>
+      <tbody>{window.visible.map(row=><tr key={row.line}><td>{row.line}</td><td>{row.order}</td><td>{row.date?br(row.date):'Sem data'}</td><td>{row.team||'Sem equipe'}</td>
+       <td><b>{row.message}</b>{row.after&&<ul>{Object.entries(row.after).filter(([field,value])=>row.before?.[field]!==undefined||value).map(([field,value])=>
+        <li key={field}>{programSyncFields[field]||field} {row.before?.[field]!==undefined&&<><span>{row.before[field]||'—'}</span> → </>}{value||'—'}</li>
+       )}</ul>}</td>
+      </tr>)}</tbody>
+     </table></div>
+     {!rows.length&&<p>{show==='changes'?'Nenhuma alteração pronta para aplicar.':'Nenhuma pendência encontrada.'}</p>}
+     <RecordsPagination label="Paginação da prévia da sincronização" {...window.pagination} loading={Boolean(busy)}/>
+    </div>
+   </>}
+   <div className="confirmrow">
+    <button type="button" disabled={Boolean(busy)} onClick={onClose}>Fechar</button>
+    {preview&&<button type="button" className="primary" disabled={Boolean(busy)||(!preview.items.length&&!preview.baseline)} onClick={()=>request('commit')}>
+     <Save size={15}/> {busy==='commit'?'Sincronizando…':'Confirmar sincronização'}
+    </button>}
+   </div>
+  </section>
+ </div>;
+}
+
 type SiprogSchedule = {order:string;date:string;team:string};
 type SiprogChanges = {
  last_export:{at:string;by:string;exported_count:number;week_count:number}|null;
@@ -685,6 +758,7 @@ function PendingSchedule({rows,teams,canSchedule,onOpen,onScheduled,onRefresh}:{
 export default function App(){
  const [cadastroView,setCadastroView]=useState<'todos'|'pendentes'>('todos');
  const [bulkAuditOpen,setBulkAuditOpen]=useState(false);
+ const [programSheetSyncOpen,setProgramSheetSyncOpen]=useState(false);
  const [density,setDensity]=useAppearancePreference<TableDensity>('planejamento.table-density','comfortable',['comfortable','compact']);
  const [sidebar,setSidebar]=useAppearancePreference('planejamento.sidebar','expanded',['expanded','collapsed'] as const);
  const [theme,setTheme]=useAppearancePreference<ThemePreference>('planejamento.theme','system',['system','light','dark']);
@@ -1114,7 +1188,7 @@ setProgramConflict(false);setModalDirty(false);setEditing(p);setOs(p.execution_o
     <span className="connection-status" role="status" data-online={online}><i aria-hidden="true"/>{online?'Banco local conectado':'Banco local desconectado'}</span>
     <button className="connection-refresh" type="button" title="Atualizar conexão" aria-label="Atualizar conexão" onClick={refresh}><RefreshCw size={16}/></button>
    </div>
-   {section==='Calendário'?<button className="primary" onClick={openNew}><Plus size={16}/> Novo serviço</button>:section==='Cadastro de serviços'?<button className="primary" disabled={!operatorName} onClick={openNew}><Plus size={16}/> Novo cadastro</button>:section==='Demandas Extras'?<button className="primary" disabled={!operatorName} onClick={openExtraNew}><Plus size={16}/> Nova demanda extra</button>:section==='Indisponibilidades'?<button className="primary" disabled={!operatorName} onClick={openUnavailability}><Plus size={16}/> Nova indisponibilidade</button>:null}
+   {section==='Calendário'?<button className="primary" onClick={openNew}><Plus size={16}/> Novo serviço</button>:section==='Cadastro de serviços'?<>{currentUser.role==='admin'&&<button type="button" className="connection-refresh program-sync-trigger" onClick={()=>setProgramSheetSyncOpen(true)}><RefreshCw size={16}/> Sincronizar planilha</button>}<button className="primary" disabled={!operatorName} onClick={openNew}><Plus size={16}/> Novo cadastro</button></>:section==='Demandas Extras'?<button className="primary" disabled={!operatorName} onClick={openExtraNew}><Plus size={16}/> Nova demanda extra</button>:section==='Indisponibilidades'?<button className="primary" disabled={!operatorName} onClick={openUnavailability}><Plus size={16}/> Nova indisponibilidade</button>:null}
   </div></header>
  {notice&&<div className="notice"><CheckCircle2 size={16}/>{notice}<button onClick={()=>setNotice('')}><X size={15}/></button></div>}
  {section==='Relatórios'&&<WeeklyReports initialWeek={reportStart}/> }
@@ -1201,6 +1275,8 @@ setProgramConflict(false);setModalDirty(false);setEditing(p);setOs(p.execution_o
   {(calendarItems.length>0||extraDemands.some(x=>x.team_code===calendarCell.team&&x.completion_date===calendarCell.date&&x.status))&&<footer className="calendar-modal-footer">{copyNotice&&<div className="notice" role="status">{copyNotice}</div>}<div className="calendar-modal-actions"><button disabled={orderSaving||!operatorName} onClick={saveCalendarOrder}><Save size={14}/> {orderSaving?'Salvando sequência...':'Salvar ordem da rota'}</button><button type="button" className="primary" onClick={async()=>{const dayExtras=extraDemands.filter(x=>x.team_code===calendarCell.team&&x.completion_date===calendarCell.date&&x.status);const extraTxt=dayExtras.map(x=>[`DEMANDA EXTRA`, `Localidade: ${x.locality||''}`, `Ocorrência: ${x.occurrence||''}`, `NDS: ${x.nds||''}`, `Equipe: ${x.team_code||''}`, `Data de conclusão: ${x.completion_date?br(x.completion_date):''}`, `Ordem: ${x.execution_order||''}`, `AL: ${x.al||''}`, `Nº Comp: ${x.component_no||''}`, `Barramento: ${x.busbar||''}`, `Descrição: ${x.anomaly_description||''}`, `Qtd_def: ${x.defect_qty||''}`, `SI: ${x.si||''}`, `Motivo: ${x.reason_observation||''}`, `Status: ${x.status||''}`].join('\n')).join('\n\n');const txt=[calendarItems.map(p=>shareText(p)).join('\n\n'),extraTxt].filter(Boolean).join('\n\n');const copied=await copyTextCompat(txt);if(copied){setManualCopyText('');setCopyNotice('Todos os serviços copiados na sequência atual. Prontos para colar no WhatsApp.')}else{setManualCopyText(txt);setCopyNotice('O navegador bloqueou a cópia automática. O texto está no campo abaixo: clique nele, pressione Ctrl+A e depois Ctrl+C.')}}}><CopyIcon/> Copiar todos para WhatsApp</button></div></footer>}
  </dialog>}
  {bulkOpen&&<div className="overlay" onClick={()=>setBulkOpen(false)}><div className="modal" style={{width:'min(900px,100%)',maxHeight:'92vh',overflow:'auto'}} onClick={e=>e.stopPropagation()}><div className="modalhead"><h2>Lançamento em massa</h2><button onClick={()=>setBulkOpen(false)}><X/></button></div><div className="twocol"><label>Equipe<select value={bulkTeam} onChange={e=>setBulkTeam(e.target.value)}>{teams.filter(t=>t.category==='primaria'||t.category==='retorno'||t.category==='especial').map(t=><option key={t.code} value={t.code}>{t.code}</option>)}</select></label><label>Data de programação<input type="date" value={bulkDate} onChange={e=>setBulkDate(e.target.value)}/></label><ShutdownSelect value={bulkIntervention} onChange={setBulkIntervention}/></div><label>Ordens de Serviço — cole uma por linha ou uma coluna do Excel<textarea rows={7} value={bulkText} onChange={e=>setBulkText(e.target.value)} placeholder={'6001501396\n6001501377\n6001483964'} /></label><div className="confirmrow"><span>{bulkItems.length} ordem(ns) consultada(s) · {bulkDuplicates} repetição(ões) removida(s) da colagem</span><button className="primary" disabled={busy||!bulkText.trim()} onClick={previewBulk}>{busy?'Consultando...':'Consultar Base de dados'}</button></div>{bulkItems.length>0&&<><div className="tablewrap"><table><thead><tr><th>Seq.</th><th>Ordem de Serviço</th><th>Descrição</th><th>Valor de referência</th><th>SI</th><th>Resultado</th><th>Organizar</th></tr></thead><tbody>{bulkItems.map((it,i)=><tr key={it.execution_order}><td>{i+1}</td><td><b>{it.execution_order}</b></td><td>{it.data?.descricao||'—'}</td><td><ServicePriceCell price={it.service_price}/></td><td><input aria-label={`SI da ordem ${it.execution_order}`} value={it.authorization||''} disabled={!it.eligible||busy} onChange={e=>setBulkItems(items=>items.map(item=>item.execution_order===it.execution_order?{...item,authorization:e.target.value}:item))}/></td><td>{it.issue==='Encontrada e disponível'?<span style={{color:'#16865f'}}>Encontrada e disponível</span>:<span style={{color:it.issue==='Já finalizada'?'#b42318':'#a46b17'}}>{it.issue||'—'}</span>}</td><td><button disabled={i===0} onClick={()=>moveBulk(i,-1)}>↑</button> <button disabled={i===bulkItems.length-1} onClick={()=>moveBulk(i,1)}>↓</button></td></tr>)}</tbody></table></div><small>A ordem da colagem é preservada. Use as setas para ajustar a sequência antes de gravar. Somente ordens com resultado "Encontrada e disponível" serão lançadas.</small><div className="confirmrow"><span>{bulkItems.filter(x=>x.found&&x.eligible).length} ordem(ns) apta(s) para lançamento</span><button className="primary" disabled={busy||!bulkDate||!bulkTeam||!bulkItems.some(x=>x.found&&x.eligible&&!x.already_registered)} onClick={saveBulk}>{busy?'Gravando...':'Confirmar lançamento'}</button></div></>}</div></div>}
+ {currentUser.role==='admin'&&programSheetSyncOpen&&<ProgramSheetSync onClose={()=>setProgramSheetSyncOpen(false)}
+  onSynced={async message=>{setProgramSheetSyncOpen(false);setNotice(message);await refresh();}}/>}
  {bulkAuditOpen&&<BulkAuditDialog onClose={()=>setBulkAuditOpen(false)}/>}
  {siprogReview&&<div className="overlay" onClick={()=>{if(!exportingSiprog)setSiprogReview(null)}}>
   <section className="modal siprog-review-modal" role="dialog" aria-modal="true" aria-labelledby="siprog-review-title"

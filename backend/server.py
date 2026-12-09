@@ -59,6 +59,7 @@ GOOGLE_PREVIEW_TTL=datetime.timedelta(minutes=45)
 LOGGER=logging.getLogger("planejamento")
 _google_previews={}
 _google_previews_lock=threading.Lock()
+_program_sync_previews={}
 # SQLite prepara o conjunto dos executados uma vez, usando o índice por status.
 EXECUTED_ORDER_PREDICATE="""COALESCE(TRIM(s.execution_order) IN (
  SELECT TRIM(execution_order) FROM service_returns WHERE status='Executado'
@@ -93,6 +94,10 @@ def init_db():
   CREATE TABLE IF NOT EXISTS service_price_catalog(
    description_key TEXT PRIMARY KEY,description TEXT NOT NULL,amount TEXT NOT NULL,unit TEXT NOT NULL,
    status TEXT NOT NULL,confidence TEXT NOT NULL,codes TEXT NOT NULL);
+  CREATE TABLE IF NOT EXISTS program_sheet_snapshot(
+   spreadsheet_id TEXT NOT NULL,execution_order TEXT NOT NULL,scheduled_date TEXT NOT NULL,
+   team_code TEXT NOT NULL,snapshot_json TEXT NOT NULL,
+   PRIMARY KEY(spreadsheet_id,execution_order,scheduled_date,team_code));
   CREATE TABLE IF NOT EXISTS import_batches(id INTEGER PRIMARY KEY AUTOINCREMENT,file_name TEXT NOT NULL,sheet_name TEXT,total_rows INTEGER NOT NULL,created_at TEXT NOT NULL,imported_by TEXT NOT NULL DEFAULT 'Registro anterior');
   CREATE TABLE IF NOT EXISTS service_plan_links(id INTEGER PRIMARY KEY AUTOINCREMENT,execution_order TEXT NOT NULL,package_month TEXT NOT NULL,created_at TEXT NOT NULL,UNIQUE(execution_order,package_month));
   CREATE TABLE IF NOT EXISTS service_edit_history(id INTEGER PRIMARY KEY AUTOINCREMENT,execution_order TEXT NOT NULL,old_payload TEXT NOT NULL,new_payload TEXT NOT NULL,changed_by TEXT NOT NULL,changed_at TEXT NOT NULL,change_type TEXT NOT NULL);
@@ -555,6 +560,191 @@ def google_sheet_config(c):
   'spreadsheet_id':app_setting(c,'google_sheets_spreadsheet_id',DEFAULT_GOOGLE_SHEET_ID),
   'gid':app_setting(c,'google_sheets_gid',DEFAULT_GOOGLE_SHEET_GID)
  }
+
+PROGRAM_SHEET_FIELDS=('origin','authorization','status','reason','observation')
+PROGRAM_SHEET_COLUMNS=('ORIGEM','SI','STATUS','MOTIVO','OBSERVACAO')
+
+def read_program_sheet(spreadsheet_id):
+ if not re.fullmatch(r'[A-Za-z0-9_-]+',spreadsheet_id):
+  raise InvalidRequest('Configure primeiro a planilha oficial na Base de Dados.')
+ if not GOOGLE_SERVICE_ACCOUNT_FILE.is_file():
+  raise InvalidRequest('Credencial do Google Sheets ausente no servidor.')
+ try:
+  from google.oauth2 import service_account
+  from google.auth.transport.requests import Request
+  import requests
+ except ImportError:
+  raise InvalidRequest('Instale as dependências da integração com o Google Sheets.') from None
+ try:
+  account=service_account.Credentials.from_service_account_file(str(GOOGLE_SERVICE_ACCOUNT_FILE),
+   scopes=['https://www.googleapis.com/auth/spreadsheets.readonly'])
+  account.refresh(Request())
+  response=requests.get(f'https://sheets.googleapis.com/v4/spreadsheets/{spreadsheet_id}/values:batchGet',
+   headers={'Authorization':f'Bearer {account.token}'},
+   params={'ranges':"'Cadastro de serviço'!A:O",'valueRenderOption':'FORMULA'},timeout=(10,45))
+  response.raise_for_status()
+  return response.json()['valueRanges'][0].get('values',[])
+ except Exception:
+  LOGGER.warning('Falha na leitura da aba Cadastro de serviço',exc_info=False)
+  raise InvalidRequest('Não foi possível ler a aba Cadastro de serviço da planilha configurada. Confira o acesso da conta de serviço e o nome da aba.') from None
+
+def program_sheet_rows(values):
+ required=('ORDEMSERVICO','EQUIPE','DATAPROGRAMACAO',*PROGRAM_SHEET_COLUMNS)
+ if not values:
+  raise InvalidRequest('A aba Cadastro de serviço está vazia.')
+ headers={normalize_sheet_header(header):index for index,header in enumerate(values[0])}
+ if any(column not in headers for column in required):
+  raise InvalidRequest('A aba precisa ter Ordem Serviço, Equipe, Data Programação, Origem, SI, Status, Motivo e Observação.')
+ rows=[]; issues=[]
+ for line,row in enumerate(values[1:],2):
+  padded=list(row)+['']*max(0,len(values[0])-len(row))
+  get=lambda column:padded[headers[column]]
+  order=order_text(get('ORDEMSERVICO'))
+  if not order: continue
+  team=str(get('EQUIPE') or '').strip().upper()
+  raw_date=get('DATAPROGRAMACAO')
+  date=program_sheet_date(raw_date)
+  original=[str(get(key) or '').strip() for key in PROGRAM_SHEET_COLUMNS]
+  status=normalize_return_status(original[2])
+  key=(order,date or '',team)
+  if order.startswith('=') or team.startswith('=') or any(value.startswith('=') for value in original):
+   issues.append(program_sync_issue(line,key,'Campo do cadastro contém fórmula não resolvida.'))
+  elif raw_date not in ('',None) and date is None:
+   issues.append(program_sync_issue(line,key,'Data de programação inválida.'))
+  elif status not in ('','Executado','Não executado','Reprogramar'):
+   issues.append(program_sync_issue(line,key,'Status sem equivalente no sistema.'))
+  else:
+   data=dict(zip(PROGRAM_SHEET_FIELDS,(original[0] or 'PLANO DE MANUTENÇÃO',original[1],status,*original[3:])))
+   rows.append((line,key,data))
+ return rows,issues
+
+def program_sheet_date(value):
+ if type(value) is int:
+  try: return (datetime.date(1899,12,30)+datetime.timedelta(days=value)).isoformat()
+  except OverflowError: return None
+ for form in ('%d/%m/%Y','%Y-%m-%d','%d/%m/%y','%d/%m/%Y %H:%M:%S'):
+  try: return datetime.datetime.strptime(str(value or '').strip(),form).date().isoformat()
+  except ValueError: pass
+ return None
+
+def program_sync_issue(line,key,message):
+ order,date,team=key
+ return {'line':line,'order':order,'date':date,'team':team,'message':message}
+
+def program_sync_plan(c,spreadsheet_id,prepared):
+ rows,invalid=prepared
+ review=list(invalid)
+ changes=[]; adopted=[]; identical=duplicates=0
+ source={}
+ for line,key,data in rows:
+  source.setdefault(key,[]).append((line,data))
+ active={r[0] for r in c.execute('SELECT code FROM teams WHERE active=1')}
+ known={order_text(r[0]) for r in c.execute('SELECT DISTINCT execution_order FROM services')}
+ snapshots={(r['execution_order'],r['scheduled_date'],r['team_code']):json.loads(r['snapshot_json'])
+  for r in c.execute('SELECT * FROM program_sheet_snapshot WHERE spreadsheet_id=?',(spreadsheet_id,))}
+ current={}
+ for row in c.execute('SELECT * FROM program_services'):
+  current.setdefault((row['execution_order'],row['scheduled_date'],row['team_code']),[]).append(row)
+ for key,entries in source.items():
+  order,date,team=key
+  line,data=entries[0]
+  if any(other!=data for _,other in entries):
+   review.append(program_sync_issue(line,key,'Há linhas divergentes para a mesma ordem, data e equipe.'))
+   continue
+  duplicates+=len(entries)-1
+  local=current.get(key,[])
+  baseline=snapshots.get(key)
+  issue=''
+  if len(local)>1:
+   issue='Há mais de um cadastro no sistema para a mesma ordem, data e equipe.'
+  elif local:
+   row=local[0]
+   before={field:row[field] for field in PROGRAM_SHEET_FIELDS}
+   if before==data:
+    identical+=1
+    if baseline!=data: adopted.append((key,data))
+    continue
+   if baseline is None:
+    issue='Cadastro existente sem referência anterior. Confira as diferenças antes de alterar.'
+   else:
+    diff={field:value for field,value in data.items() if value!=baseline[field] and value!=before[field]}
+    if not diff:
+     identical+=1
+     continue
+    if any(before[field]!=baseline[field] for field in diff):
+     issue='O mesmo campo foi alterado na planilha e no sistema.'
+    elif 'status' in diff and not diff['status'] and before['status']:
+     issue='A planilha apagou um retorno que está registrado no sistema.'
+    else:
+     changes.append({'kind':'update','line':line,'key':key,'id':row['id'],'revision':row['revision'],
+      'data':data,'before':{k:before[k] for k in diff},'changes':diff})
+  elif baseline is not None:
+   issue='A programação antiga mudou de data, equipe ou foi removida no sistema.'
+  elif order not in known:
+   issue='Ordem sem correspondência na Base de Dados.'
+  elif team and team not in active:
+   issue='Equipe não cadastrada ou inativa.'
+  elif programming_state(c,order)!='Encontrada e disponível':
+   issue='Ordem já programada ou finalizada. Confira antes de incluir outra programação.'
+  elif scheduling_conflict(c,team,date,None):
+   issue='Equipe indisponível nessa data. Confira a programação no Cadastro.'
+  else:
+   changes.append({'kind':'insert','line':line,'key':key,'data':data})
+  if issue:
+   review.append(program_sync_issue(line,key,issue))
+ # A confirmação não pode criar dois agendamentos inéditos na mesma operação sem revisão.
+ new_by_order={}
+ for item in changes:
+  if item['kind']=='insert':
+   new_by_order[item['key'][0]]=new_by_order.get(item['key'][0],0)+1
+ eligible=[]
+ for item in changes:
+  if item['kind']=='insert' and new_by_order[item['key'][0]]>1:
+   review.append(program_sync_issue(item['line'],item['key'],'A planilha propõe mais de um novo cadastro para a ordem.'))
+  else:
+   eligible.append(item)
+ return eligible,review,adopted,identical,duplicates
+
+def save_program_sheet_snapshot(c,spreadsheet_id,key,data):
+ c.execute("""INSERT INTO program_sheet_snapshot(spreadsheet_id,execution_order,scheduled_date,team_code,snapshot_json)
+  VALUES(?,?,?,?,?) ON CONFLICT(spreadsheet_id,execution_order,scheduled_date,team_code)
+  DO UPDATE SET snapshot_json=excluded.snapshot_json""",(spreadsheet_id,*key,json.dumps(data,ensure_ascii=False)))
+
+def apply_program_sync(c,spreadsheet_id,changes,adopted,actor):
+ now=datetime.datetime.now().isoformat(timespec='seconds')
+ updated=inserted=0
+ sequence={}
+ for item in changes:
+  order,date,team=item['key']
+  data=item['data']
+  diff=item.get('changes',{})
+  if item['kind']=='insert':
+   route=(team,date)
+   if date and route not in sequence:
+    sequence[route]=c.execute('SELECT COALESCE(MAX(sequence_no),0) FROM program_services WHERE team_code=? AND scheduled_date=?',route).fetchone()[0]
+   if date: sequence[route]+=1
+   sid=c.execute("""INSERT INTO program_services(execution_order,scheduled_date,team_code,origin,authorization,status,reason,
+    observation,created_at,updated_at,sequence_no) VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
+    (order,date,team,*(data[field] for field in PROGRAM_SHEET_FIELDS),now,now,sequence.get(route,0))).lastrowid
+   effective=data
+   inserted+=1
+  else:
+   sid=item['id']
+   assignments=','.join(field+'=?' for field in diff)
+   c.execute(f'UPDATE program_services SET {assignments},updated_at=? WHERE id=?',(*diff.values(),now,sid))
+   effective=c.execute('SELECT status,reason,observation FROM program_services WHERE id=?',(sid,)).fetchone()
+   updated+=1
+  add_history(c,sid,team,date,effective['status'],effective['reason'],actor,'Sincronização do Cadastro de Serviços')
+  if effective['status'] and (item['kind']=='insert' or set(diff)&{'status','reason','observation'}):
+   c.execute("""INSERT INTO service_return_history(execution_order,status,reason,observation,changed_by,changed_at,
+    team_code,scheduled_date,program_service_id) VALUES(?,?,?,?,?,?,?,?,?)""",
+    (order,effective['status'],effective['reason'],effective['observation'],actor,now,team,date,sid))
+  if item['kind']=='insert' or set(diff)&{'status','reason','observation'}:
+   refresh_current_return(c,order)
+  save_program_sheet_snapshot(c,spreadsheet_id,item['key'],data)
+ for key,data in adopted:
+  save_program_sheet_snapshot(c,spreadsheet_id,key,data)
+ return inserted,updated
 
 def normalize_sheet_header(value):
  text=unicodedata.normalize('NFKD',str(value or '').strip())
@@ -1604,6 +1794,38 @@ class Handler(BaseHTTPRequestHandler):
     with database() as c:
      set_app_setting(c,'google_sheets_spreadsheet_id',sid); set_app_setting(c,'google_sheets_gid',gid)
     return send(self,200,{'ok':True,'spreadsheet_id':sid,'gid':gid})
+   if path=='/api/google-sheets/program-sync/preview':
+    with database() as c: sheet=google_sheet_config(c)['spreadsheet_id']
+    prepared=program_sheet_rows(read_program_sheet(sheet))
+    with database() as c:
+     c.execute('BEGIN')
+     changes,review,adopted,identical,duplicates=program_sync_plan(c,sheet,prepared)
+    token=secrets.token_urlsafe(24)
+    with _google_previews_lock:
+     _program_sync_previews[self.user['id']]=(token,datetime.datetime.now(datetime.timezone.utc),sheet,prepared,changes)
+    items=[]
+    for item in changes:
+     key=item['key']
+     row=program_sync_issue(item['line'],key,'Novo cadastro' if item['kind']=='insert' else 'Atualização')
+     items.append({**row,'kind':item['kind'],'before':item.get('before',{}),'after':item.get('changes',item['data'])})
+    return send(self,200,{'token':token,'items':items,'review':review,'identical':identical,'duplicates':duplicates,'baseline':len(adopted)})
+   if path=='/api/google-sheets/program-sync/commit':
+    with _google_previews_lock: preview=_program_sync_previews.get(self.user['id'])
+    if not preview or preview[0]!=p.get('token') or datetime.datetime.now(datetime.timezone.utc)-preview[1]>GOOGLE_PREVIEW_TTL:
+     return send(self,409,{'error':'A prévia venceu. Consulte a planilha novamente.'})
+    token,_,sheet,prepared,expected=preview
+    with database() as c:
+     c.execute('BEGIN IMMEDIATE')
+     if sheet!=google_sheet_config(c)['spreadsheet_id']:
+      return send(self,409,{'error':'A origem mudou. Consulte a planilha novamente.'})
+     changes,review,adopted,_,_=program_sync_plan(c,sheet,prepared)
+     if changes!=expected:
+      return send(self,409,{'error':'O cadastro mudou após a prévia. Consulte a planilha novamente.'})
+     count=apply_program_sync(c,sheet,changes,adopted,require_operator(c))
+    with _google_previews_lock:
+     latest=_program_sync_previews.get(self.user['id'])
+     if latest and latest[0]==token: _program_sync_previews.pop(self.user['id'],None)
+    return send(self,200,{'inserted':count[0],'updated':count[1],'review':len(review)})
    if path=='/api/google-sheets/preview':
     with database() as c: cfg=google_sheet_config(c)
     if not GOOGLE_SERVICE_ACCOUNT_FILE.is_file(): return send(self,400,{'error':'Credencial não encontrada. Coloque o JSON da Conta de Serviço em secrets\\google_sheets_service_account.json no computador servidor.'})

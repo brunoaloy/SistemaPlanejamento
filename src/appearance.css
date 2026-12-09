@@ -659,3 +659,13 @@ input::placeholder, textarea::placeholder { color: var(--muted); opacity: 1; }
 .daily-report tbody tr:nth-child(even) { background: var(--surface-muted); }
 .daily-report tfoot :is(th,td) { font-weight: 700; background: var(--info-bg); color: var(--info-text); }
 .daily-report :is(th,td):nth-child(n+3) { text-align: right; }
+
+.shell .program-sync-modal { width: min(920px,100%); }
+.program-sync-modal .program-sync-results { min-height: 0; overflow: auto; }
+.program-sync-modal .tablewrap { margin-top: 0; }
+.program-sync-modal :is(td,th) { font-size: 12px; }
+.program-sync-modal td:last-child { white-space: normal; overflow-wrap: anywhere; }
+.program-sync-modal ul { padding-inline-start: 16px; margin-block: 4px 0; }
+.program-sync-modal li span { color: var(--muted); }
+.shell .program-sync-trigger { display: inline-flex; width: auto; padding: 7px 10px; align-items: center; gap: 6px; white-space: nowrap; }
+.program-sync-modal :is(.primary,.confirmrow button) { display:inline-flex; align-items:center; gap:6px; }
