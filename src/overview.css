@@ -136,3 +136,21 @@
 .overview-ups th[scope="row"], .overview-ups th:first-child { text-align: left; }
 .overview-ups [data-selected="true"] { background: var(--info-bg); color: var(--info-text); }
 .overview-ups tfoot { border-top: 1px solid var(--border); font-weight: 700; }
+
+.overview-countdown {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 9px 12px;
+  border-inline-start: 3px solid var(--accent-text);
+}
+.overview-countdown h2 { margin: 0 0 3px; font-size: 14px; }
+.overview-countdown time { color: var(--muted); font-size: 12px; }
+.overview-countdown strong {
+  margin-inline-start: auto;
+  padding: 6px 10px;
+  border-radius: var(--radius-control);
+  background: var(--info-bg);
+  color: var(--info-text);
+  font-size: 15px;
+}
