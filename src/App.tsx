@@ -63,14 +63,28 @@ function ServicePriceCell({price}:{price?:ServicePrice|null}){
  </span>;
 }
 function calendarServiceTotal(programs:Program[]){
- let cents=0, priced=0;
+ let cents=0, priced=0, executed=0, executedCents=0, executedExcluded=0;
  for(const program of programs){
   const value=program.service_price?.program_cents;
+  if(program.status?.trim()==='Executado'){
+   executed++;
+   if(value==null)executedExcluded++;
+   else executedCents+=value;
+  }
   if(value==null)continue;
   cents+=value;
   priced++;
  }
- return {cents, programmed:programs.length, label:priced?brlPrice.format(cents/100):'Sem valor total', excluded:programs.length-priced};
+ const executedPriced=executed===0||executed>executedExcluded;
+ return {
+  label:priced?brlPrice.format(cents/100):'Sem valor total', excluded:programs.length-priced,
+  executed, executedCents, executedExcluded, executedPriced, programmed:programs.length,
+  executedLabel:executedPriced?brlPrice.format(executedCents/100):'Sem valor',
+ };
+}
+
+function calendarExecutionGoal(target:number|undefined,total:ReturnType<typeof calendarServiceTotal>){
+ return goalStatus(target,{cents:total.executedCents,programmed:total.programmed,excluded:total.executedExcluded});
 }
 const isServiceDescription=(name:string)=>name.toUpperCase()==='DESCRIÇÃO DA AÇÃO P/ DEF';
 
@@ -998,7 +1012,7 @@ setProgramConflict(false);setModalDirty(false);setEditing(p);setOs(p.execution_o
  const calendarItems=calendarCell?calendarOrder.map(id=>calendarPrograms.find(p=>p.id===id)).filter((p):p is Program=>Boolean(p)):[];
  const calendarTotal=calendarServiceTotal(calendarItems);
  const selectedGoal=calendarCell?calendarGoals[calendarCell.team]:undefined;
- const selectedGoalStatus=goalStatus(selectedGoal,calendarTotal);
+ const selectedGoalStatus=calendarExecutionGoal(selectedGoal,calendarTotal);
  async function openReturnForProgram(p:Program){setModalDirty(false);if(!operatorName){setSection('Configurações');setNotice('Configure o responsável antes de registrar retornos.');return}setReturning(p);setReturnStatus(p.status||'');setReturnReason(p.reason||'');setReturnObs(p.observation||'')}
  function parseReturnBulkPaste(raw:string){
   if(!raw)return [];
@@ -1219,11 +1233,15 @@ setProgramConflict(false);setModalDirty(false);setEditing(p);setOs(p.execution_o
  {section==='Visão Geral'&&<Overview onOpenCalendar={day=>{setWeek(monday(new Date(`${day}T12:00:00`)));setSection('Calendário')}}/>}
  {section==='Calendário'?<><div className="intro"><div><h2>Programação semanal</h2><p>{calendarTeams.length} equipes · {dates.length} dias</p></div></div><div className="toolbar"><div className="week"><button onClick={()=>setWeek(d=>new Date(d.getFullYear(),d.getMonth(),d.getDate()-7,12))}><ChevronLeft/></button><button onClick={()=>setWeek(monday(new Date()))}>Hoje</button><button onClick={()=>setWeek(d=>new Date(d.getFullYear(),d.getMonth(),d.getDate()+7,12))}><ChevronRight/></button><b>Semana {isoWeekInfo(week).week} / {isoWeekInfo(week).year} · {br(iso(dates[0]))} — {br(iso(dates[6]))}</b></div><label className="search"><Search size={16}/><input value={search} onChange={e=>setSearch(e.target.value)} placeholder="Buscar Ordem de Serviço ou equipe"/></label></div><div className="calendar-legend"><span><i aria-hidden="true" className="legend-green"></i> Serviço agendado</span><span><i className="legend-orange"></i> Sem retorno após o dia programado</span><span><i className="legend-white"></i> Sem agendamento</span><span><i className="legend-red"></i> Indisponibilidade</span><span><i className="legend-blue"></i> Demandas extras</span><span><i className="legend-shutdown"></i> Desligamento</span></div><div className="gridwrap calendar-scroll" tabIndex={0} role="region" aria-label="Grade semanal por equipe"><div className="calendar"><div className="corner">EQUIPE</div>{dates.map((d,i)=><div className="dayhead" key={i} aria-current={iso(d)===currentDay?'date':undefined}><b>{DAYS[i]}</b><small>{br(iso(d))}{iso(d)===currentDay&&<span className="calendar-today">Hoje</span>}</small></div>)}{calendarTeams.map(t=><div className="teamrow" key={t}><div className="teamname"><span>{t||'Sem equipe'}</span>
    <small className="calendar-team-goal" title={goalWorkdays&&calendarGoals[t]!==undefined?`Meta de referência em ${goalWorkdays} dias trabalhados: ${brlPrice.format(calendarGoals[t]*goalWorkdays/100)}`:undefined}>{calendarGoals[t]!==undefined?`Meta ${brlPrice.format(calendarGoals[t]/100)}`:'Sem meta'}</small>
-  </div>{dates.map((d,i)=>{const day=iso(d);const items=visible.filter(p=>p.team_code===t&&p.scheduled_date===day).sort((a,b)=>(a.sequence_no||999999)-(b.sequence_no||999999));const dayPrograms=calendarPrograms.filter(p=>p.team_code===t&&p.scheduled_date===day);const overdue=day<currentDay&&dayPrograms.some(p=>!p.program_return_history?.length);const unavailable=unavailabilities.filter(u=>u.team_code===t&&u.start_date<=day&&u.end_date>=day);const extras=extraCalendarDays.get(t)?.get(day)??[];const dayTotal=calendarServiceTotal(dayPrograms);const target=calendarGoals[t];const progress=goalStatus(target,dayTotal);const shutdowns=dayPrograms.filter(programNeedsShutdown).length+extras.filter(extraNeedsShutdown).length;return <div data-today={day===currentDay||undefined} className={`cell${unavailable.length?' cell-unavailable':extras.length?' cell-extra':dayPrograms.length?(overdue?' cell-overdue':' cell-scheduled'):''}${shutdowns?' cell-shutdown':''}`} key={i}>{(shutdowns>0||unavailable.length>0||extras.length>0||dayPrograms.length>0)&&
+  </div>{dates.map((d,i)=>{const day=iso(d);const items=visible.filter(p=>p.team_code===t&&p.scheduled_date===day).sort((a,b)=>(a.sequence_no||999999)-(b.sequence_no||999999));const dayPrograms=calendarPrograms.filter(p=>p.team_code===t&&p.scheduled_date===day);const overdue=day<currentDay&&dayPrograms.some(p=>!p.program_return_history?.length);const unavailable=unavailabilities.filter(u=>u.team_code===t&&u.start_date<=day&&u.end_date>=day);const extras=extraCalendarDays.get(t)?.get(day)??[];const dayTotal=calendarServiceTotal(dayPrograms);const target=calendarGoals[t];const progress=calendarExecutionGoal(target,dayTotal);const shutdowns=dayPrograms.filter(programNeedsShutdown).length+extras.filter(extraNeedsShutdown).length;return <div data-today={day===currentDay||undefined} className={`cell${unavailable.length?' cell-unavailable':extras.length?' cell-extra':dayPrograms.length?(overdue?' cell-overdue':' cell-scheduled'):''}${shutdowns?' cell-shutdown':''}`} key={i}>{(shutdowns>0||unavailable.length>0||extras.length>0||dayPrograms.length>0)&&
  <button type="button" className="calendar-cell-summary" onClick={()=>openCalendarCell(t,day)} aria-label={`Detalhes de ${t||"Sem equipe"} em ${br(day)}`}>
   {dayPrograms.length>0&&<span data-tone="positive">{dayPrograms.length} {dayPrograms.length===1?'serviço':'serviços'}</span>}
-  {dayPrograms.length>0&&<span className="calendar-value" title={dayTotal.excluded?`${dayTotal.excluded} ordem(ns) fora da soma por falta de valor ou metragem`:'Valor de referência da equipe no dia'}>{dayTotal.label}{dayTotal.excluded>0&&dayTotal.label!=='Sem valor total'?'*':''}</span>}
-  {target!==undefined&&dayTotal.programmed>0&&<span data-goal={progress.tone} title={progress.label}>{goalPercent(dayTotal.cents,target)} da meta · {progress.label}</span>}
+  {dayPrograms.length>0&&<span className="calendar-value" title={dayTotal.excluded?dayTotal.excluded+' ordem(ns) fora da soma por falta de valor ou metragem':'Valor programado da equipe no dia'}>Prog. {dayTotal.label}{dayTotal.excluded>0&&dayTotal.label!=='Sem valor total'?'*':''}</span>}
+  {dayPrograms.length>0&&<span className="calendar-value" data-goal={progress.tone}
+   title={dayTotal.executedExcluded?dayTotal.executedExcluded+' serviço(s) executado(s) sem valor ou metragem':'Valor dos serviços com retorno Executado'}>
+   Exec. {dayTotal.executedLabel}{dayTotal.executedPriced&&dayTotal.executedExcluded>0?'*':''}
+   {target!==undefined&&dayTotal.executedPriced&&<> · {goalPercent(dayTotal.executedCents,target)} da meta</>}
+  </span>}
   {overdue&&<span data-tone="warning">Sem retorno</span>}
   {unavailable.length>0&&<span data-tone="negative">{unavailable.length} {unavailable.length===1?'indisponibilidade':'indisponibilidades'}</span>}
   {extras.length>0&&<span data-tone="info">{extras.length} {extras.length===1?'demanda extra':'demandas extras'}</span>}
@@ -1286,8 +1304,10 @@ setProgramConflict(false);setModalDirty(false);setEditing(p);setOs(p.execution_o
  {calendarCell&&<dialog ref={calendarDialogRef} className="modal calendar-modal" aria-labelledby="calendar-dialog-title"
   onCancel={e=>{e.preventDefault();closeCalendarDialog()}}
   onClick={e=>{if(e.target===e.currentTarget)closeCalendarDialog()}}><div className="modalhead"><div><h2 id="calendar-dialog-title">{calendarCell.team||'Sem equipe'}</h2><small>{br(calendarCell.date)} · {calendarItems.length} serviço(s) · {calendarDayExtras.length} demanda(s) extra(s) · {unavailabilities.filter(u=>u.team_code===calendarCell.team&&u.start_date<=calendarCell.date&&u.end_date>=calendarCell.date).length} indisponibilidade(s)</small>
-  {calendarItems.length>0&&<div className="calendar-day-value"><strong>Total de referência: {calendarTotal.label}</strong>
-   {selectedGoal!==undefined&&<small>Meta diária {brlPrice.format(selectedGoal/100)} · {goalPercent(calendarTotal.cents,selectedGoal)} · {selectedGoalStatus.label}</small>}
+  {calendarItems.length>0&&<div className="calendar-day-value"><strong>Executado {calendarTotal.executedLabel} · {calendarTotal.executed} de {calendarItems.length} serviços</strong>
+   {selectedGoal!==undefined&&<small>Meta diária {brlPrice.format(selectedGoal/100)}{calendarTotal.executedPriced&&<> · {goalPercent(calendarTotal.executedCents,selectedGoal)} da meta · {selectedGoalStatus.label}</>}</small>}
+   <small>Valor programado {calendarTotal.label}</small>
+   {calendarTotal.executedExcluded>0&&<small>{calendarTotal.executedExcluded} serviço(s) executado(s) fora da soma por falta de valor ou metragem.</small>}
    {selectedGoal!==undefined&&goalWorkdays&&<small>Referência mensal ({goalWorkdays} dias trabalhados): {brlPrice.format(selectedGoal*goalWorkdays/100)}</small>}
    {calendarTotal.excluded>0&&<small>{calendarTotal.excluded} ordem(ns) sem valor somável. Preço por metro fica fora quando não há metragem.</small>}
   </div>}</div><button type="button" aria-label="Fechar detalhes do dia" onClick={closeCalendarDialog}><X/></button></div>
