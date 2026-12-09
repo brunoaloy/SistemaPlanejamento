@@ -104,6 +104,13 @@ def init_db():
  with database() as c:
   c.execute('PRAGMA journal_mode=WAL')
   c.executescript('''
+  CREATE TABLE IF NOT EXISTS user_feedback(
+   id INTEGER PRIMARY KEY, author TEXT NOT NULL, module TEXT NOT NULL,
+   kind TEXT NOT NULL CHECK(kind IN ('problem','improvement')), title TEXT NOT NULL,
+   description TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'open'
+    CHECK(status IN ('open','in_progress','resolved')),
+   created_at TEXT NOT NULL
+  );
   CREATE TABLE IF NOT EXISTS service_price_catalog(
    description_key TEXT PRIMARY KEY,description TEXT NOT NULL,amount TEXT NOT NULL,unit TEXT NOT NULL,
    status TEXT NOT NULL,confidence TEXT NOT NULL,codes TEXT NOT NULL);
@@ -200,6 +207,8 @@ def init_db():
   pscols={r['name'] for r in c.execute('PRAGMA table_info(program_services)').fetchall()}
   if 'sequence_no' not in pscols: c.execute('ALTER TABLE program_services ADD COLUMN sequence_no INTEGER NOT NULL DEFAULT 0')
   if 'revision' not in pscols: c.execute('ALTER TABLE program_services ADD COLUMN revision INTEGER NOT NULL DEFAULT 1')
+  if 'support_teams' not in pscols:
+   c.execute("ALTER TABLE program_services ADD COLUMN support_teams TEXT NOT NULL DEFAULT ''")
   if 'shutdown_mode' not in pscols:
    c.execute("ALTER TABLE program_services ADD COLUMN shutdown_mode TEXT NOT NULL DEFAULT '' CHECK (shutdown_mode IN ('','with_shutdown','without_shutdown'))")
    c.execute('DROP TRIGGER IF EXISTS program_services_revision')
@@ -1373,6 +1382,16 @@ def shutdown_mode(value):
   raise InvalidRequest('Selecione um tipo de intervenção válido.')
  return value
 
+def bulk_support_teams(c, item, primary):
+ codes=item.get('support_teams',[])
+ if not isinstance(codes,list) or any(not isinstance(code,str) for code in codes):
+  raise InvalidRequest('Selecione equipes de apoio válidas.')
+ if not codes: return ''
+ valid={row['code'] for row in c.execute('SELECT code FROM teams WHERE active=1')}
+ if shutdown_mode(item.get('shutdown_mode',''))!='with_shutdown' or any(code==primary or code not in valid for code in codes):
+  raise InvalidRequest('Selecione equipes de apoio ativas diferentes da equipe principal.')
+ return ', '.join(dict.fromkeys(codes))
+
 def scheduling_conflict(c,team,date,acknowledgment):
  teams=[team] if isinstance(team,str) else sorted(set(team))
  if not teams or not date:
@@ -1503,6 +1522,15 @@ class Handler(BaseHTTPRequestHandler):
    with database() as c: count=c.execute('SELECT COUNT(*) n FROM app_users').fetchone()['n']
    return send(self,200,{'setup_required':count==0})
   if not self._authorize(): return
+  if path=='/api/feedback':
+   if not self._require_admin(): return
+   try: before=int(q.get('before',['0'])[0])
+   except ValueError: return send(self,400,{'error':'Página inválida.'})
+   if before<0 or before>=2**63: return send(self,400,{'error':'Página inválida.'})
+   with database() as c:
+    rows=c.execute('SELECT * FROM user_feedback WHERE id<? ORDER BY id DESC LIMIT 51' if before else
+     'SELECT * FROM user_feedback ORDER BY id DESC LIMIT 51',(before,) if before else ()).fetchall()
+   return send(self,200,{'items':[dict(row) for row in rows[:50]],'next':rows[49]['id'] if len(rows)>50 else None})
   if path=='/api/auth/me': return send(self,200,{'user':self.user})
   if path in ('/api/measurement/production','/api/measurement/budget'):
    period=None
@@ -2002,6 +2030,21 @@ class Handler(BaseHTTPRequestHandler):
     with database() as c: c.execute('DELETE FROM app_sessions WHERE token_hash=?',(token_hash,))
     self._clear_session_cookie(); return send(self,200,{'ok':True})
    if not self._authorize(): return
+   if path=='/api/feedback':
+    kind=p.get('kind')
+    title=p.get('title')
+    description=p.get('description')
+    module=p.get('module')
+    if (kind not in ('problem','improvement') or not isinstance(title,str)
+     or not 1<=len(title.strip())<=120 or not isinstance(description,str)
+     or not 1<=len(description.strip())<=4000 or not isinstance(module,str) or len(module)>80):
+     return send(self,400,{'error':'Confira o tipo, o título e a descrição do relato.'})
+    with database() as c:
+     c.execute('INSERT INTO user_feedback(author,module,kind,title,description,created_at) VALUES(?,?,?,?,?,?)',
+      (self.user['display_name'],module.strip(),kind,title.strip(),description.strip(),
+       datetime.datetime.now(datetime.timezone.utc).isoformat(timespec='seconds')))
+    return send(self,201,{'ok':True})
+
    if path in ('/api/services/exclude','/api/services/restore') and not self._require_admin(): return
    if path=='/api/program-services/selection':
     ids=p.get('ids')
@@ -2541,7 +2584,7 @@ class Handler(BaseHTTPRequestHandler):
        state=programming_state(c,os)
        if state!='Encontrada e disponível': raise ValueError(f'Ordem {os}: {state}.')
        next_seq=c.execute('SELECT COALESCE(MAX(sequence_no),0)+1 AS n FROM program_services WHERE team_code=? AND scheduled_date=?',(team,date)).fetchone()['n']
-       cur=c.execute('INSERT INTO program_services(execution_order,origin,team_code,scheduled_date,authorization,status,reason,observation,created_at,updated_at,sequence_no,shutdown_mode) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',(os,'PLANO DE MANUTENÇÃO',team,date,str(item.get('authorization','')),str(item.get('status','')),str(item.get('reason','')),str(item.get('observation','')),now,now,next_seq,shutdown_mode(item.get('shutdown_mode',''))))
+       cur=c.execute('INSERT INTO program_services(execution_order,origin,team_code,scheduled_date,authorization,status,reason,observation,created_at,updated_at,sequence_no,shutdown_mode,support_teams) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)',(os,'PLANO DE MANUTENÇÃO',team,date,str(item.get('authorization','')),str(item.get('status','')),str(item.get('reason','')),str(item.get('observation','')),now,now,next_seq,shutdown_mode(item.get('shutdown_mode','')),bulk_support_teams(c,item,team)))
        sid=cur.lastrowid
        if date and team: add_history(c,sid,team,date,str(item.get('status','')),str(item.get('reason','')),actor,'Cadastro')
        refresh_current_return(c,os)
@@ -2578,6 +2621,15 @@ class Handler(BaseHTTPRequestHandler):
   except Exception: return self._internal_error()
  def do_PUT(self):
   if not self._authorize(): return
+  feedback=re.fullmatch(r'/api/feedback/([0-9]{1,18})',urlparse(self.path).path)
+  if feedback:
+   if not self._require_admin(): return
+   try: status=self._json().get('status')
+   except InvalidRequest as error: return send(self,400,{'error':str(error)})
+   if status not in ('open','in_progress','resolved'): return send(self,400,{'error':'Status inválido.'})
+   with database() as c:
+    updated=c.execute('UPDATE user_feedback SET status=? WHERE id=?',(status,int(feedback[1]))).rowcount
+   return send(self,200,{'ok':True}) if updated else send(self,404,{'error':'Relato não encontrado.'})
   em=re.match(r'^/api/extra-demands/(\d+)$',urlparse(self.path).path)
   if em:
    try:

@@ -1,0 +1,68 @@
+.feedback-trigger { flex-shrink: 0; }
+.feedback-confirmation:empty { display: none; }
+.feedback-dialog {
+  width: min(32rem, calc(100% - 2rem));
+  max-height: calc(100% - 2rem);
+  box-sizing: border-box;
+  border: 1px solid var(--line, #8996a8);
+  border-radius: 12px;
+  padding: 1.25rem;
+  background: var(--surface);
+  color: var(--text);
+}
+.feedback-dialog::backdrop { background: rgb(15 23 42 / 55%); }
+.feedback-dialog form, .feedback-dialog label { display: grid; gap: .6rem; }
+.feedback-dialog h2, .feedback-dialog p, .feedback-item h2 { margin: 0; }
+.feedback-dialog textarea { width: 100%; resize: vertical; }
+.feedback-actions, .feedback-item-heading {
+  display: flex;
+  gap: .75rem;
+  justify-content: space-between;
+  align-items: flex-start;
+  flex-wrap: wrap;
+}
+.feedback-actions { justify-content: flex-end; margin-top: .5rem; }
+.feedback-item { padding: 1rem 0; border-bottom: 1px solid var(--line, #8996a8); }
+.feedback-item label { display: grid; gap: .25rem; }
+.feedback-item p { white-space: pre-wrap; overflow-wrap: anywhere; }
+
+
+.bulk-support-options { display: flex; flex-wrap: wrap; gap: .5rem 1rem; }
+.bulk-support-options label { display: inline-flex; align-items: center; gap: .3rem; }
+.bulk-support-options input { width: auto; }
+.shell .page-header.with-feedback {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, auto) auto;
+}
+.with-feedback .header-controls { justify-content: flex-end; }
+.page-feedback {
+  position: relative;
+  justify-self: end;
+}
+.page-feedback .feedback-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: .4rem;
+  min-height: 36px;
+  text-align: start;
+}
+.feedback-confirmation:not(:empty) {
+  position: absolute;
+  inset: calc(100% + .25rem) 0 auto auto;
+  z-index: 2;
+  width: max-content;
+  max-width: 13rem;
+  padding: .35rem .5rem;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: .35rem;
+}
+@media (max-width: 1100px) {
+  .shell .page-header.with-feedback { grid-template-columns: minmax(0, 1fr) minmax(0, auto); }
+  .with-feedback .header-controls { grid-column: 1 / -1; grid-row: 2; justify-content: flex-start; }
+  .page-feedback { grid-column: 2; grid-row: 1; }
+}
+@media (max-width: 480px) {
+  .page-feedback .feedback-trigger { max-width: 8rem; }
+  .page-feedback .feedback-trigger svg { flex-shrink: 0; }
+}
