@@ -4,6 +4,16 @@ import { Search } from 'lucide-react';
 
 type CatalogService = { id:string; description:string; codes:string; unit:string; unit_cents:number; by_meter:boolean };
 
+// O catálogo também contém orçamentos de ordens específicas, identificadas por GEO ou código do equipamento.
+const specificOrder=/\b(?:GEOS?|(?:DEL|REV|VET)[ _-]?\d+|(?:RG|CF|IT)\d{4,}[A-Z0-9]*|\d{5,})\b/i;
+
+export function serviceValueOptions(services:CatalogService[]){
+  return services.filter(service=>!specificOrder.test(service.id)).map(service=>({
+    ...service,
+    description:service.description.replace(/\s*\(\s*corrente de moto\s*\)\s*$/i,''),
+  }));
+}
+
 const money=new Intl.NumberFormat('pt-BR',{style:'currency',currency:'BRL'});
 const searchKey=(value:string)=>value.normalize('NFD').replace(/\p{Diacritic}/gu,'').toLocaleLowerCase('pt-BR');
 
@@ -34,7 +44,7 @@ export default function ServiceValues(){
         const response=await fetch('/api/service-prices',{signal:request.signal});
         const data=await response.json();
         if(!response.ok)throw Error(data.error||'Falha ao consultar o catálogo de valores.');
-        if(!request.signal.aborted)setCatalog(data.services);
+        if(!request.signal.aborted)setCatalog(serviceValueOptions(data.services));
       }catch(error){
         if(!request.signal.aborted)setError(error instanceof Error?error.message:'Falha ao consultar o catálogo de valores.');
       }
