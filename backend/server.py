@@ -750,7 +750,7 @@ def siprog_schedule_fields(row):
 def weekly_report(c,start,end):
  first=datetime.date.fromisoformat(start)
  last=datetime.date.fromisoformat(end)
- dates=[(first+datetime.timedelta(days=i)).isoformat() for i in range(7)]
+ dates=[(first+datetime.timedelta(days=i)).isoformat() for i in range((last-first).days+1)]
  today=datetime.date.today().isoformat()
  programs=c.execute("""SELECT execution_order,team_code,scheduled_date,status,reason FROM program_services
   WHERE scheduled_date BETWEEN ? AND ?""",(start,end)).fetchall()
@@ -1283,6 +1283,13 @@ class Handler(BaseHTTPRequestHandler):
     if not row:
      return send(self,404,{'error':'Cadastro não encontrado.'})
     return send(self,200,out(c,row))
+   elif path=='/api/reports/daily':
+    try:
+     date=datetime.date.fromisoformat(q.get('date',[None])[0]).isoformat()
+    except (TypeError,ValueError):
+     return send(self,400,{'error':'Informe uma data válida para o resumo diário.'})
+    c.execute('BEGIN')
+    return send(self,200,weekly_report(c,date,date))
    elif path=='/api/reports/weekly':
     try:
      start,end=siprog_week(q.get('start',[None])[0],q.get('end',[None])[0])

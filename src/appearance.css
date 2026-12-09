@@ -652,3 +652,10 @@ input::placeholder, textarea::placeholder { color: var(--muted); opacity: 1; }
 .calendar-cell-summary [data-goal="met"] { color:var(--positive-text); background:var(--positive-bg); }
 .calendar-cell-summary [data-goal="below"] { color:var(--negative-text); background:var(--negative-bg); }
 .calendar-cell-summary [data-goal="partial"] { color:var(--warning-text); background:var(--warning-bg); }
+
+.daily-report .tablewrap table { font-size: 13px; font-variant-numeric: tabular-nums; }
+.daily-report thead th { position: sticky; top: 0; z-index: 1; background: var(--surface-muted); }
+.daily-report tbody th { color: var(--text); font-weight: 550; }
+.daily-report tbody tr:nth-child(even) { background: var(--surface-muted); }
+.daily-report tfoot :is(th,td) { font-weight: 700; background: var(--info-bg); color: var(--info-text); }
+.daily-report :is(th,td):nth-child(n+3) { text-align: right; }

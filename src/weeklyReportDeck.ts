@@ -1,6 +1,6 @@
 import PptxGenJS from 'pptxgenjs';
 import { goalPercent, goalStatus } from './teamGoals';
-import { executionRate, reportDate, reportMoney, reportNumber } from './WeeklyReports';
+import { executionRate, reportDate, reportMoney, reportNumber, productionHeadings, productionRow, reportSector } from './WeeklyReports';
 import type { WeeklyMetrics, WeeklyReport } from './WeeklyReports';
 
 const blue = '0B4F6C';
@@ -35,11 +35,6 @@ export async function loadCheckoutArt():Promise<Artwork>{
   return {opening,closing};
 }
 
-function sector(team:string){
-  const code=/^RS-OSO-([PVTO])\d+M$/.exec(team)?.[1];
-  return ({P:'PODA',V:'LV',T:'TAT',O:'LM'} as Record<string,string>)[code||''] || (team?'Outros':'Sem equipe');
-}
-
 function abbreviate(text:string,limit:number){
   return text.length>limit?text.slice(0,limit-1)+'…':text;
 }
@@ -47,6 +42,42 @@ function abbreviate(text:string,limit:number){
 function examples(items:string[],limit:number){
   if(!items.length)return '—';
   return `${abbreviate(items[0],limit)}${items.length>1?` (+${items.length-1})`:''}`;
+}
+
+function table(s:DeckSlide,head:string[],rows:TableValue[][],widths:number[],x=.55,y=1.17,rowH=.36,fontSize=11){
+  const header=head.map(value=>({text:value,options:{bold:true,color:white,fill:{color:blue}}}));
+  const bodyRows=rows.map((row,i)=>row.map(value=>typeof value==='string'
+    ? {text:value,options:{fill:{color:i%2?'EFF2F6':white}}}
+    : {text:value.text,options:{color:value.color,fill:{color:value.fill},bold:true}}));
+  s.addTable([header,...bodyRows],{x,y,w:widths.reduce((sum,w)=>sum+w,0),colW:widths,rowH,
+    color:ink,fontFace:body,fontSize,border:{type:'solid',color:'52606E',pt:.65},margin:[.04,.07,.04,.07]});
+}
+
+const productionWidths=[1.65,.75,1.10,1.08,1.02,1.02,1.98,1.98,1.19];
+
+export function buildDailyDeck(report:WeeklyReport){
+  const deck=new PptxGenJS();
+  deck.layout='LAYOUT_WIDE';
+  deck.author='Sistema de Planejamento';
+  deck.title=`Resumo diário por equipe · ${reportDate(report.start)}`;
+  const { totals }=report;
+  const number=(value:number)=>reportNumber.format(value);
+  const money=(cents:number)=>reportMoney.format(cents/100);
+  for(let start=0;start<report.teams.length;start+=14){
+    const s=deck.addSlide();
+    s.background={color:white};
+    s.addText('UPS e valores por equipe — LITORAL NORTE',{x:.55,y:.20,w:12.2,h:.52,fontFace:serif,fontSize:26,color:ink,bold:true,margin:0});
+    s.addText(`${reportDate(report.start)} · ${number(totals.executed)} serviços executados · ${money(totals.executed_price_cents)} produzidos`,
+      {x:.55,y:.76,w:12.2,h:.30,fontFace:body,fontSize:12,color:muted,margin:0});
+    const rows=report.teams.slice(start,start+14).map(team=>productionRow(team.team,team));
+    if(start+14>=report.teams.length)rows.push(productionRow('Total do dia',totals,true));
+    table(s,productionHeadings,rows,productionWidths,.55,1.20,.32,10);
+    s.addText(`Total do dia: ${number(totals.executed_ups)} UPS executadas. O valor produzido soma as ordens com retorno Executado.`,
+      {x:.55,y:6.36,w:12.2,h:.25,fontFace:body,fontSize:11,color:muted,margin:0});
+    s.addText(`${number(totals.executed_without_total)} executada(s) fora do valor produzido por falta de valor ou metragem.`,
+      {x:.55,y:6.65,w:12.2,h:.25,fontFace:body,fontSize:10,color:muted,margin:0});
+  }
+  return deck;
 }
 
 export function buildWeeklyDeck(report:WeeklyReport,art:Artwork){
@@ -65,7 +96,7 @@ export function buildWeeklyDeck(report:WeeklyReport,art:Artwork){
   const priceNote='Valor de referência por programação. Preços por metro sem metragem e serviços sem correspondência ficam fora da soma.';
   const sectorTotals=new Map<string,{scheduled:number;executed:number;extra:number;extraExecuted:number}>();
   for(const team of teams){
-    const name=sector(team.team);
+    const name=reportSector(team.team);
     const group=sectorTotals.get(name)||{scheduled:0,executed:0,extra:0,extraExecuted:0};
     group.scheduled+=team.scheduled;
     group.executed+=team.executed;
@@ -106,15 +137,6 @@ export function buildWeeklyDeck(report:WeeklyReport,art:Artwork){
   function metricRow(s:DeckSlide,values:[string,string][],y:number,dark=false){
     values.forEach(([label,value],i)=>metric(s,label,value,.55+i*3.07,y,2.91,.84,
       dark?['0E5E80',white]:tones[i],dark));
-  }
-
-  function table(s:DeckSlide,head:string[],rows:TableValue[][],widths:number[],x=.55,y=1.17,rowH=.36,fontSize=11){
-    const header=head.map(value=>({text:value,options:{bold:true,color:white,fill:{color:blue}}}));
-    const bodyRows=rows.map((row,i)=>row.map(value=>typeof value==='string'
-      ? {text:value,options:{fill:{color:i%2?'EFF2F6':white}}}
-      : {text:value.text,options:{color:value.color,fill:{color:value.fill},bold:true}}));
-    s.addTable([header,...bodyRows],{x,y,w:widths.reduce((sum,w)=>sum+w,0),colW:widths,rowH,
-      color:ink,fontFace:body,fontSize,border:{type:'solid',color:'52606E',pt:.65},margin:[.04,.07,.04,.07]});
   }
 
   function reasonChart(s:DeckSlide,x:number,y:number,w:number,h:number,pie=false){
@@ -167,7 +189,7 @@ export function buildWeeklyDeck(report:WeeklyReport,art:Artwork){
     const status=slide('Status por equipe — LITORAL NORTE',`${caption} · equipes ${start+1} a ${start+group.length} de ${teams.length}`);
     table(status,['Equipe','Set.','Prog','Exec','Não','Agu','Disponibilidade','Observação','Nº componente','Ocorrência'],
       group.map(team=>[
-        team.team||'Sem equipe',sector(team.team),format(team.scheduled),format(team.executed),format(team.not_executed),
+        team.team||'Sem equipe',reportSector(team.team),format(team.scheduled),format(team.executed),format(team.not_executed),
         format(awaiting(team)),team.unavailable_days?`${team.unavailable_days} dia(s)`:'Disponível',
         examples(team.reasons,28),examples(team.components,18),examples(team.occurrences,17),
       ]),[1.55,.70,.56,.56,.56,.65,1.52,2.20,1.74,2.16],.55,1.20,.36,10);
@@ -194,10 +216,7 @@ export function buildWeeklyDeck(report:WeeklyReport,art:Artwork){
     const group=teams.slice(start,start+14);
     const values=slide('UPS e valores por equipe — LITORAL NORTE',
       `${caption} · ${format(totals.executed)} serviços executados · ${money(totals.executed_price_cents)} produzidos`);
-    table(values,['Equipe','Setor','Programadas','Executadas','UPS prog.','UPS exec.','Valor programado','Valor produzido','Prog. sem total'],
-      group.map(team=>[team.team||'Sem equipe',sector(team.team),format(team.scheduled),format(team.executed),
-        format(team.ups),format(team.executed_ups),money(team.price_cents),money(team.executed_price_cents),format(team.without_total)]),
-      [1.65,.75,1.10,1.08,1.02,1.02,1.98,1.98,1.19],.55,1.20,.33,10);
+    table(values,productionHeadings,group.map(team=>productionRow(team.team,team)),productionWidths,.55,1.20,.33,10);
     text(values,`Total da semana: ${format(totals.executed_ups)} UPS executadas. O valor produzido considera as ordens com retorno Executado.`,.55,6.27,12.2,.26,11,muted);
     text(values,`${format(totals.executed_without_total)} executada(s) fora do valor produzido por falta de valor ou metragem.`,.55,6.58,12.2,.25,10,muted);
   }
