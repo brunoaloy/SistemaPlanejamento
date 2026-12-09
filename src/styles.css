@@ -488,17 +488,19 @@ html:has(body .overlay), body:has(.overlay) { overflow:hidden !important; oversc
 }
 .calendar-legend .legend-shutdown { background: var(--shutdown-text); }
 .calendar .cell-shutdown { box-shadow: inset 0 0 0 2px var(--shutdown-text); }
-.shutdown-badge {
+.shutdown-badge,.extra-demand-badge {
   display: inline-block;
   padding: 3px 6px;
   margin: 3px;
   border: 1px solid currentColor;
   border-radius: 5px;
-  background: var(--shutdown-bg);
-  color: var(--shutdown-text);
   font-size: 11px;
   font-weight: 700;
 }
+.shutdown-badge { background: var(--shutdown-bg); color: var(--shutdown-text); }
+.extra-demand-badge { background: var(--info-bg); color: var(--info-text); }
+.day-extra-heading,.calendar-entry-badges { display: flex; align-items: center; flex-wrap: wrap; gap: 5px; }
+.calendar-entry-badges > span { margin: 0; }
 button.shutdown-badge { cursor: pointer; }
 
 html:has(.calendar-modal[open]) { overflow: hidden; scrollbar-gutter: stable; }
