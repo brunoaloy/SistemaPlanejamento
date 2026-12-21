@@ -1,3 +1,4 @@
+import OperationsCenter from './OperationsCenter';
 import {FeedbackButton, FeedbackAdmin} from './Feedback';
 import {Fragment,useEffect,useMemo,useRef,useState} from 'react';
 import {createPortal} from 'react-dom';
@@ -1281,11 +1282,21 @@ setProgramConflict(false);setModalDirty(false);setEditing(p);setOs(p.execution_o
   {id:'programacao',label:'Programação',icon:Layers,items:[['Calendário',CalendarDays],['Cadastro de serviços',ClipboardList],['Indisponibilidades',CalendarX]]},
   {id:'ocorrencias',label:'Ocorrências',icon:Bell,items:[['Agenda de emergências',AlertCircle],['Demandas Extras',FileSpreadsheet]]},
   {id:'consultas',label:'Consultas',icon:FolderOpen,items:[['Base de dados',Database],['Valores',Calculator],['Orçamento',ClipboardList],['Produção',LayoutDashboard],['Elisandro',FileSpreadsheet],['Relatórios',FileText]]},
-  {id:'gestao',label:'Gestão',icon:Settings,items:[['Equipes',Users],...(currentUser?.role==='admin'?[['Usuários',Users] as const,['Relatos',ClipboardList] as const]:[])]},
+  {id:'gestao',label:'Gestão',icon:Settings,items:[['Equipes',Users],...(currentUser?.role==='admin'?[['Usuários',Users] as const,['Relatos',ClipboardList] as const,['Central operacional',LayoutDashboard] as const]:[])]},
  ] as const;
  useEffect(()=>{
   if(currentUser&&!profileSectionAllowed(currentUser,section))setSection('Calendário');
  },[currentUser,section]);
+ const [openReportsCount,setOpenReportsCount]=useState(0);
+ useEffect(()=>{
+  if(currentUser?.role!=='admin'){setOpenReportsCount(0);return;}
+  const controller=new AbortController();
+  const poll=async()=>{
+   try{const response=await fetch('/api/admin/notifications',{signal:controller.signal});if(response.ok){const data=await response.json();setOpenReportsCount(data.feedback||0)}}catch{/* A próxima consulta tenta novamente. */}
+  };
+  void poll();const timer=window.setInterval(poll,30000);
+  return ()=>{controller.abort();window.clearInterval(timer)};
+ },[currentUser?.id,currentUser?.role,section]);
  const activeNavigationSection=['Serviços Executados','Ordens excluídas'].includes(section)?'Base de dados':section;
  const activeNavigationGroup=navigationGroups.find(group=>group.items.some(([name])=>name===activeNavigationSection))?.id??null;
  useEffect(()=>setOpenNavigationGroup(activeNavigationGroup),[activeNavigationGroup,section]);
@@ -1294,7 +1305,7 @@ setProgramConflict(false);setModalDirty(false);setEditing(p);setOs(p.execution_o
   const label=name==='Elisandro'?'SIPROG':name==='Demandas Extras'?'Demandas extras':name;
   return <button type="button" className={active?'selected':''} aria-current={active?'page':undefined}
    title={label} onClick={()=>setSection(name)} key={name}>
-   <Icon size={18} aria-hidden="true"/><span className="nav-label">{label}</span>
+   <Icon size={18} aria-hidden="true"/><span className="nav-label">{label}</span>{name==='Relatos'&&openReportsCount>0&&<span className="notification-count" aria-label={openReportsCount+' relatos pendentes'}>{openReportsCount}</span>}
   </button>;
  }
  const currentDay=todayISO();
@@ -1468,9 +1479,10 @@ setProgramConflict(false);setModalDirty(false);setEditing(p);setOs(p.execution_o
  {section==='Elisandro'?<section className="panel"><div className="panelhead"><div><h2>Relação da semana SIPROG</h2><p>Serviços programados na semana selecionada, cruzados com a Base de Dados.</p></div><div className="buttons"><button onClick={copyElisandro} disabled={!filteredElisandroRows.length}><Copy size={15}/> Copiar para Excel</button><button onClick={requestSiprogExport} disabled={!filteredElisandroRows.length||exportingSiprog}><Download size={15}/> {exportingSiprog?'Exportando…':'Exportar Excel'}</button></div></div><div className="toolbar"><div className="week"><button title="Semana anterior" onClick={()=>{setWeek(d=>new Date(d.getFullYear(),d.getMonth(),d.getDate()-7,12));setElisandroLoaded(false);setElisandroRows([]);setElisandroFilters({})}}><ChevronLeft/></button><button onClick={()=>{setWeek(monday(new Date()));setElisandroLoaded(false);setElisandroRows([]);setElisandroFilters({})}}>Semana atual</button><button title="Próxima semana" onClick={()=>{setWeek(d=>new Date(d.getFullYear(),d.getMonth(),d.getDate()+7,12));setElisandroLoaded(false);setElisandroRows([]);setElisandroFilters({})}}><ChevronRight/></button><b>Semana {reportWeek.week} / {reportWeek.year}</b></div><b>{br(reportStart)} — {br(reportEnd)}</b><button className="primary" onClick={loadElisandro} disabled={elisandroLoading}>{elisandroLoading?'Consultando...':'Consultar serviços da semana'}</button></div><SiprogExportChanges start={reportStart} end={reportEnd} refreshVersion={siprogExportVersion}/>{elisandroLoaded?<><div className="dbstatus"><HardDrive size={17}/><div><b>{filteredElisandroRows.length.toLocaleString('pt-BR')} de {elisandroRows.length.toLocaleString('pt-BR')} serviço(s)</b><small>Use a seta em cada coluna para filtrar. Os filtros combinam entre si.</small></div><span className="ok">Semana {reportWeek.week}</span></div><div className="tablewrap siprog-table"><table><thead><tr>{elisandroCols.map(h=><Fragment key={h}><th><HeaderColumnFilter label={h} values={Array.from(new Set(elisandroRows.map(r=>String(r[h]??'—')))).sort((a,b)=>a.localeCompare(b,'pt-BR'))} selected={elisandroFilters[h]||[]} onChange={v=>setElisandroFilters(old=>({...old,[h]:v}))}/></th>{h==='Descrição de anomalia'&&<th>Valor de referência</th>}</Fragment>)}</tr></thead><tbody>{filteredElisandroRows.map((r,i)=><tr key={`${r['Ordem de serviço']}-${r['Data de programação']}-${i}`}>{elisandroCols.map(h=><Fragment key={h}><td>{r[h]||'—'}</td>{h==='Descrição de anomalia'&&<td><ServicePriceCell price={r._valor_servico}/></td>}</Fragment>)}</tr>)}</tbody></table></div>{!filteredElisandroRows.length&&<div className="empty">Nenhum serviço encontrado com os filtros selecionados.</div>}</>:<div className="empty"><FileSpreadsheet/><b>Selecione a semana e consulte</b><span>A relação será montada somente com os serviços programados no período.</span></div>}</section>:null}
  {section==='Equipes'?<section className="panel"><div className="panelhead"><div><h2>Equipes</h2><p>As 12 primárias são fixas no calendário. Equipes de retorno não alteram suas linhas.</p></div><button onClick={addTeam}><Plus size={16}/> Adicionar retorno</button></div><div className="tablewrap"><table><thead><tr><th>Equipe</th><th>Categoria</th><th>Calendário</th></tr></thead><tbody>{teams.map(t=><tr key={t.code}><td>{t.code}</td><td>{t.category}</td><td>{t.category==='primaria'?'Sim':'Não'}</td></tr>)}</tbody></table></div></section>:null}
  {section==='Relatos'&&currentUser.role==='admin'&&<FeedbackAdmin/>}
+ {section==='Central operacional'&&currentUser.role==='admin'&&<OperationsCenter onOpenOrder={openProgramById}/>}
  {section==='Usuários'&&currentUser.role==='admin'?<UserAdminPanel onNotice={setNotice} teams={teams}/>:null}
  {section==='Configurações'?<AccountSettings user={currentUser} onLogout={logout} onNotice={setNotice}/>:null}
- {!['Visão Geral','Calendário','Agenda de emergências','Indisponibilidades','Demandas Extras','Cadastro de serviços','Base de dados','Serviços Executados','Ordens excluídas','Equipes','Configurações','Elisandro','Usuários','Relatos','Relatórios','Valores','Produção','Orçamento'].includes(section)?<section className="panel empty"><Settings/><b>{section}</b><span>Área prevista para etapa futura.</span></section>:null}
+ {!['Visão Geral','Calendário','Agenda de emergências','Indisponibilidades','Demandas Extras','Cadastro de serviços','Base de dados','Serviços Executados','Ordens excluídas','Equipes','Configurações','Elisandro','Usuários','Relatos','Central operacional','Relatórios','Valores','Produção','Orçamento'].includes(section)?<section className="panel empty"><Settings/><b>{section}</b><span>Área prevista para etapa futura.</span></section>:null}
  <footer>
   <div>© 2026 Sistema de Planejamento V1.1.44. Todos os direitos reservados.</div>
   <div>Desenvolvido por Gilmar Armichi e Bruno Aloy.</div>

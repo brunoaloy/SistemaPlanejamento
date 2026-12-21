@@ -130,6 +130,43 @@ def account_profile_options(c,p,profile):
   if name in p and type(p[name]) is not bool: raise InvalidRequest('Permissão inválida.')
  return json.dumps(sorted(set(codes))),int(p.get('can_view_values',profile in ('finance','supervisor'))),int(p.get('can_export',False))
 
+def operational_dashboard(c):
+ today=datetime.date.today().isoformat()
+ metrics={}
+ queries={
+  'overdue':("SELECT COUNT(*) FROM program_services p WHERE scheduled_date<>'' AND scheduled_date<? AND NOT EXISTS (SELECT 1 FROM service_return_history h WHERE h.program_service_id=p.id)",(today,)),
+  'unassigned':("SELECT COUNT(*) FROM program_services WHERE TRIM(team_code)='' OR TRIM(scheduled_date)=''",()),
+  'unknown_team':("SELECT COUNT(*) FROM program_services p WHERE team_code<>'' AND NOT EXISTS (SELECT 1 FROM teams t WHERE t.code=p.team_code)",()),
+  'missing_order':("SELECT COUNT(*) FROM program_services p WHERE NOT EXISTS (SELECT 1 FROM services s WHERE TRIM(s.execution_order)=p.execution_order)",()),
+  'duplicates':("SELECT COUNT(*) FROM (SELECT 1 FROM program_services WHERE scheduled_date<>'' GROUP BY execution_order,team_code,scheduled_date HAVING COUNT(*)>1)",()),
+  'unassigned_accounts':("SELECT COUNT(*) FROM app_users WHERE status='active' AND profile IN ('planner','supervisor') AND profile_teams='[]'",()),
+  'feedback':("SELECT COUNT(*) FROM user_feedback WHERE status<>'resolved'",())
+ }
+ for key,(sql,params) in queries.items(): metrics[key]=c.execute(sql,params).fetchone()[0]
+ pending=[dict(row) for row in c.execute("SELECT id,execution_order,team_code,scheduled_date FROM program_services p WHERE scheduled_date<>'' AND scheduled_date<? AND NOT EXISTS (SELECT 1 FROM service_return_history h WHERE h.program_service_id=p.id) ORDER BY scheduled_date DESC,id LIMIT 50",(today,))]
+ audit=[dict(row) for row in c.execute('SELECT account,actor,changed_at,before_json,after_json FROM permission_audit ORDER BY id DESC LIMIT 20')]
+ backups=sorted((DATA_DIR/'backups').glob('*.db'),key=lambda p:p.stat().st_mtime,reverse=True)
+ backup=None
+ if backups:
+  stat=backups[0].stat()
+  backup={'name':backups[0].name,'modified':datetime.datetime.fromtimestamp(stat.st_mtime,datetime.timezone.utc).isoformat(),'bytes':stat.st_size}
+ monitor={'snapshot':None,'events':[],'recovery':[]}
+ monitor_path=DATA_DIR/'monitor.db'
+ if monitor_path.is_file():
+  try:
+   with closing(sqlite3.connect(monitor_path.resolve().as_uri()+'?mode=ro',uri=True,timeout=1)) as m:
+    m.row_factory=sqlite3.Row
+    tables={r[0] for r in m.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    if 'operational_snapshots' in tables:
+     row=m.execute('SELECT checked_at,status FROM operational_snapshots ORDER BY id DESC LIMIT 1').fetchone()
+     monitor['snapshot']=dict(row) if row else None
+    if 'availability_events' in tables:
+     monitor['events']=[dict(r) for r in m.execute('SELECT state,checked_at FROM availability_events ORDER BY id DESC LIMIT 10')]
+    if 'recovery_attempts' in tables:
+     monitor['recovery']=[dict(r) for r in m.execute('SELECT status,checked_at FROM recovery_attempts ORDER BY id DESC LIMIT 10')]
+  except sqlite3.Error: monitor['unavailable']=True
+ return {'metrics':metrics,'pending':pending,'audit':audit,'backup':backup,'monitor':monitor,'database_bytes':DB.stat().st_size}
+
 def init_db():
  with database() as c:
   c.execute('PRAGMA journal_mode=WAL')
@@ -1595,6 +1632,14 @@ class Handler(BaseHTTPRequestHandler):
    with database() as c: count=c.execute('SELECT COUNT(*) n FROM app_users').fetchone()['n']
    return send(self,200,{'setup_required':count==0})
   if not self._authorize() or not self._profile_access('GET',path): return
+  if path=='/api/admin/operations':
+   if not self._require_admin(): return
+   with database() as c: return send(self,200,operational_dashboard(c))
+  if path=='/api/admin/notifications':
+   if not self._require_admin(): return
+   with database() as c:
+    count=c.execute("SELECT COUNT(*) FROM user_feedback WHERE status<>'resolved'").fetchone()[0]
+   return send(self,200,{'feedback':count})
   if path=='/api/feedback':
    if not self._require_admin(): return
    try: before=int(q.get('before',['0'])[0])
