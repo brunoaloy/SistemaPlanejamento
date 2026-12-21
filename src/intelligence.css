@@ -62,3 +62,6 @@
 .services-map * { transition:none; }
 .services-map img.leaflet-tile { mix-blend-mode:normal !important; transition:opacity .2s linear; }
 .services-map .leaflet-popup-content-wrapper, .services-map .leaflet-tooltip { color:#17263a; }
+.map-check { display:flex !important; align-items:center; gap:7px; align-self:end; min-height:35px; font-size:13px !important; cursor:pointer; }
+.map-check input { width:16px; height:16px; }
+.intelligence-controls input[type=search] { width:170px; }

@@ -15,7 +15,10 @@ function dateKey(date:Date){return [date.getFullYear(),String(date.getMonth()+1)
 function currentWeek(){const start=new Date();start.setDate(start.getDate()-(start.getDay()+6)%7);const end=new Date(start);end.setDate(start.getDate()+6);return {start:dateKey(start),end:dateKey(end)}}
 
 export default function MapView({teams}:{teams:string[]}){
- const [range,setRange]=useState(currentWeek);
+ const [range,setRange]=useState(()=>{const day=dateKey(new Date());return {start:day,end:day}});
+ const [search,setSearch]=useState('');
+ const [onlyPhotos,setOnlyPhotos]=useState(false);
+ const matches=(point:Point)=>(!sigaFilter||sigaGroup(point.siga_status)===sigaFilter)&&(!onlyPhotos||!!point.photos?.length)&&(!search.trim()||point.order.includes(search.trim()));
  const [team,setTeam]=useState('');
  const [sigaFilter,setSigaFilter]=useState('');
  const [viewer,setViewer]=useState<{photos:string[];index:number;title:string}|null>(null);
@@ -60,30 +63,33 @@ export default function MapView({teams}:{teams:string[]}){
  useEffect(()=>{
   if(!map.current||!layer.current||!data)return;
   layer.current.clearLayers();
-  const visible=data.points.filter(point=>!sigaFilter||sigaGroup(point.siga_status)===sigaFilter);
+  const visible=data.points.filter(matches);
   for(const point of visible){
    const html=`<b>${escape(point.order)}</b><br>Equipe: <b>${escape(point.team)}</b><br>Programado para: <b>${br(point.date)}</b>`+
     (point.siga_status?`<br>SIGA: <b>${escape(point.siga_status)}</b>${point.siga_start?' · '+escape(point.siga_start)+(point.siga_end?'–'+escape(point.siga_end):''):''}`:'<br>SIGA: sem atividade sincronizada')+(point.status?`<br>Retorno no sistema: ${escape(point.status)}`:'')+(point.description?`<br><small>${escape(point.description)}${point.al?' · '+escape(point.al):''}</small>`:'');
    const photoCount=point.photos?.length?`<br>📷 ${point.photos.length} foto(s) do SIGA — clique para ver`:'';
    const gallery=point.photos?.length?'<div class="map-photos">'+point.photos.map(photo=>`<a href="/api/siga/photos/${encodeURIComponent(photo.id)}" data-title="Ordem ${escape(point.order)} · ${escape(point.team)}" target="_blank" rel="noopener"><img src="/api/siga/photos/${encodeURIComponent(photo.id)}" alt="Foto ${escape(photo.form)}" loading="lazy"><small>${escape(photo.form)}</small></a>`).join('')+'</div>':'';
-   L.circleMarker([point.lat,point.lng],{radius:point.siga_status?8:7,weight:point.siga_status?4:2,color:sigaRing(point.siga_status),fillColor:colors[point.team]||'#475569',fillOpacity:.9})
+   const marker=L.circleMarker([point.lat,point.lng],{radius:point.siga_status?8:7,weight:point.siga_status?4:2,color:sigaRing(point.siga_status),fillColor:colors[point.team]||'#475569',fillOpacity:.9})
     .bindTooltip(html+photoCount).bindPopup(html+gallery,{maxWidth:360}).addTo(layer.current);
+   if(search.trim()&&visible.length===1)window.setTimeout(()=>marker.openPopup(),300);
   }
   if(fitNext.current&&visible.length)map.current.fitBounds(L.latLngBounds(visible.map(point=>[point.lat,point.lng] as [number,number])),{padding:[30,30],maxZoom:14});
- },[data,sigaFilter]);
+ },[data,sigaFilter,onlyPhotos,search]);
  const shownTeams=[...new Set(data?.points.map(point=>point.team)||[])].sort();
  return <div className="intelligence-page">
   <section className="panel">
    <div className="panelhead"><div><h2><MapPinned size={19}/> Mapa de serviços programados</h2><p>Passe o mouse ou clique em um ponto para ver a equipe e a data programada.</p></div></div>
    <div className="intelligence-controls">
-    <label>Início<input type="date" value={range.start} onChange={event=>setRange(previous=>({...previous,start:event.target.value}))}/></label>
-    <label>Fim<input type="date" value={range.end} onChange={event=>setRange(previous=>({...previous,end:event.target.value}))}/></label>
+    <label>Data<input type="date" value={range.start} onChange={event=>setRange({start:event.target.value,end:event.target.value})}/></label>
+    <label>Pesquisar ordem<input type="search" inputMode="numeric" placeholder="Ex.: 6001310442" value={search} onChange={event=>{fitNext.current=true;setSearch(event.target.value.replace(/\D/g,''))}}/></label>
     <label>Equipe<select value={team} onChange={event=>setTeam(event.target.value)}><option value="">Todas</option>{teams.map(code=><option key={code} value={code}>{code}</option>)}</select></label>
     <label>Status no SIGA<select value={sigaFilter} onChange={event=>{fitNext.current=true;setSigaFilter(event.target.value)}}><option value="">Todos</option><option value="concluido">Somente concluídas</option><option value="andamento">Iniciadas ou em deslocamento</option><option value="pendente">Pendentes</option><option value="problema">Canceladas ou não concluídas</option><option value="sem">Sem dado do SIGA</option></select></label>
-    <button className="primary" disabled={loading||!range.start||!range.end||range.end<range.start} onClick={()=>void load()}><RefreshCw size={15}/> {loading?'Carregando…':'Atualizar mapa'}</button>
+    <label className="map-check"><input type="checkbox" checked={onlyPhotos} onChange={event=>{fitNext.current=true;setOnlyPhotos(event.target.checked)}}/> Somente com fotos</label>
+    <button className="primary" disabled={loading||!range.start} onClick={()=>void load()}><RefreshCw size={15}/> {loading?'Carregando…':'Atualizar mapa'}</button>
    </div>
    {error&&<p role="alert" className="warning">{error}</p>}
-   {data&&<div className="map-summary"><b>{sigaFilter?data.points.filter(point=>sigaGroup(point.siga_status)===sigaFilter).length+' de ':''}{data.points.length} serviço(s) no mapa</b>{data.missing?<span>{data.missing} sem coordenadas</span>:null}<span>{data.points.filter(point=>point.photos?.length).length} com fotos do SIGA</span><span>SIGA: {data.siga_synced_at?'sincronizado às '+new Date(data.siga_synced_at).toLocaleTimeString('pt-BR'):'ainda não sincronizado'} · atualiza a cada 1 minuto</span></div>}
+   {data&&search.trim()&&!data.points.some(matches)&&<p role="status" className="warning">Nenhuma ordem com "{search.trim()}" programada em {br(range.start)}{sigaFilter||onlyPhotos?' com os filtros escolhidos':''}. Confira a data.</p>}
+   {data&&<div className="map-summary"><b>{sigaFilter||onlyPhotos||search.trim()?data.points.filter(matches).length+' de ':''}{data.points.length} serviço(s) no mapa</b>{data.missing?<span>{data.missing} sem coordenadas</span>:null}<span>{data.points.filter(point=>point.photos?.length).length} com fotos do SIGA</span><span>SIGA: {data.siga_synced_at?'sincronizado às '+new Date(data.siga_synced_at).toLocaleTimeString('pt-BR'):'ainda não sincronizado'} · atualiza a cada 1 minuto</span></div>}
    <div className="map-legend"><b>Status no SIGA</b><span><i style={{background:'#fff',border:'3px solid #16a34a'}}/>Concluído</span><span><i style={{background:'#fff',border:'3px solid #f59e0b'}}/>Iniciado ou em deslocamento</span><span><i style={{background:'#fff',border:'3px solid #dc2626'}}/>Cancelado ou não concluído</span><span><i style={{background:'#fff',border:'1px solid #94a3b8'}}/>Pendente ou sem dado</span></div>
    {shownTeams.length>0&&<div className="map-legend"><b>Equipes</b>{shownTeams.map(code=><span key={code}><i style={{background:colors[code]||'#475569'}}/>{code}</span>)}</div>}
   </section>
