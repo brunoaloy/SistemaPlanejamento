@@ -59,3 +59,6 @@
 .photo-viewer img { max-width:100%; max-height:74vh; object-fit:contain; border-radius:8px; justify-self:center; }
 .photo-viewer-nav { display:flex; justify-content:space-between; align-items:center; gap:10px; font-size:13px; }
 .photo-viewer-nav button { padding:6px 12px; border:1px solid var(--border); border-radius:7px; background:var(--surface); color:var(--text); cursor:pointer; }
+.services-map * { transition:none; }
+.services-map img.leaflet-tile { mix-blend-mode:normal !important; transition:opacity .2s linear; }
+.services-map .leaflet-popup-content-wrapper, .services-map .leaflet-tooltip { color:#17263a; }
