@@ -1050,7 +1050,7 @@ WORKS_SPREADSHEET_ID='1QWdVWbsQAYShuAL-Tb9uwNS_IuTprG9MXKMrS-ktQsI'
 WORKS_TABS={
  'works':('498927442','BM',2), 'study':('1759915043','X',1),
  'schedule':('0','O',1), 'executed':('1057531315','N',1),
- 'calendar':('467706958','GR',5), 'program':('640516058','AF',1),
+ 'calendar':('467706958','O',1), 'program':('640516058','AF',1),
  'warehouse':('150134289','AD',1), 'teams':('1897363318','U',1),
 }
 _works_lock=threading.Lock()
@@ -1130,10 +1130,16 @@ def works_team_codes():
 def works_calendar(mode,start,end):
  if mode not in ('program','schedule','executed') or not 0<=(datetime.date.fromisoformat(end)-datetime.date.fromisoformat(start)).days<=6:
   raise InvalidRequest('Selecione uma semana válida.')
- entries=[]; teams=[]
+ entries=[]; teams=[]; holidays={}
  if mode=='program':
   with database() as c: rows,updated=works_program_rows(c)
   teams=works_team_codes()
+  _,_,_,calendar_rows,_=works_source('calendar')
+  for _,cells in calendar_rows:
+   if len(cells)<15 or not cells[14].strip(): continue
+   raw=cells[13].strip()
+   day=program_sheet_date(int(raw) if raw.isdigit() and len(raw)==5 else raw)
+   if day and start<=day<=end: holidays[day]=cells[14]
   for row in rows:
    cells=row['cells']; day=program_sheet_date(cells[0]); team=cells[1].strip().upper()
    if day and start<=day<=end:
@@ -1151,7 +1157,7 @@ def works_calendar(mode,start,end):
     if text and label in teams:
      entries.append({'date':day,'team':label,'title':text.split(' - ')[0][:100],'description':text,
       'status':'Registro de execução' if mode=='executed' else '', 'intervention':'','record':None})
- return {'teams':list(dict.fromkeys(teams+[item['team'] for item in entries])),'entries':entries,'updated_at':updated}
+ return {'teams':list(dict.fromkeys(teams+[item['team'] for item in entries])),'entries':entries,'holidays':holidays,'updated_at':updated}
 
 def works_can_write(user):
  return user['role']=='admin' or (user.get('area')=='works' and user.get('profile') not in ('viewer','finance') and

@@ -22,7 +22,7 @@ const programFields=['Data','Equipe','PEP / Nota','Descrição da obra','Serviç
 type Row={line:number|null;cells:string[];id?:string;revision?:number;origin?:string};
 type Result={title:string;headers:string[];rows:Row[];total:number;page:number;limit:number;updated_at:string};
 type CalendarEntry={team:string;date:string;title:string;description:string;status:string;intervention:string;record:Row|null};
-type CalendarData={teams:string[];entries:CalendarEntry[];updated_at:string};
+type CalendarData={teams:string[];entries:CalendarEntry[];holidays?:Record<string,string>;updated_at:string};
 type Props={name:string;isAdmin:boolean;themeControl:ReactNode;onBack:()=>void;onLogout:()=>void;accountSettings?:ReactNode};
 const isCalendar=(tab:string)=>['calendar','schedule','executed','overview'].includes(tab);
 const stamp=(value:string)=>new Date(value).toLocaleString('pt-BR');
@@ -35,7 +35,7 @@ function statusTone(entry:CalendarEntry){
  if(/NAO EXECUT|CANCELAD/.test(status))return 'negative';
  if(/PARCIAL/.test(status))return 'warning';
  if(/EXECUTAD|CONCLUID/.test(status)&&!status.includes('NAO'))return 'positive';
- if(entry.date<todayISO()&&!status)return 'warning';
+ if(entry.date<todayISO()&&(!status||status==='SEM RETORNO'||status==='PROGRAMADO'))return 'warning';
  return 'info';
 }
 function isShutdown(entry:CalendarEntry){return /DESLIG/.test(normalize(entry.intervention))&&!/SEM DESLIG/.test(normalize(entry.intervention))}
@@ -56,7 +56,7 @@ export default function WorksWorkspace({name,isAdmin,themeControl,onBack,onLogou
  const [page,setPage]=useState(1);
  const [revision,setRevision]=useState(0);
  const [week,setWeek]=useState(()=>monday(new Date()));
- const [display,setDisplay]=useState<'summary'|'detail'>('summary');
+ const [display,setDisplay]=useState<'summary'|'detail'>('detail');
  const [teamFilter,setTeamFilter]=useState('');
  const [data,setData]=useState<Result|null>(null);
  const [calendar,setCalendar]=useState<CalendarData|null>(null);
@@ -129,11 +129,11 @@ export default function WorksWorkspace({name,isAdmin,themeControl,onBack,onLogou
  const entries=calendar?.entries||[];
  const visibleEntries=entries.filter(item=>(!teamFilter||item.team===teamFilter)&&(!search.trim()||normalize([item.title,item.description,item.status,item.team,item.record?.cells.join(' ')].join(' ')).includes(normalize(search.trim()))));
  const visibleTeams=(calendar?.teams||[]).filter(team=>!teamFilter||team===teamFilter);
- const counts={programmed:entries.length,executed:entries.filter(item=>statusTone(item)==='positive').length,pending:entries.filter(item=>statusTone(item)==='warning').length,shutdown:entries.filter(isShutdown).length};
+ const counts={programmed:entries.length,executed:entries.filter(item=>statusTone(item)==='positive').length,pending:entries.filter(item=>['warning','negative'].includes(statusTone(item))).length,shutdown:entries.filter(isShutdown).length};
  const stats=[
   {name:'Programações',value:counts.programmed,icon:ClipboardList,style:'info'},
   {name:'Executadas',value:counts.executed,icon:CheckCircle2,style:'positive'},
-  {name:'Pendências e parciais',value:counts.pending,icon:Clock,style:'warning'},
+  {name:'Pendências de execução',value:counts.pending,icon:Clock,style:'warning'},
   {name:'Desligamentos',value:counts.shutdown,icon:AlertTriangle,style:'shutdown'},
  ];
 
@@ -178,11 +178,11 @@ export default function WorksWorkspace({name,isAdmin,themeControl,onBack,onLogou
     <div className="calendar-legend"><span><i className="legend-green"/> Executado / programado</span><span><i className="legend-orange"/> Sem retorno / parcial</span><span><i className="legend-red"/> Não executado / indisponibilidade</span><span><i className="legend-shutdown"/> Desligamento</span></div>
     {loading&&<p className="muted" role="status">Carregando calendário…</p>}{error&&<div className="warning" role="alert">{error}</div>}
     {calendar&&<div className="gridwrap calendar-scroll" data-calendar-display={display} tabIndex={0} role="region" aria-label="Grade semanal de Obras">
-     <div className="calendar works-calendar"><div className="corner">EQUIPE</div>{dates.map((day,index)=><div className="dayhead" key={day} aria-current={day===todayISO()?'date':undefined}><b>{DAYS[index]}</b><small>{br(day)}{day===todayISO()&&<span className="calendar-today">Hoje</span>}</small></div>)}
+     <div className="calendar works-calendar"><div className="corner">EQUIPE</div>{dates.map((day,index)=><div className="dayhead" key={day} aria-current={day===todayISO()?'date':undefined}><b>{DAYS[index]}</b><small>{br(day)}{day===todayISO()&&<span className="calendar-today">Hoje</span>}</small>{calendar.holidays?.[day]&&<small className="works-holiday">{calendar.holidays[day]}</small>}</div>)}
       {visibleTeams.map(team=><div className="teamrow" key={team}><div className="teamname">{team}</div>{dates.map(day=>{
        const items=visibleEntries.filter(entry=>entry.team===team&&entry.date===day);
        const tones=items.map(statusTone), shutdown=items.filter(isShutdown).length;
-       const cellClass=tones.includes('unavailable')?' cell-unavailable':tones.includes('negative')?' cell-unavailable':tones.includes('warning')?' cell-overdue':items.length?' cell-scheduled':'';
+       const cellClass=!items.length&&calendar.holidays?.[day]?' works-holiday-cell':tones.includes('unavailable')?' cell-unavailable':tones.includes('negative')?' cell-unavailable':tones.includes('warning')?' cell-overdue':items.length?' cell-scheduled':'';
        const open=()=>setSelection({date:day,team,items});
        return <div className={'cell'+cellClass+(shutdown?' cell-shutdown':'')} data-today={day===todayISO()||undefined} key={day}>
         {items.length?<><button type="button" className="calendar-cell-summary" onClick={open} aria-label={'Detalhes de '+team+' em '+br(day)}><span data-tone="info">{items.length} {items.length===1?'obra':'obras'}</span>{tones.includes('warning')&&<span data-tone="warning">Pendente</span>}{tones.includes('positive')&&<span data-tone="positive">{tones.filter(tone=>tone==='positive').length} exec.</span>}{shutdown>0&&<span data-tone="shutdown">{shutdown} deslig.</span>}</button>
@@ -214,7 +214,7 @@ export default function WorksWorkspace({name,isAdmin,themeControl,onBack,onLogou
   </main>
   {selection&&<div className="overlay" onClick={()=>setSelection(null)}><section className="modal works-dialog" role="dialog" aria-modal="true" aria-label="Programação do dia" onClick={event=>event.stopPropagation()}>
    <div className="modalhead"><div><h2>{selection.team}</h2><p>{br(selection.date)} · {selection.items.length} registros</p></div><button onClick={()=>setSelection(null)} aria-label="Fechar"><X size={18}/></button></div>
-   <div className="works-dialog-body">{selection.items.map((entry,index)=><article className="works-day-card" key={entry.record?.id||index}><div><b>{entry.title}</b><span className="works-status" data-tone={statusTone(entry)}>{statusLabel(entry)}</span>{isShutdown(entry)&&<span className="works-status" data-tone="shutdown">Desligamento</span>}</div><p>{entry.description}</p>{entry.record&&<dl className="works-detail-list">{programFields.map((field,index)=>entry.record?.cells[index]?<div key={field}><dt>{field}</dt><dd>{entry.record.cells[index]}</dd></div>:null)}</dl>}{entry.record&&canWrite&&<button onClick={()=>openEditor(entry.record!)}>Editar programação</button>}</article>)}</div>
+   <div className="works-dialog-body">{selection.items.map((entry,index)=><article className="works-day-card" key={entry.record?.id||index}><div><b>{entry.title}</b><span className="works-status" data-tone={statusTone(entry)}>{statusLabel(entry)}</span>{isShutdown(entry)&&<span className="works-status" data-tone="shutdown">Desligamento</span>}</div><p>{entry.description}</p>{entry.record&&<dl className="works-detail-list">{programFields.map((field,index)=>entry.record?.cells[index]?<div key={field}><dt>{field}</dt><dd>{entry.record.cells[index]}</dd></div>:null)}</dl>}{entry.record?.origin&&<small className="works-origin">{entry.record.origin}</small>}{entry.record&&canWrite&&<button onClick={()=>openEditor(entry.record!)}>Editar programação</button>}</article>)}</div>
    {canWrite&&calendarMode==='program'&&teams.includes(selection.team)&&<div className="confirmrow"><button className="primary" onClick={()=>openEditor(newRecord(selection.team,selection.date))}><Plus size={16}/> Nova programação</button></div>}
   </section></div>}
   {details&&<div className="overlay" onClick={()=>setDetails(null)}><section className="modal works-dialog" role="dialog" aria-modal="true" aria-label="Detalhes do registro" onClick={event=>event.stopPropagation()}><div className="modalhead"><div><h2>{title}</h2><p>{details.origin||'Linha '+details.line}</p></div><button onClick={()=>setDetails(null)} aria-label="Fechar"><X size={18}/></button></div><div className="works-dialog-body"><dl className="works-detail-list">{data?.headers.map((field,index)=><div key={index}><dt>{field}</dt><dd>{details.cells[index]||'—'}</dd></div>)}</dl></div>{tab==='program'&&canWrite&&<div className="confirmrow"><button className="primary" onClick={()=>openEditor(details)}>Editar programação</button></div>}</section></div>}

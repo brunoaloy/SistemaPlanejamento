@@ -43,3 +43,7 @@
 .works-dialog .confirmrow{flex:none}
 @media(max-width:1000px){.works-shell .works-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:600px){.works-form,.works-detail-list{grid-template-columns:1fr}.works-shell .works-kpis{grid-template-columns:1fr 1fr}.works-shell .works-kpi{padding:9px;gap:6px};.works-kpi strong{font-size:20px}}
+
+.works-calendar .works-holiday{color:var(--warning-text);font-weight:700}
+.works-calendar .works-holiday-cell{background:var(--warning-bg)}
+.works-calendar-tools>select{padding:8px;border:1px solid var(--border);border-radius:7px;background:var(--surface);color:var(--text)}
