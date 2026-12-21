@@ -1,4 +1,3 @@
-import WorksWorkspace from './WorksWorkspace';
 import {OperationalIntelligence,SmartPlanning,AgentPanel} from './Intelligence';
 import MapView from './MapView';
 import TablePreferences, {ConfigurableTable} from './TablePreferences';
@@ -420,7 +419,7 @@ function PasswordField({label,value,onChange,autoComplete='new-password',placeho
 const writeModuleLabels={planning:'Programação de serviços',returns:'Retornos de campo',unavailability:'Indisponibilidades',extra_demands:'Demandas extras'};
 const profileNames={admin:'Administrador',user:'Usuário comum',planner:'Planejador',supervisor:'Supervisor de equipe',viewer:'Consulta',finance:'Financeiro'};
 type AccountProfile='planner'|'supervisor'|'viewer'|'finance';
-type AuthUser={area?:'maintenance'|'works'|'all';id:number;display_name:string;username:string;role:'admin'|'user';profile?:AccountProfile|null;can_view_values?:boolean;can_export?:boolean;team_codes?:string[];write_modules?:string[]};
+type AuthUser={id:number;display_name:string;username:string;role:'admin'|'user';profile?:AccountProfile|null;can_view_values?:boolean;can_export?:boolean;team_codes?:string[];write_modules?:string[]};
 function ProfileOptions(){
  return <>{Object.entries(profileNames).map(([value,label])=><option key={value} value={value}>{label}</option>)}</>;
 }
@@ -510,7 +509,6 @@ function UserAdminPanel({onNotice,teams}:{onNotice:(s:string)=>void;teams:Team[]
  const [writeModules,setWriteModules]=useState<string[]>(Object.keys(writeModuleLabels));
  const [users,setUsers]=useState<any[]>([]),[loading,setLoading]=useState(false),[roles,setRoles]=useState<Record<number,string>>({});
  const [newName,setNewName]=useState(''),[newUsername,setNewUsername]=useState(''),[newPassword,setNewPassword]=useState(''),[newRole,setNewRole]=useState('user');
- const [newArea,setNewArea]=useState('maintenance');
  const [createBusy,setCreateBusy]=useState(false),[createError,setCreateError]=useState(''),[createSuccess,setCreateSuccess]=useState('');
  const [resetTarget,setResetTarget]=useState<any|null>(null),[resetValue,setResetValue]=useState(''),[resetConfirm,setResetConfirm]=useState(''),[resetError,setResetError]=useState(''),[resetBusy,setResetBusy]=useState(false);
  async function load(){setLoading(true);try{const r=await fetch('/api/admin/users');const d=await r.json();if(!r.ok)throw Error(d.error||'Falha ao consultar usuários.');setUsers(d.users||[])}catch(e){onNotice(e instanceof Error?e.message:'Falha ao consultar usuários.')}finally{setLoading(false)}}
@@ -525,10 +523,10 @@ function UserAdminPanel({onNotice,teams}:{onNotice:(s:string)=>void;teams:Team[]
   if(newPassword.length<12){setCreateError('A senha inicial precisa ter pelo menos 12 caracteres.');return}
   setCreateBusy(true);
   try{
-   const r=await fetch('/api/admin/users',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({display_name:displayName,username,password:newPassword,role:newRole,area:newArea})});
+   const r=await fetch('/api/admin/users',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({display_name:displayName,username,password:newPassword,role:newRole})});
    const d=await r.json().catch(()=>({error:`O servidor respondeu com HTTP ${r.status}, mas não retornou uma mensagem válida.`}));
    if(!r.ok)throw Error(d.error||`Não foi possível criar a conta (HTTP ${r.status}).`);
-   setNewName('');setNewUsername('');setNewPassword('');setNewRole('user');setNewArea('maintenance');
+   setNewName('');setNewUsername('');setNewPassword('');setNewRole('user');
    setCreateSuccess(`A conta de ${displayName} foi criada e já pode acessar o sistema.`);
    onNotice('Conta criada e liberada para acesso.');await load();
   }catch(err){const message=err instanceof Error?err.message:'Falha ao criar usuário.';setCreateError(message);onNotice(message)}
@@ -568,7 +566,7 @@ function UserAdminPanel({onNotice,teams}:{onNotice:(s:string)=>void;teams:Team[]
   <h3>Solicitações aguardando aprovação</h3>
   {pending.length===0?<p className="muted">Nenhuma solicitação pendente.</p>:<div className="tablewrap"><table><thead><tr><th>Nome</th><th>Login</th><th>Solicitado em</th><th>Perfil a conceder</th><th>Ações</th></tr></thead><tbody>{pending.map(u=><tr key={u.id}><td>{u.display_name}</td><td>{u.username}</td><td>{u.created_at?new Date(u.created_at).toLocaleString('pt-BR'):'—'}</td><td><select value={roles[u.id]||'user'} onChange={e=>setRoles(v=>({...v,[u.id]:e.target.value}))}><ProfileOptions/></select></td><td><div className="user-actions"><button className="primary" onClick={()=>approve(u.id)}>Aprovar</button><button className="danger" onClick={()=>{if(window.confirm(`Recusar cadastro de ${u.display_name}?`))act(u.id,'reject',{},'Solicitação recusada.')}}>Recusar</button></div></td></tr>)}</tbody></table></div>}
   <h3>Contas ativas</h3>
-  <div className="tablewrap"><table><thead><tr><th>Nome</th><th>Login</th><th>Perfil</th><th>Área</th><th>Situação</th><th>Ações</th></tr></thead><tbody>{active.map(u=><tr key={u.id}><td>{u.display_name}{u.is_primary&&<span className="primary-account-tag">Conta principal</span>}</td><td>{u.username}</td><td>{u.is_primary?<b className="primary-role-label">Administrador principal</b>:<div>
+  <div className="tablewrap"><table><thead><tr><th>Nome</th><th>Login</th><th>Perfil</th><th>Situação</th><th>Ações</th></tr></thead><tbody>{active.map(u=><tr key={u.id}><td>{u.display_name}{u.is_primary&&<span className="primary-account-tag">Conta principal</span>}</td><td>{u.username}</td><td>{u.is_primary?<b className="primary-role-label">Administrador principal</b>:<div>
    <div className="user-actions">
     <select aria-label={`Perfil de ${u.display_name}`} disabled={roleSaving!==null||loading}
      value={roleDrafts[u.id]??(u.profile||u.role)} onChange={event=>{setRoleMessage(null);setRoleDrafts(previous=>({...previous,[u.id]:event.target.value}))}}><ProfileOptions/></select>
@@ -576,10 +574,10 @@ function UserAdminPanel({onNotice,teams}:{onNotice:(s:string)=>void;teams:Team[]
       onClick={()=>void changeRole(u.id,{role:roleDrafts[u.id]})}>{roleSaving===u.id?'Salvando…':'Salvar perfil'}</button>}
    </div>
    {roleMessage&&roleMessage.id===u.id&&<small className={roleMessage.error?'create-feedback error':'create-feedback success'} role={roleMessage.error?'alert':'status'}>{roleMessage.text}</small>}
-  </div>}</td><td>{u.role==='admin'?<b>Ambas</b>:<select aria-label={'Área de '+u.display_name} value={u.area||'maintenance'} disabled={loading} onChange={event=>{const area=event.target.value;if(window.confirm('Alterar área de acesso e encerrar as sessões deste usuário?'))void act(u.id,'area',{area},'Área de acesso atualizada.')}}><option value="maintenance">Manutenção</option><option value="works">Obras</option></select>}</td><td><span className="account-state active">Ativa</span></td><td><div className="user-actions">{u.profile&&<button type="button" onClick={()=>{setProfileTarget(u.id);setAssignedTeams(JSON.parse(u.profile_teams||'[]'));setSeeValues(!!u.can_view_values);setAllowExport(!!u.can_export);setWriteModules(JSON.parse(u.write_modules||JSON.stringify(Object.keys(writeModuleLabels))))}}>Permissões</button>}<button onClick={()=>resetPassword(u)}>Redefinir senha</button>{u.is_primary?<span className="protected-account">Protegida</span>:<button className="danger" onClick={()=>{if(window.confirm(`Desativar a conta de ${u.display_name}? As sessões abertas serão encerradas.`))toggleActive(u)}}>Desativar</button>}</div></td></tr>)}</tbody></table></div>
+  </div>}</td><td><span className="account-state active">Ativa</span></td><td><div className="user-actions">{u.profile&&<button type="button" onClick={()=>{setProfileTarget(u.id);setAssignedTeams(JSON.parse(u.profile_teams||'[]'));setSeeValues(!!u.can_view_values);setAllowExport(!!u.can_export);setWriteModules(JSON.parse(u.write_modules||JSON.stringify(Object.keys(writeModuleLabels))))}}>Permissões</button>}<button onClick={()=>resetPassword(u)}>Redefinir senha</button>{u.is_primary?<span className="protected-account">Protegida</span>:<button className="danger" onClick={()=>{if(window.confirm(`Desativar a conta de ${u.display_name}? As sessões abertas serão encerradas.`))toggleActive(u)}}>Desativar</button>}</div></td></tr>)}</tbody></table></div>
   {inactive.length>0&&<><h3>Contas desativadas ou recusadas</h3><p className="muted">As vagas contam apenas contas ativas. Exclua definitivamente contas antigas para liberar o login para reutilização; os históricos operacionais já registrados são preservados.</p><div className="tablewrap"><table><thead><tr><th>Nome</th><th>Login</th><th>Perfil</th><th>Situação</th><th>Ações</th></tr></thead><tbody>{inactive.map(u=><tr key={u.id}><td>{u.display_name}</td><td>{u.username}</td><td>{profileNames[(u.profile||u.role) as keyof typeof profileNames]||'—'}</td><td><span className="account-state">{u.status==='inactive'?'Desativada':'Recusada'}</span></td><td><div className="user-actions">{u.status==='inactive'&&<button onClick={()=>toggleActive(u)}>Reativar</button>}<button className="danger" onClick={()=>deleteAccount(u)}>Excluir definitivamente</button></div></td></tr>)}</tbody></table></div></>}
   <h3>Criar conta diretamente</h3>
-  <form className="user-create-form" onSubmit={create} noValidate><label>Nome completo<input maxLength={100} autoComplete="off" value={newName} onChange={e=>{setNewName(e.target.value);setCreateError('');setCreateSuccess('')}} placeholder="Nome e sobrenome"/></label><label>Login<input minLength={3} maxLength={32} autoComplete="off" value={newUsername} onChange={e=>{setNewUsername(e.target.value);setCreateError('');setCreateSuccess('')}} placeholder="Ex.: maria.silva"/></label><PasswordField label="Senha inicial" value={newPassword} onChange={v=>{setNewPassword(v);setCreateError('');setCreateSuccess('')}} placeholder="Mínimo de 12 caracteres"/><label>Perfil<select value={newRole} onChange={e=>setNewRole(e.target.value)}><ProfileOptions/></select></label>{newRole!=='admin'&&<label>Área<select value={newArea} onChange={event=>setNewArea(event.target.value)}><option value="maintenance">Manutenção</option><option value="works">Obras</option></select></label>}{createError&&<div className="create-feedback error" role="alert">{createError}</div>}{createSuccess&&<div className="create-feedback success" role="status">{createSuccess}</div>}<button className="primary" type="submit" disabled={createBusy||loading}>{createBusy?'Criando conta...':'Criar e liberar acesso'}</button><small className="create-help">Login: 3 a 32 caracteres, sem espaços ou acentos. Senha: mínimo de 12 caracteres.</small></form>
+  <form className="user-create-form" onSubmit={create} noValidate><label>Nome completo<input maxLength={100} autoComplete="off" value={newName} onChange={e=>{setNewName(e.target.value);setCreateError('');setCreateSuccess('')}} placeholder="Nome e sobrenome"/></label><label>Login<input minLength={3} maxLength={32} autoComplete="off" value={newUsername} onChange={e=>{setNewUsername(e.target.value);setCreateError('');setCreateSuccess('')}} placeholder="Ex.: maria.silva"/></label><PasswordField label="Senha inicial" value={newPassword} onChange={v=>{setNewPassword(v);setCreateError('');setCreateSuccess('')}} placeholder="Mínimo de 12 caracteres"/><label>Perfil<select value={newRole} onChange={e=>setNewRole(e.target.value)}><ProfileOptions/></select></label>{createError&&<div className="create-feedback error" role="alert">{createError}</div>}{createSuccess&&<div className="create-feedback success" role="status">{createSuccess}</div>}<button className="primary" type="submit" disabled={createBusy||loading}>{createBusy?'Criando conta...':'Criar e liberar acesso'}</button><small className="create-help">Login: 3 a 32 caracteres, sem espaços ou acentos. Senha: mínimo de 12 caracteres.</small></form>
   <small className="auth-note">Limites controlados no servidor: até 2 administradores ativos e 5 usuários comuns ativos. A aprovação e a desativação também revogam o acesso conforme as permissões.</small>
   {profileTarget!==null&&(()=>{const user=active.find(item=>item.id===profileTarget);return user?.profile&&<div className="overlay"><form className="modal reset-password-modal" onSubmit={async event=>{
    event.preventDefault();
@@ -926,7 +924,6 @@ export default function App(){
   return ()=>system.removeEventListener('change',update);
  },[theme]);
  const themeControl=<ThemeSelect value={theme} onChange={setTheme}/>;
- const [adminWorks,setAdminWorks]=useState(false);
  const [authMode,setAuthMode]=useState<AuthMode>('loading'),[currentUser,setCurrentUser]=useState<AuthUser|null>(null);
  const [modalDirty,setModalDirty]=useState(false); const [section,setSection]=useState('Visão Geral'),[week,setWeek]=useState(()=>monday(new Date())),[online,setOnline]=useState(false),[notice,setNotice]=useState(''),[busy,setBusy]=useState(false),[search,setSearch]=useState('');
  const [calendarData,setCalendarData]=useState<{start:string;services:Program[];teams?:string[];dailyGoals?:Record<string,number>;goalWorkdays?:number}>({start:'',services:[]});
@@ -1061,7 +1058,6 @@ export default function App(){
    if(request.signal.aborted)return;
    setCurrentUser(me.user);
    setOperatorName(me.user?.display_name||'');
-   if(me.user?.area==='works'){setOnline(true);return}
    const tasks=[load('/api/teams',data=>setTeams(data.teams||[]))];
    if(scope.section==='Calendário'){
     const range=new URLSearchParams({start:scope.reportStart,end:scope.reportEnd});
@@ -1098,8 +1094,8 @@ export default function App(){
   void poll(true);
   return ()=>{stopped=true;window.clearTimeout(timer);refreshRequest.current?.abort();};
  },[authMode,section,calendarScope,cadastroView]);
- async function handleAuthenticated(user:AuthUser){setAdminWorks(false);setCurrentUser(user);setOperatorName(user.display_name);setAuthMode('app');setSection(profileSectionAllowed(user,'Visão Geral')?'Visão Geral':'Calendário');setNotice(`Bem-vindo, ${user.display_name}.`)}
- async function logout(){try{await fetch(`${API}/api/auth/logout`,{method:'POST'})}finally{setAdminWorks(false);setCurrentUser(null);setOperatorName('');setPendingPrograms([]);setCadastroResult(null);setReturnBulkSelectedIds([]);setReturnBulkTargets([]);setCalendarData({start:'',services:[]});setAuthMode('login');setSection('Visão Geral')}}
+ async function handleAuthenticated(user:AuthUser){setCurrentUser(user);setOperatorName(user.display_name);setAuthMode('app');setSection(profileSectionAllowed(user,'Visão Geral')?'Visão Geral':'Calendário');setNotice(`Bem-vindo, ${user.display_name}.`)}
+ async function logout(){try{await fetch(`${API}/api/auth/logout`,{method:'POST'})}finally{setCurrentUser(null);setOperatorName('');setPendingPrograms([]);setCadastroResult(null);setReturnBulkSelectedIds([]);setReturnBulkTargets([]);setCalendarData({start:'',services:[]});setAuthMode('login');setSection('Visão Geral')}}
  async function lookupOS(){setLookup(null);setLookupMsg('');if(!os.trim())return;try{const r=await fetch(`${API}/api/program-services/lookup?os=${encodeURIComponent(os.trim())}`);const d=await r.json();if(!r.ok)throw Error(d.error);setLookup(d);setLookupMsg(!d.found?'Ordem não encontrada na Base de dados.':d.state==='Já finalizada'?'Já finalizada':d.state==='Já programada'?'Já programada':'Encontrada e disponível. Campos E até J serão preenchidos automaticamente.')}catch(e){setLookupMsg(e instanceof Error?e.message:'Falha na consulta.')}}
  function openNew(){setModalDirty(false);if(!operatorName){setSection('Configurações');setNotice('Configure primeiro o nome do programador.');return}setEditing(null);setOs('');setTeam(PRIMARY[0]);setDate('');setAuth('');setIntervention('');setStatus('');setReason('');setObs('');setLookup(null);setLookupMsg('');setShowAdd(true)}
  async function openProgramById(id:number){
@@ -1443,7 +1439,6 @@ setProgramConflict(false);setModalDirty(false);setEditing(p);setOs(p.execution_o
   finally{setBusy(false);}
  }
  if(authMode!=='app'||!currentUser)return <><div className="auth-theme">{themeControl}</div><AuthScreen mode={authMode} setMode={setAuthMode} onAuthenticated={handleAuthenticated}/></>;
- if(currentUser.area==='works'||(currentUser.role==='admin'&&adminWorks))return <WorksWorkspace name={currentUser.display_name} isAdmin={currentUser.role==='admin'} themeControl={themeControl} onBack={()=>setAdminWorks(false)} onLogout={()=>void logout()} accountSettings={<AccountSettings user={currentUser} onLogout={logout} onNotice={setNotice}/>}/>;
  return <div className="shell" data-sidebar={sidebar} data-density={density} data-expanded={workspaceExpanded}>
  <aside className="side" aria-label="Sistema de Planejamento">
   <div className="brand"><img className="brand-icon" src="/planejamento.ico" alt="" width={38} height={38}/><strong>Sistema de<br/>Planejamento</strong></div>
@@ -1454,7 +1449,6 @@ setProgramConflict(false);setModalDirty(false);setEditing(p);setOs(p.execution_o
    <span className="nav-label">Recolher menu</span>
   </button>
   <nav id="planning-nav" className="primary-nav" aria-label="Navegação principal">
-   {currentUser.role==='admin'&&<button className="primary" onClick={()=>setAdminWorks(true)}>Acessar Obras</button>}
    {profileSectionAllowed(currentUser,'Visão Geral')&&navigationButton(['Visão Geral',LayoutDashboard])}
    {navigationGroups.map(({id,label,icon:Icon,items:allItems})=>{
     const items=allItems.filter(([name])=>profileSectionAllowed(currentUser,name));

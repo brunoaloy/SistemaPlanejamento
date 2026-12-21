@@ -219,40 +219,12 @@ class GoogleImportTest(unittest.TestCase):
         self.assertFalse(accepts("RS-OSO-P002M","CAPEX"))
         self.assertFalse(accepts("RS-OSO-P002M",""))
 
-    def test_works_area_access_and_sheet_allowlist(self):
-        def sheet(sid,gid,end):
-            if gid=="1897363318": return ("Equipes",[["PREFIXO"],["RS-OSO-O005M"],["RS-OSO-O006M"]],"")
-            return ("Programação_V2", [list(self.app.WORKS_PROGRAM_FIELDS),["21/12/2026","RS-OSO-O005M","PEP-A"],["22/12/2026","RS-OSO-O006M","PEP-B"]],"")
-        self.app.read_google_sheet_values=sheet
-        self.assertEqual(self.call("/works?tab=program","usuario")[0],403)
-        self.assertEqual(self.call("/works?tab=invalid","admin-a")[0],400)
-        status,result=self.call("/works?tab=program&search=PEP-A","admin-a")
-        self.assertEqual((status,result["total"]),(200,1))
-        uid=self.user_ids["usuario"]
-        self.assertEqual(self.call(f"/admin/users/{uid}/area","admin-a",{"area":"works"})[0],200)
-        self.assertEqual(self.call("/auth/me","usuario")[0],401)
-        with closing(self.app.connect()) as db,db:
-            self.tokens["usuario"]=self.app.create_session(db,uid)[0]
-        self.assertEqual(self.call("/auth/me","usuario")[1]["user"]["area"],"works")
-        self.assertEqual(self.call("/works?tab=program","usuario")[0],200)
-        self.assertEqual(self.call("/teams","usuario")[0],403)
-        self.assertEqual(self.call("/program-services","usuario",{})[0],403)
-        self.assertEqual(self.call("/works?tab=unknown","usuario")[0],400)
-        self.assertEqual(self.call("/works/calendar?start=2026-12-21&end=2026-12-27","usuario")[1]["entries"][0]["title"],"PEP-A")
-        record=self.call("/works?tab=program&search=PEP-A","usuario")[1]["rows"][0]
-        cells=record["cells"][:]; cells[3]="Obra editada"
-        self.assertEqual(self.call("/works/program","usuario",{"id":record["id"],"revision":0,"cells":cells})[0],200)
-        self.assertEqual(self.call("/works/program","usuario",{"id":record["id"],"revision":0,"cells":cells})[0],400)
-        result=self.call("/works?tab=program&search=PEP-A","usuario")[1]["rows"][0]
-        self.assertEqual((result["cells"][3],result["revision"]),("Obra editada",1))
-        cells[2]="PEP-NOVA"
-        self.assertEqual(self.call("/works/program","usuario",{"cells":cells})[0],200)
-        self.assertEqual(self.call("/works/calendar?start=2026-12-21&end=2026-12-27","usuario")[1]["entries"][0]["title"],"PEP-A")
-        self.assertEqual(self.call("/works/program","usuario",{"id":result["id"],"revision":0,"cells":cells})[0],400)
-        self.assertEqual(self.call("/works?tab=program&search=PEP-NOVA","admin-a")[1]["total"],1)
-        self.assertEqual(self.call(f"/admin/users/{uid}/role","admin-a",{"role":"viewer"})[0],200)
-        self.assertEqual(self.call("/works/program","usuario",{"cells":cells})[0],403)
-
+    def test_works_module_unavailable(self):
+        for user in ("admin-a","usuario"):
+            for path in ("/works","/works/calendar","/works/teams"):
+                self.assertEqual(self.call(path,user)[0],404)
+            self.assertEqual(self.call("/works/program",user,{})[0],404)
+        self.assertEqual(self.call("/teams","usuario")[0],200)
 
     def test_siga_sync_feeds_map(self):
         team=self.app.PRIMARY_TEAMS[0]

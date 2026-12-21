@@ -1,10 +1,8 @@
 # Obras e integração SIGA
 
-## Acesso e operação
+## Obras (integração suspensa)
 
-No cadastro de usuários, selecione Manutenção ou Obras. Contas anteriores recebem Manutenção por padrão. Administradores acessam ambos os módulos. A alteração de área encerra as sessões existentes. A autorização é aplicada pelo backend em todas as rotas, inclusive em chamadas diretas.
-
-Obras consulta somente as oito abas selecionadas, usando a conta de serviço Google já instalada com permissão de leitura. Cada consulta é paginada e utiliza cache por 90 segundos. As oito abas continuam conectadas à planilha. A Programação_V2 permite cadastrar e editar programações no SQLite, com histórico e revisão de concorrência. O calendário semanal reúne os registros da planilha e as alterações locais. Se a linha original mudar na planilha, o registro local é sinalizado para revisão e preservado. As demais tabelas permanecem em consulta; as duas programações históricas possuem visualização semanal. Não há escrita para a planilha.
+O módulo Obras foi retirado da interface e as rotas foram desativadas. As tabelas preexistentes, dados e histórico do Git permanecem disponíveis para uma futura integração. O servidor atende exclusivamente ao fluxo de Manutenção.
 
 ## Backups
 
@@ -16,4 +14,4 @@ O ambiente atual continua atendendo pela rede local. Para ativar TLS, a TI deve 
 
 ## Rollback
 
-Antes de reiniciar o servidor, faça um backup validado. Reverta os commits da atualização em ambiente de homologação, reconstrua a interface e reinicie os processos. A coluna area é aditiva. A versão anterior não aplica a separação de Obras: se precisar revertê-la, suspenda as contas de Obras antes de permitir acesso ao código antigo. Preserve o banco atual, os backups e fotos.
+Antes de reiniciar o servidor, faça um backup validado. Reverta os commits da atualização em ambiente de homologação, reconstrua a interface e reinicie os processos. O módulo Obras deve ser reavaliado em homologação antes de ser reativado. Preserve o banco atual, os backups e fotos.
