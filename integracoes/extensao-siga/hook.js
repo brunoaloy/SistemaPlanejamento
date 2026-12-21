@@ -44,6 +44,8 @@
     const activities = rows.map((row) => ({
       aid: String(row.aid || ""),
       order: orderOf(row),
+      // Só é confiável a ordem da coluna "Número da Ordem" (2165); a busca em outras colunas é palpite.
+      order_verified: /^\d{10}$/.test(String(row["2165"] || "").trim()),
       team: String(row.pname || ""),
       date: String(row._v?.D || data.currentResourceDate || ""),
       status: String(row.astatus || ""),

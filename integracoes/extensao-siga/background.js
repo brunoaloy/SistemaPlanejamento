@@ -157,7 +157,7 @@ async function accept(message){
   let body,path,id;
   if(message.type==="siga-activities"){
     if(!Array.isArray(message.activities)||message.activities.length>3000)throw new Error("Lista inválida.");
-    body={activities:message.activities,captured_at:message.captured_at||new Date().toISOString()};
+    body={activities:message.activities,captured_at:message.captured_at||new Date().toISOString(),auto_return:true};
     path="/api/integrations/siga";id="list:"+crypto.randomUUID();
   }else if(message.type==="siga-photo"){
     const photo=message.photo;

@@ -1739,6 +1739,10 @@ def ensure_siga_tables(c):
  c.execute('''CREATE TABLE IF NOT EXISTS siga_photos(file_id TEXT PRIMARY KEY,aid TEXT NOT NULL,form_label TEXT NOT NULL DEFAULT '',
   name TEXT NOT NULL DEFAULT '',size INTEGER NOT NULL,created_at TEXT NOT NULL)''')
  c.execute('CREATE INDEX IF NOT EXISTS idx_siga_photos_aid ON siga_photos(aid)')
+ c.execute('''CREATE TABLE IF NOT EXISTS siga_return_sync(
+  aid TEXT PRIMARY KEY, program_id INTEGER, history_id INTEGER, status TEXT NOT NULL,
+  outcome TEXT NOT NULL, updated_at TEXT NOT NULL, applied_at TEXT
+ )''')
  c.execute('CREATE TABLE IF NOT EXISTS siga_photo_checks(aid TEXT PRIMARY KEY,checked_at TEXT NOT NULL,found INTEGER NOT NULL)')
 
 SIGA_PHOTO_DIR=DATA_DIR/'fotos_siga'
@@ -1757,6 +1761,60 @@ def siga_pending(c,limit=20):
   ((today-datetime.timedelta(days=30)).isoformat(),recheck,(today-datetime.timedelta(days=2)).isoformat(),limit)).fetchall()
  return [{'aid':r['aid'],'date':r['activity_date'],'order':r['execution_order']} for r in rows]
 
+def siga_auto_return_enabled(c):
+ return app_setting(c,'siga_auto_return','1')=='1'
+
+def reconcile_siga_return(c,aid,verified):
+ activity=c.execute('SELECT * FROM siga_activities WHERE aid=?',(aid,)).fetchone()
+ if not activity: return 'ignored'
+ state=normalize_sheet_header(activity['status'])
+ mapped={'CONCLUIDO':'Executado','EXECUTADO':'Executado','NAOEXECUTADO':'Não executado'}
+ terminal=state in mapped or state in ('NAOCONCLUIDO','CANCELADO')
+ if not terminal: return 'ignored'
+ now=datetime.datetime.now().isoformat(timespec='seconds')
+ previous=c.execute('SELECT history_id,status FROM siga_return_sync WHERE aid=?',(aid,)).fetchone()
+ target=mapped.get(state)
+ def result(outcome,program_id=None):
+  c.execute('''INSERT INTO siga_return_sync(aid,program_id,status,outcome,updated_at) VALUES(?,?,?,?,?)
+   ON CONFLICT(aid) DO UPDATE SET outcome=excluded.outcome,updated_at=excluded.updated_at,
+   program_id=COALESCE(siga_return_sync.program_id,excluded.program_id),
+   status=CASE WHEN siga_return_sync.history_id IS NULL THEN excluded.status ELSE siga_return_sync.status END''',
+   (aid,program_id,target or activity['status'],outcome,now))
+  return outcome
+ if previous and previous['history_id'] is not None:
+  return result('already_applied' if previous['status']==target else 'review_status_changed')
+ if not verified: return result('review_unverified_order')
+ if not target: return result('review_ambiguous_status')
+ if not activity['team_code'] or activity['activity_date']>datetime.date.today().isoformat():
+  return result('review_missing_team_or_date')
+ key=(activity['execution_order'],activity['team_code'],activity['activity_date'])
+ matches=c.execute('SELECT * FROM program_services WHERE execution_order=? AND team_code=? AND scheduled_date=?',key).fetchall()
+ if len(matches)!=1: return result('review_missing_program' if not matches else 'review_multiple_programs')
+ program=matches[0]; pid=program['id']
+ if c.execute('SELECT COUNT(*) FROM siga_activities WHERE execution_order=? AND team_code=? AND activity_date=?',key).fetchone()[0]!=1:
+  return result('review_multiple_activities',pid)
+ if not service_lookup(c,activity['execution_order']): return result('review_missing_order',pid)
+ if program['status'] or c.execute('SELECT 1 FROM service_return_history WHERE program_service_id=? LIMIT 1',(pid,)).fetchone():
+  return result('already_returned' if normalize_return_status(program['status'])==target else 'review_existing_return',pid)
+ current=current_program_return(c,activity['execution_order'])
+ if current and current.get('status')=='Executado':
+  return result('review_order_already_executed',pid)
+ actor='Integração SIGA (automática)'
+ note='Retorno automático SIGA · atividade '+aid+' · '+str(activity['status'])
+ if activity['start_time'] or activity['end_time']: note+=' · '+activity['start_time']+'–'+activity['end_time']
+ observation='\n'.join(value for value in (program['observation'],note) if value)
+ reason=program['reason'] or ('Status explícito no SIGA: Não executado' if target=='Não executado' else '')
+ history=c.execute('''INSERT INTO service_return_history(execution_order,status,reason,observation,changed_by,changed_at,team_code,scheduled_date,program_service_id)
+  VALUES(?,?,?,?,?,?,?,?,?)''',(activity['execution_order'],target,reason,observation,actor,now,activity['team_code'],activity['activity_date'],pid)).lastrowid
+ c.execute('UPDATE program_services SET status=?,reason=?,observation=?,updated_at=? WHERE id=?',(target,reason,observation,now,pid))
+ add_history(c,pid,activity['team_code'],activity['activity_date'],target,reason,actor,'Retorno automático SIGA')
+ refresh_current_return(c,activity['execution_order'])
+ c.execute('''INSERT INTO siga_return_sync(aid,program_id,history_id,status,outcome,updated_at,applied_at)
+  VALUES(?,?,?,?,?,?,?) ON CONFLICT(aid) DO UPDATE SET program_id=excluded.program_id,history_id=excluded.history_id,
+  status=excluded.status,outcome=excluded.outcome,updated_at=excluded.updated_at,applied_at=excluded.applied_at''',
+  (aid,pid,history,target,'applied',now,now))
+ return 'applied'
+
 def siga_photo_status(c):
  today=datetime.date.today().isoformat()
  sync=c.execute('SELECT synced_at,received,captured_at FROM siga_sync WHERE id=1').fetchone()
@@ -1767,7 +1825,8 @@ def siga_photo_status(c):
   SUM(status='concluído' AND NOT EXISTS (SELECT 1 FROM siga_photos f WHERE f.aid=a.aid)) missing_photos,
   SUM(status='concluído' AND EXISTS (SELECT 1 FROM program_services p WHERE p.execution_order=a.execution_order AND p.team_code=a.team_code AND p.scheduled_date=a.activity_date AND p.status<>'Executado')) divergence
   FROM siga_activities a WHERE activity_date>=?''',(cutoff,)).fetchone()
- return {'list_synced_at':sync['synced_at'] if sync else None,'list_captured_at':sync['captured_at'] if sync else None,'list_received':sync['received'] if sync else 0,
+ auto=c.execute("SELECT COUNT(history_id) applied,MAX(applied_at) last,SUM(outcome LIKE 'review_%') review FROM siga_return_sync").fetchone()
+ return {'auto_return_enabled':siga_auto_return_enabled(c),'auto_returns':auto['applied'],'auto_return_reviews':auto['review'] or 0,'last_auto_return_at':auto['last'],'list_synced_at':sync['synced_at'] if sync else None,'list_captured_at':sync['captured_at'] if sync else None,'list_received':sync['received'] if sync else 0,
   'recent_activities':counts['total'],'recent_concluded':counts['concluded'] or 0,'recent_missing_photos':counts['missing_photos'] or 0,'recent_divergences':counts['divergence'] or 0,
   'photos':photos['n'],'photos_today':photos['today'] or 0,'photos_mb':round(photos['bytes']/1048576,1),'last_photo_at':photos['last'],
   'auto_fetch':SIGA_AUTO_FETCH,'pending':len(siga_pending(c,1000)),'checked':c.execute('SELECT COUNT(*) FROM siga_photo_checks').fetchone()[0]}
@@ -1795,7 +1854,7 @@ def save_siga_photo(c,p):
   (file_id,aid,str(p.get('form') or '')[:60],str(p.get('name') or '')[:120],len(image),datetime.datetime.now().isoformat(timespec='seconds')))
  return True
 
-def save_siga_activities(c,items,captured_at=None):
+def save_siga_activities(c,items,captured_at=None,auto_return=False,summary=None):
  if not isinstance(items,list) or len(items)>3000: raise InvalidRequest('Lista de atividades inválida.')
  ensure_siga_tables(c)
  now=datetime.datetime.now().isoformat(timespec='seconds'); saved=0
@@ -1806,6 +1865,7 @@ def save_siga_activities(c,items,captured_at=None):
   if captured.tzinfo is None or captured>utc_now+datetime.timedelta(minutes=5): raise InvalidRequest('Horário de captura inválido.')
   capture=captured.astimezone(datetime.timezone.utc).isoformat(timespec='milliseconds')
  else: capture=utc_now.isoformat(timespec='milliseconds')
+ candidates={}
  for item in items:
   if not isinstance(item,dict): continue
   text=lambda key,size=40: str(item.get(key) or '').strip()[:size]
@@ -1818,7 +1878,14 @@ def save_siga_activities(c,items,captured_at=None):
    WHERE excluded.captured_at>=siga_activities.captured_at''',
    (aid,order,text('team').upper(),day,text('status'),text('start',5),text('end',5),parse_coordinate(item.get('lat'),90),parse_coordinate(item.get('lng'),180),now,capture))
   saved+=cursor.rowcount
+  if cursor.rowcount: candidates[aid]=item.get('order_verified') is True
  c.execute('INSERT INTO siga_sync(id,synced_at,received,captured_at) VALUES(1,?,?,?) ON CONFLICT(id) DO UPDATE SET synced_at=excluded.synced_at,received=excluded.received,captured_at=excluded.captured_at WHERE excluded.captured_at>=siga_sync.captured_at',(now,saved,capture))
+ if auto_return is True and captured_at and siga_auto_return_enabled(c):
+  for aid,verified in candidates.items():
+   outcome=reconcile_siga_return(c,aid,verified)
+   if summary is not None:
+    summary['applied']+=outcome=='applied'
+    summary['review']+=outcome.startswith('review_')
  return saved
 
 def map_services(c,start,end,team,user=None):
@@ -2207,6 +2274,9 @@ class Handler(BaseHTTPRequestHandler):
    try:
     with database() as c: return send(self,200,route_preview(c,team,date))
    except ValueError as error: return send(self,400,{'error':str(error)})
+  if path=='/api/admin/siga/status':
+   if not self._require_admin(): return
+   with database() as c: return send(self,200,siga_photo_status(c))
   if path=='/api/admin/operations':
    if not self._require_admin(): return
    with database() as c: return send(self,200,operational_dashboard(c))
@@ -2745,7 +2815,9 @@ class Handler(BaseHTTPRequestHandler):
      if path.endswith('/photos'): return send(self,200,{'ok':True,'saved':save_siga_photo(c,p)})
      if path.endswith('/checked'):
       mark_siga_checked(c,p); return send(self,200,{'ok':True})
-     return send(self,200,{'ok':True,'saved':save_siga_activities(c,p.get('activities'),p.get('captured_at'))})
+     summary={'applied':0,'review':0}
+     saved=save_siga_activities(c,p.get('activities'),p.get('captured_at'),p.get('auto_return'),summary)
+     return send(self,200,{'ok':True,'saved':saved,'returns':summary})
    except InvalidRequest as error: return send(self,400,{'error':str(error)})
    except Exception: return self._internal_error()
   if not self._valid_origin(): return
@@ -2819,6 +2891,11 @@ class Handler(BaseHTTPRequestHandler):
      ended=c.execute('DELETE FROM app_sessions WHERE user_id=?',(uid,)).rowcount
      security_event(c,'sessoes_encerradas',self.client_address[0],uid)
     return send(self,200,{'ended':ended})
+   if path=='/api/admin/siga/automatic-return':
+    if not self._require_admin(): return
+    if type(p.get('enabled')) is not bool: raise InvalidRequest('Informe se o retorno automático está ativo.')
+    with database() as c: set_app_setting(c,'siga_auto_return','1' if p['enabled'] else '0')
+    return send(self,200,{'enabled':p['enabled']})
    if path=='/api/admin/agent/run':
     if not self._require_admin(): return
     flag=DATA_DIR/'agent_request.flag'
