@@ -360,6 +360,19 @@ class GoogleImportTest(unittest.TestCase):
         self.assertEqual(moved[-1]["feedback"]["assigned_to"],others[0]["name"])
         self.assertEqual(put({"status":"in_progress","assign_to":999999}),400)
         self.assertIn("online",self.call("/admin/notifications","admin-a")[1])
+        self.assertEqual(moved[-1]["author"],"Bot do Sistema")
+
+        # foto de perfil: só JPG pequeno, aparece no chat e pode ser removida
+        import base64
+        jpeg="data:image/jpeg;base64,"+base64.b64encode(b"\xff\xd8\xff\xe0"+b"0"*100).decode()
+        self.assertEqual(self.call("/account/avatar","admin-a",{"image":"data:image/png;base64,iVBORw0KGgo="})[0],400)
+        self.assertEqual(self.call("/account/avatar","admin-a",{"image":jpeg})[0],200)
+        me=self.call("/admin/chat?after=0","admin-a")[1]
+        self.assertIn(str(me["me"]),{str(k) for k in me["avatars"]})
+        req=Request(f"{self.base_url}/avatars/{me['me']}",headers={"Cookie":"sp_session="+self.tokens["usuario"]})
+        with urlopen(req,timeout=5) as response: self.assertTrue(response.read().startswith(b"\xff\xd8\xff"))
+        self.assertEqual(self.call("/account/avatar","admin-a",{"image":""})[0],200)
+        self.assertNotIn(str(me["me"]),{str(k) for k in self.call("/admin/chat?after=0","admin-a")[1]["avatars"]})
 
     def test_siga_sync_feeds_map(self):
         team=self.app.PRIMARY_TEAMS[0]

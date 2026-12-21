@@ -1760,11 +1760,18 @@ def ensure_admin_chat(c):
  if 'feedback_id' not in {r[1] for r in c.execute('PRAGMA table_info(admin_chat)')}:
   c.execute('ALTER TABLE admin_chat ADD COLUMN feedback_id INTEGER')
 
+AVATAR_DIR=DATA_DIR/'avatars'
+AVATAR_MAX=400*1024
+def avatar_versions():
+ """Fotos de perfil existentes: id do usuário -> versão (horário do arquivo), para o navegador recarregar ao trocar."""
+ if not AVATAR_DIR.is_dir(): return {}
+ return {int(p.stem):int(p.stat().st_mtime) for p in AVATAR_DIR.glob('*.jpg') if p.stem.isdigit()}
+
 def chat_notice(c,text,feedback_id=None):
  """Mensagem automática do sistema no chat dos administradores (user_id 0)."""
  ensure_admin_chat(c)
  c.execute('INSERT INTO admin_chat(user_id,author,text,created_at,feedback_id) VALUES(0,?,?,?,?)',
-  ('Sistema',text[:2000],datetime.datetime.now().isoformat(timespec='seconds'),feedback_id))
+  ('Bot do Sistema',text[:2000],datetime.datetime.now().isoformat(timespec='seconds'),feedback_id))
 
 SIGA_PHOTO_DIR=DATA_DIR/'fotos_siga'
 SIGA_PHOTO_MAX=10*1024*1024
@@ -2159,9 +2166,9 @@ class Handler(BaseHTTPRequestHandler):
    allowed=(path in PROFILE_READ or (profile in ('planner','supervisor') and 'planning' in self.user['write_modules'] and path=='/api/planning/suggestions') or (self.user['can_view_values'] and path in PROFILE_FINANCE_READ)
     or (profile=='supervisor' and path in PROFILE_SUPERVISOR_READ)
     or (profile=='supervisor' and self.user['can_export'] and self.user['can_view_values'] and path=='/api/services/export')
-    or bool(re.fullmatch(r'/api/program-services/[0-9]+',path)) or bool(re.fullmatch(r'/api/siga/photos/[0-9]+',path)))
+    or bool(re.fullmatch(r'/api/program-services/[0-9]+',path)) or bool(re.fullmatch(r'/api/siga/photos/[0-9]+',path)) or bool(re.fullmatch(r'/api/avatars/[0-9]{1,9}',path)))
   elif method=='POST':
-   allowed=(path in ('/api/feedback','/api/auth/change-password','/api/program-services/selection')
+   allowed=(path in ('/api/feedback','/api/account/avatar','/api/auth/change-password','/api/program-services/selection')
     or (profile in ('planner','supervisor') and path in PROFILE_PLANNING_WRITE)
     or (profile=='supervisor' and path in ('/api/services/return','/api/services/return-bulk'))
     or (profile=='supervisor' and self.user['can_export'] and path=='/api/elisandro/export'))
@@ -2250,7 +2257,7 @@ class Handler(BaseHTTPRequestHandler):
     changed=[dict(r) for r in c.execute("SELECT id,title,kind,status,COALESCE(assigned_to,'') assigned_to FROM user_feedback WHERE updated_at>?",(since,))] if since else []
     primary=[r[0] for r in c.execute('SELECT id FROM app_users WHERE is_primary=1')]
     admins=[{'id':r[0],'name':r[1]} for r in c.execute("SELECT id,display_name FROM app_users WHERE role='admin' AND status='active' ORDER BY is_primary DESC,display_name")]
-    return send(self,200,{'me':self.user['id'],'me_name':self.user['display_name'],'primary':primary,'admins':admins,'online':online_users(c),'now':datetime.datetime.now(datetime.timezone.utc).isoformat(timespec='seconds'),
+    return send(self,200,{'me':self.user['id'],'me_name':self.user['display_name'],'primary':primary,'admins':admins,'online':online_users(c),'avatars':avatar_versions(),'now':datetime.datetime.now(datetime.timezone.utc).isoformat(timespec='seconds'),
      'messages':[dict(r,feedback=tickets.get(r['feedback_id'])) for r in rows],'tickets':changed})
   if path=='/api/admin/operations':
    if not self._require_admin(): return
@@ -2258,6 +2265,16 @@ class Handler(BaseHTTPRequestHandler):
   if path=='/api/admin/agent':
    if not self._require_admin(): return
    return send(self,200,agent_status())
+  if re.fullmatch(r'/api/avatars/[0-9]{1,9}',path):
+   photo=AVATAR_DIR/(path.rsplit('/',1)[1]+'.jpg')
+   if not photo.is_file(): return send(self,404,{'error':'Sem foto de perfil.'})
+   image=photo.read_bytes()
+   self.send_response(200)
+   self.send_header('Content-Type','image/jpeg')
+   self.send_header('Content-Length',str(len(image)))
+   self.send_header('Cache-Control','private, max-age=604800')
+   self.end_headers()
+   self.wfile.write(image); return
   if re.fullmatch(r'/api/siga/photos/[0-9]+',path):
    file_id=path.rsplit('/',1)[1]
    with database() as c:
@@ -2880,6 +2897,18 @@ class Handler(BaseHTTPRequestHandler):
     if not flag.exists(): flag.touch()
     return send(self,202,{'ok':True,'pending':True})
 
+   if path=='/api/account/avatar':
+    image=p.get('image')
+    if not isinstance(image,str): raise InvalidRequest('Envie a foto.')
+    target=AVATAR_DIR/f"{self.user['id']}.jpg"
+    if not image:
+     target.unlink(missing_ok=True); return send(self,200,{'ok':True})
+    try: data=base64.b64decode(image.split(',',1)[-1],validate=True)
+    except ValueError: raise InvalidRequest('Foto inválida.') from None
+    if not data.startswith(b'\xff\xd8\xff') or len(data)>AVATAR_MAX: raise InvalidRequest('Use uma foto JPG de até 400 KB.')
+    AVATAR_DIR.mkdir(parents=True,exist_ok=True)
+    temp=target.with_suffix('.tmp'); temp.write_bytes(data); temp.replace(target)
+    return send(self,200,{'ok':True})
    if path=='/api/feedback':
     kind=p.get('kind')
     title=p.get('title')

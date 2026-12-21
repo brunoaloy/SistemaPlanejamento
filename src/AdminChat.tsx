@@ -1,20 +1,37 @@
 import {useEffect,useRef,useState} from 'react';
-import {ClipboardList,MessageSquare,Send} from 'lucide-react';
+import {Bot,Camera,ClipboardList,MessageSquare,Send} from 'lucide-react';
 import './adminChat.css';
 
-type Ticket={id:number;title:string;kind:string;status:'open'|'in_progress'|'resolved';assigned_to:string};
-type BoardItem={id:number;title:string;kind:string;module:string;author:string;status:Ticket['status'];assigned_to:string|null;created_at:string;updated_at:string|null};
+type Status='open'|'in_progress'|'resolved';
+type Ticket={id:number;title:string;kind:string;status:Status;assigned_to:string};
 type Message={id:number;user_id:number;author:string;text:string;created_at:string;feedback_id:number|null;feedback?:Ticket|null};
+type BoardItem={id:number;title:string;kind:string;module:string;author:string;author_user_id:number|null;status:Status;assigned_to:string|null;created_at:string};
+type Person={id:number;name:string;role:string};
 
+const BOT_NAME='Bot do Sistema';
+const statusLabel:Record<Status,string>={open:'Aberto',in_progress:'Em andamento',resolved:'Resolvido'};
+const kindLabel=(kind:string)=>kind==='problem'?'Problema':'Melhoria';
 const when=(value:string)=>{
  const date=new Date(value);
  const today=new Date().toDateString()===date.toDateString();
  return today?date.toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'}):date.toLocaleString('pt-BR',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'});
 };
-const statusLabel={open:'Aberto',in_progress:'Em andamento',resolved:'Resolvido'};
+const initials=(name:string)=>name.split(/\s+/).filter(Boolean).slice(0,2).map(part=>part[0]).join('').toUpperCase()||'?';
+const hue=(name:string)=>[...name].reduce((sum,char)=>sum+char.charCodeAt(0),0)%360;
 
-// Chat interno dos administradores. Relatos novos aparecem aqui para alguém assumir.
-type Person={id:number;name:string;role:string};
+// Reduz a foto escolhida para 256×256 (recorte central) em JPG antes de enviar.
+async function squareJpeg(file:File){
+ const url=URL.createObjectURL(file);
+ try{
+  const image=await new Promise<HTMLImageElement>((resolve,reject)=>{const img=new Image();img.onload=()=>resolve(img);img.onerror=()=>reject(Error('Não foi possível ler a imagem.'));img.src=url});
+  const side=Math.min(image.naturalWidth,image.naturalHeight);
+  const canvas=document.createElement('canvas');canvas.width=canvas.height=256;
+  canvas.getContext('2d')!.drawImage(image,(image.naturalWidth-side)/2,(image.naturalHeight-side)/2,side,side,0,0,256,256);
+  return canvas.toDataURL('image/jpeg',0.85);
+ }finally{URL.revokeObjectURL(url)}
+}
+
+// Chat interno dos administradores, com a caixa de chamados ao lado.
 export default function AdminChat({onOpenReports,online:appOnline}:{onOpenReports?:()=>void;online?:Person[]}){
  const [messages,setMessages]=useState<Message[]>([]);
  const [tickets,setTickets]=useState<Record<number,Ticket>>({});
@@ -22,6 +39,7 @@ export default function AdminChat({onOpenReports,online:appOnline}:{onOpenReport
  const [primary,setPrimary]=useState<number[]>([]);
  const [admins,setAdmins]=useState<{id:number;name:string}[]>([]);
  const [chatOnline,setChatOnline]=useState<Person[]>([]);
+ const [avatars,setAvatars]=useState<Record<number,number>>({});
  const [text,setText]=useState('');
  const [error,setError]=useState('');
  const [sending,setSending]=useState(false);
@@ -32,13 +50,14 @@ export default function AdminChat({onOpenReports,online:appOnline}:{onOpenReport
  const since=useRef('');
  const list=useRef<HTMLDivElement>(null);
  const stick=useRef(true);
+ const picker=useRef<HTMLInputElement>(null);
 
  async function load(){
   try{
    const response=await fetch('/api/admin/chat?after='+last.current+(since.current?'&since='+encodeURIComponent(since.current):''));
    const result=await response.json();
    if(!response.ok)throw Error(result.error||'Falha ao carregar o chat.');
-   setMe({id:result.me,name:result.me_name});setPrimary(result.primary||[]);setAdmins(result.admins||[]);setChatOnline(result.online||[]);
+   setMe({id:result.me,name:result.me_name});setPrimary(result.primary||[]);setAdmins(result.admins||[]);setChatOnline(result.online||[]);setAvatars(result.avatars||{});
    since.current=result.now;
    const fresh:Record<number,Ticket>={};
    for(const message of result.messages as Message[])if(message.feedback)fresh[message.feedback.id]=message.feedback;
@@ -74,84 +93,128 @@ export default function AdminChat({onOpenReports,online:appOnline}:{onOpenReport
   finally{setSending(false)}
  }
 
- async function act(ticket:Ticket,status:Ticket['status'],claim:boolean,assignTo?:number){
+ async function act(ticket:Ticket,status:Status,claim:boolean,assignTo?:number){
   setBusy(ticket.id);
   try{
    const response=await fetch('/api/feedback/'+ticket.id,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(assignTo?{status,assign_to:assignTo}:{status,claim})});
    const result=await response.json().catch(()=>({}));
-   if(!response.ok)throw Error(result.error||'Falha ao atualizar o relato.');
+   if(!response.ok)throw Error(result.error||'Falha ao atualizar o chamado.');
    stick.current=true;await load();await loadBoard();
-  }catch(failure){setError(failure instanceof Error?failure.message:'Falha ao atualizar o relato.')}
+  }catch(failure){setError(failure instanceof Error?failure.message:'Falha ao atualizar o chamado.')}
   finally{setBusy(null)}
  }
 
- const matches=(item:BoardItem,value:typeof filter)=>value==='all'||(value==='resolved'?item.status==='resolved':item.status!=='resolved'&&(value==='active'||item.assigned_to===me?.name));
- const count=(value:typeof filter)=>board.filter(item=>matches(item,value)).length;
- const shown=board.filter(item=>matches(item,filter));
+ async function changePhoto(file:File|undefined){
+  if(!file)return;
+  try{
+   const image=await squareJpeg(file);
+   const response=await fetch('/api/account/avatar',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({image})});
+   const result=await response.json().catch(()=>({}));
+   if(!response.ok)throw Error(result.error||'Falha ao enviar a foto.');
+   await load();
+  }catch(failure){setError(failure instanceof Error?failure.message:'Falha ao enviar a foto.')}
+  finally{if(picker.current)picker.current.value=''}
+ }
+
  const online=chatOnline.length?chatOnline:(appOnline||[]);
  const onlineIds=new Set(online.map(person=>person.id));
- function actions(ticket:Ticket,withLink:boolean){
+ const idByName=new Map(admins.map(admin=>[admin.name,admin.id]));
+ const roleOf=(id:number)=>primary.includes(id)?'Administrador principal':admins.some(admin=>admin.id===id)?'Administrador':'';
+
+ function avatar(id:number|null|undefined,name:string,size=32){
+  const style={width:size,height:size,fontSize:Math.round(size*0.4),['--avatar-hue' as string]:hue(name)};
+  if(id===0||name===BOT_NAME)return <span className="chat-avatar bot" style={style} title={BOT_NAME}><Bot size={Math.round(size*0.58)}/></span>;
+  const version=id?avatars[id]:undefined;
+  const body=version?<img src={`/api/avatars/${id}?v=${version}`} alt=""/>:initials(name);
+  const dot=id&&onlineIds.has(id)?<i className="chat-avatar-dot" title="Online"/>:null;
+  if(me&&id===me.id)return <button type="button" className="chat-avatar mine" style={style} title="Trocar minha foto de perfil" onClick={()=>picker.current?.click()}>{body}<span className="chat-avatar-edit"><Camera size={Math.round(size*0.4)}/></span>{dot}</button>;
+  return <span className="chat-avatar" style={style} title={name}>{body}{dot}</span>;
+ }
+
+ function actions(ticket:Ticket){
   const id=ticket.id;
   const mine=!!me&&ticket.assigned_to===me.name;
   return <div className="chat-ticket-actions">
    {ticket.status!=='resolved'&&!mine&&<button type="button" className="primary" disabled={busy===id} onClick={()=>void act(ticket,'in_progress',true)}>{ticket.assigned_to?'Assumir no lugar':'Eu assumo'}</button>}
    {ticket.status!=='resolved'&&mine&&<button type="button" disabled={busy===id} onClick={()=>void act(ticket,'resolved',false)}>Marcar resolvido</button>}
    {ticket.status==='resolved'&&<button type="button" disabled={busy===id} onClick={()=>void act(ticket,'open',false)}>Reabrir</button>}
-   {ticket.status!=='resolved'&&admins.length>1&&<select aria-label="Passar o relato para outro administrador" value="" disabled={busy===id} onChange={event=>{const target=Number(event.target.value);if(target)void act(ticket,'in_progress',true,target)}}><option value="">Passar para…</option>{admins.filter(admin=>admin.name!==ticket.assigned_to).map(admin=><option key={admin.id} value={admin.id}>{admin.name}{onlineIds.has(admin.id)?' (online)':''}</option>)}</select>}
-   {withLink&&onOpenReports&&<button type="button" className="link" onClick={onOpenReports}>Ver relatos</button>}
+   {ticket.status!=='resolved'&&admins.length>1&&<select aria-label="Passar o chamado para outro administrador" value="" disabled={busy===id} onChange={event=>{const target=Number(event.target.value);if(target)void act(ticket,'in_progress',true,target)}}><option value="">Passar para…</option>{admins.filter(admin=>admin.name!==ticket.assigned_to).map(admin=><option key={admin.id} value={admin.id}>{admin.name}{onlineIds.has(admin.id)?' (online)':''}</option>)}</select>}
   </div>;
  }
+
+ // Resumo do chamado dentro da mensagem do bot: situação atual, responsável e ações.
  function card(id:number){
   const ticket=tickets[id];
   if(!ticket)return null;
   return <div className={'chat-ticket '+ticket.status}>
-   <div><b>#{ticket.id} · {ticket.kind==='problem'?'Problema':'Melhoria'}</b> <span className="chat-ticket-status">{statusLabel[ticket.status]}</span></div>
-   <div className="chat-ticket-who">Responsável: <b>{ticket.assigned_to||'ninguém ainda'}</b></div>
-   {actions(ticket,true)}
-
+   <div className="chat-ticket-line"><b>#{ticket.id}</b><span>{kindLabel(ticket.kind)}</span><span className="chat-status">{statusLabel[ticket.status]}</span>
+    <span className="chat-ticket-owner">{ticket.assigned_to?<>{avatar(idByName.get(ticket.assigned_to),ticket.assigned_to,18)}{ticket.assigned_to}</>:<em>sem responsável</em>}</span></div>
+   {actions(ticket)}
   </div>;
  }
 
+ const matches=(item:BoardItem,value:typeof filter)=>value==='all'||(value==='resolved'?item.status==='resolved':item.status!=='resolved'&&(value==='active'||item.assigned_to===me?.name));
+ const count=(value:typeof filter)=>board.filter(item=>matches(item,value)).length;
+ const shown=board.filter(item=>matches(item,filter));
+
  return <section className="panel admin-chat">
-  <div className="panelhead"><div><h2><MessageSquare size={19}/> Chat dos administradores</h2><p>Visível só para administradores. Cada relato novo aparece aqui para alguém assumir.</p></div>
-   <div className="chat-online" title="Ativos nos últimos 3 minutos"><b>Online agora ({online.length})</b>{online.map(person=><span key={person.id} className="chat-online-person"><i/>{person.name}<small>{person.role}</small></span>)}{!online.length&&<span className="chat-online-person">ninguém</span>}{'Notification' in window&&Notification.permission==='default'&&<button type="button" className="link" onClick={()=>void Notification.requestPermission()}>Ativar avisos na área de trabalho</button>}</div></div>
+  <input ref={picker} type="file" accept="image/*" hidden onChange={event=>void changePhoto(event.target.files?.[0])}/>
+  <header className="admin-chat-head">
+   <div><h2><MessageSquare size={19}/> Chat dos administradores</h2><p>Visível só para administradores. Clique na sua foto para trocá-la.</p></div>
+   <div className="chat-online" title="Ativos nos últimos 3 minutos">
+    <span className="chat-online-label">Online agora · {online.length}</span>
+    {online.map(person=><span key={person.id} className="chat-online-person">{avatar(person.id,person.name,22)}<span>{person.name}<small>{person.role}</small></span></span>)}
+    {'Notification' in window&&Notification.permission==='default'&&<button type="button" className="link" onClick={()=>void Notification.requestPermission()}>Ativar avisos na área de trabalho</button>}
+   </div>
+  </header>
   <div className="admin-chat-body">
-  <div className="admin-chat-main">
-  <div className="admin-chat-list" ref={list} onScroll={event=>{const el=event.currentTarget;stick.current=el.scrollHeight-el.scrollTop-el.clientHeight<60}}>
-   {!messages.length&&<p className="admin-chat-empty">Nenhuma mensagem ainda. Comece a conversa.</p>}
-   {messages.map((message,index)=>{
-    const system=message.user_id===0;
-    const mine=!system&&message.user_id===me?.id;
-    const grouped=index>0&&messages[index-1].user_id===message.user_id&&!system;
-    return <div key={message.id} className={'admin-chat-msg'+(mine?' mine':'')+(system?' system':'')}>
-     {!grouped&&!mine&&<b>{message.author}{primary.includes(message.user_id)&&<span className="chat-role">Administrador principal</span>}</b>}
-     <div className="admin-chat-bubble">{message.text}{message.feedback_id&&card(message.feedback_id)}<small>{when(message.created_at)}</small></div>
-    </div>;
-   })}
-  </div>
-  {error&&<p role="alert" className="warning">{error}</p>}
-  <form className="admin-chat-form" onSubmit={event=>{event.preventDefault();void send()}}>
-   <textarea value={text} maxLength={2000} rows={2} placeholder="Escreva uma mensagem… (Enter envia, Shift+Enter quebra linha)"
-    onChange={event=>setText(event.target.value)}
-    onKeyDown={event=>{if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();void send()}}}/>
-   <button className="primary" type="submit" disabled={sending||!text.trim()}><Send size={15}/> Enviar</button>
-  </form>
-  </div>
-  <aside className="chat-board" aria-label="Chamados">
-   <div className="chat-board-head"><h3><ClipboardList size={17}/> Chamados</h3>
-    <div className="chat-board-filters">{([['active','Em aberto'],['mine','Meus'],['resolved','Resolvidos'],['all','Todos']] as const).map(([value,label])=><button key={value} type="button" className={filter===value?'active':''} onClick={()=>setFilter(value)}>{label} <small>{count(value)}</small></button>)}</div>
+   <div className="admin-chat-main">
+    <div className="admin-chat-list" ref={list} onScroll={event=>{const el=event.currentTarget;stick.current=el.scrollHeight-el.scrollTop-el.clientHeight<60}}>
+     {!messages.length&&<p className="admin-chat-empty">Nenhuma mensagem ainda. Comece a conversa.</p>}
+     {messages.map((message,index)=>{
+      const bot=message.user_id===0;
+      const previous=messages[index-1];
+      const grouped=!bot&&!!previous&&previous.user_id===message.user_id&&new Date(message.created_at).getTime()-new Date(previous.created_at).getTime()<5*60000;
+      const name=bot?BOT_NAME:message.author;
+      const role=bot?'':roleOf(message.user_id);
+      return <div key={message.id} className={'chat-row'+(bot?' bot':'')+(grouped?' grouped':'')+(message.user_id===me?.id?' mine':'')}>
+       <div className="chat-row-avatar">{!grouped&&avatar(message.user_id,name)}</div>
+       <div className="chat-row-body">
+        {!grouped&&<div className="chat-row-head"><b>{name}</b>{bot?<span className="chat-tag bot">BOT</span>:role&&<span className={'chat-tag'+(role==='Administrador principal'?' principal':'')}>{role}</span>}<time>{when(message.created_at)}</time></div>}
+        <div className="chat-row-text">{message.text}</div>
+        {message.feedback_id?card(message.feedback_id):null}
+       </div>
+      </div>;
+     })}
+    </div>
+    {error&&<p role="alert" className="warning">{error}</p>}
+    <form className="admin-chat-form" onSubmit={event=>{event.preventDefault();void send()}}>
+     {me&&avatar(me.id,me.name,36)}
+     <textarea value={text} maxLength={2000} rows={2} placeholder="Escreva uma mensagem… (Enter envia, Shift+Enter quebra linha)"
+      onChange={event=>setText(event.target.value)}
+      onKeyDown={event=>{if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();void send()}}}/>
+     <button className="primary" type="submit" disabled={sending||!text.trim()}><Send size={15}/> Enviar</button>
+    </form>
    </div>
-   <div className="chat-board-list">
-    {!shown.length&&<p className="admin-chat-empty">Nenhum chamado aqui.</p>}
-    {shown.map(item=>{const ticket:Ticket={id:item.id,title:item.title,kind:item.kind,status:item.status,assigned_to:item.assigned_to||''};
-     return <div key={item.id} className={'chat-board-item '+item.status}>
-      <div className="chat-board-title"><b>#{item.id}</b> {item.title}<span className="chat-ticket-status">{statusLabel[item.status]}</span></div>
-      <div className="chat-board-meta">{item.kind==='problem'?'Problema':'Melhoria'}{item.module?' · '+item.module:''} · {when(item.created_at)}</div>
-      <div className="chat-board-people"><span>Enviado por <b>{item.author}</b></span><span>Capturado por <b className={item.assigned_to?'':'nobody'}>{item.assigned_to||'ninguém ainda'}</b></span></div>
-      {actions(ticket,false)}
-     </div>})}
-   </div>
-  </aside>
+   <aside className="chat-board" aria-label="Chamados">
+    <div className="chat-board-head">
+     <h3><ClipboardList size={17}/> Chamados{onOpenReports&&<button type="button" className="link" onClick={onOpenReports}>Abrir Relatos</button>}</h3>
+     <div className="chat-board-filters">{([['active','Em aberto'],['mine','Meus'],['resolved','Resolvidos'],['all','Todos']] as const).map(([value,label])=><button key={value} type="button" className={filter===value?'active':''} onClick={()=>setFilter(value)}>{label} <small>{count(value)}</small></button>)}</div>
+    </div>
+    <div className="chat-board-list">
+     {!shown.length&&<p className="admin-chat-empty">Nenhum chamado aqui.</p>}
+     {shown.map(item=>{const ticket:Ticket={id:item.id,title:item.title,kind:item.kind,status:item.status,assigned_to:item.assigned_to||''};
+      return <div key={item.id} className={'chat-board-item '+item.status}>
+       <div className="chat-board-title"><b>#{item.id}</b><span>{item.title}</span><span className="chat-status">{statusLabel[item.status]}</span></div>
+       <div className="chat-board-meta">{kindLabel(item.kind)}{item.module?' · '+item.module:''} · {when(item.created_at)}</div>
+       <div className="chat-board-people">
+        <span><small>Enviado por</small>{avatar(item.author_user_id,item.author,20)}{item.author}</span>
+        <span><small>Capturado por</small>{item.assigned_to?<>{avatar(idByName.get(item.assigned_to),item.assigned_to,20)}{item.assigned_to}</>:<em>ninguém ainda</em>}</span>
+       </div>
+       {actions(ticket)}
+      </div>})}
+    </div>
+   </aside>
   </div>
  </section>;
 }
