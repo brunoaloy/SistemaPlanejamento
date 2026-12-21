@@ -17,6 +17,7 @@ export default function AdminChat({onOpenReports}:{onOpenReports?:()=>void}){
  const [messages,setMessages]=useState<Message[]>([]);
  const [tickets,setTickets]=useState<Record<number,Ticket>>({});
  const [me,setMe]=useState<{id:number;name:string}|null>(null);
+ const [primary,setPrimary]=useState<number[]>([]);
  const [text,setText]=useState('');
  const [error,setError]=useState('');
  const [sending,setSending]=useState(false);
@@ -31,7 +32,7 @@ export default function AdminChat({onOpenReports}:{onOpenReports?:()=>void}){
    const response=await fetch('/api/admin/chat?after='+last.current+(since.current?'&since='+encodeURIComponent(since.current):''));
    const result=await response.json();
    if(!response.ok)throw Error(result.error||'Falha ao carregar o chat.');
-   setMe({id:result.me,name:result.me_name});
+   setMe({id:result.me,name:result.me_name});setPrimary(result.primary||[]);
    since.current=result.now;
    const fresh:Record<number,Ticket>={};
    for(const message of result.messages as Message[])if(message.feedback)fresh[message.feedback.id]=message.feedback;
@@ -95,7 +96,7 @@ export default function AdminChat({onOpenReports}:{onOpenReports?:()=>void}){
     const mine=!system&&message.user_id===me?.id;
     const grouped=index>0&&messages[index-1].user_id===message.user_id&&!system;
     return <div key={message.id} className={'admin-chat-msg'+(mine?' mine':'')+(system?' system':'')}>
-     {!grouped&&!mine&&<b>{message.author}</b>}
+     {!grouped&&!mine&&<b>{message.author}{primary.includes(message.user_id)&&<span className="chat-role">Administrador principal</span>}</b>}
      <div className="admin-chat-bubble">{message.text}{message.feedback_id&&card(message.feedback_id)}<small>{when(message.created_at)}</small></div>
     </div>;
    })}

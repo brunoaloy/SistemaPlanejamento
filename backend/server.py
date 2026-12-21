@@ -138,7 +138,7 @@ def account_profile(row):
  return {'id':row['id'],'display_name':row['display_name'],'username':row['username'],
   'role':row['role'],'profile':row['profile'],'team_codes':json.loads(row['profile_teams']),
   'can_view_values':bool(row['can_view_values']),'can_export':bool(row['can_export']),
-  'write_modules':json.loads(row['write_modules'])}
+  'write_modules':json.loads(row['write_modules']),'is_primary':bool(row['is_primary']) if 'is_primary' in row.keys() else False}
 
 def account_profile_options(c,p,profile):
  codes=p.get('team_codes',[])
@@ -2238,7 +2238,8 @@ class Handler(BaseHTTPRequestHandler):
      c.execute(f"SELECT id,title,kind,status,assigned_to FROM user_feedback WHERE id IN ({','.join('?'*len(ids))})",ids)} if ids else {}
     since=q.get('since',[''])[0]
     changed=[dict(r) for r in c.execute("SELECT id,title,kind,status,COALESCE(assigned_to,'') assigned_to FROM user_feedback WHERE updated_at>?",(since,))] if since else []
-    return send(self,200,{'me':self.user['id'],'me_name':self.user['display_name'],'now':datetime.datetime.now(datetime.timezone.utc).isoformat(timespec='seconds'),
+    primary=[r[0] for r in c.execute('SELECT id FROM app_users WHERE is_primary=1')]
+    return send(self,200,{'me':self.user['id'],'me_name':self.user['display_name'],'primary':primary,'now':datetime.datetime.now(datetime.timezone.utc).isoformat(timespec='seconds'),
      'messages':[dict(r,feedback=tickets.get(r['feedback_id'])) for r in rows],'tickets':changed})
   if path=='/api/admin/operations':
    if not self._require_admin(): return
