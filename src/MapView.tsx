@@ -7,6 +7,7 @@ import './intelligence.css';
 
 type Point={id:number;order:string;team:string;date:string;status:string;description:string;al:string;lat:number;lng:number;siga_status:string;siga_start:string;siga_end:string;siga_team:string};
 type MapData={points:Point[];total:number;missing:number;siga_synced_at:string|null};
+const sigaGroup=(status:string)=>!status?'sem':status==='concluído'?'concluido':['iniciado','deslocamento'].includes(status)?'andamento':status==='pendente'?'pendente':'problema';
 const sigaRing=(status:string)=>status==='concluído'?'#16a34a':['iniciado','deslocamento'].includes(status)?'#f59e0b':['cancelado','não concluído','nao concluido','suspenso'].includes(status)?'#dc2626':'#ffffff';
 const palette=['#2563eb','#dc2626','#16a34a','#9333ea','#ea580c','#0891b2','#db2777','#65a30d','#7c3aed','#ca8a04','#0f766e','#be123c','#4f46e5','#15803d'];
 const escape=(value:string)=>value.replace(/[&<>"']/g,char=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]!));
@@ -16,6 +17,7 @@ function currentWeek(){const start=new Date();start.setDate(start.getDate()-(sta
 export default function MapView({teams}:{teams:string[]}){
  const [range,setRange]=useState(currentWeek);
  const [team,setTeam]=useState('');
+ const [sigaFilter,setSigaFilter]=useState('');
  const [data,setData]=useState<MapData|null>(null);
  const [error,setError]=useState('');
  const [loading,setLoading]=useState(false);
@@ -47,14 +49,15 @@ export default function MapView({teams}:{teams:string[]}){
  useEffect(()=>{
   if(!map.current||!layer.current||!data)return;
   layer.current.clearLayers();
-  for(const point of data.points){
+  const visible=data.points.filter(point=>!sigaFilter||sigaGroup(point.siga_status)===sigaFilter);
+  for(const point of visible){
    const html=`<b>${escape(point.order)}</b><br>Equipe: <b>${escape(point.team)}</b><br>Programado para: <b>${br(point.date)}</b>`+
     (point.siga_status?`<br>SIGA: <b>${escape(point.siga_status)}</b>${point.siga_start?' · '+escape(point.siga_start)+(point.siga_end?'–'+escape(point.siga_end):''):''}`:'<br>SIGA: sem atividade sincronizada')+(point.status?`<br>Retorno no sistema: ${escape(point.status)}`:'')+(point.description?`<br><small>${escape(point.description)}${point.al?' · '+escape(point.al):''}</small>`:'');
    L.circleMarker([point.lat,point.lng],{radius:point.siga_status?8:7,weight:point.siga_status?4:2,color:sigaRing(point.siga_status),fillColor:colors[point.team]||'#475569',fillOpacity:.9})
     .bindTooltip(html).bindPopup(html).addTo(layer.current);
   }
-  if(fitNext.current&&data.points.length)map.current.fitBounds(L.latLngBounds(data.points.map(point=>[point.lat,point.lng] as [number,number])),{padding:[30,30],maxZoom:14});
- },[data]);
+  if(fitNext.current&&visible.length)map.current.fitBounds(L.latLngBounds(visible.map(point=>[point.lat,point.lng] as [number,number])),{padding:[30,30],maxZoom:14});
+ },[data,sigaFilter]);
  const shownTeams=[...new Set(data?.points.map(point=>point.team)||[])].sort();
  return <div className="intelligence-page">
   <section className="panel">
@@ -63,10 +66,11 @@ export default function MapView({teams}:{teams:string[]}){
     <label>Início<input type="date" value={range.start} onChange={event=>setRange(previous=>({...previous,start:event.target.value}))}/></label>
     <label>Fim<input type="date" value={range.end} onChange={event=>setRange(previous=>({...previous,end:event.target.value}))}/></label>
     <label>Equipe<select value={team} onChange={event=>setTeam(event.target.value)}><option value="">Todas</option>{teams.map(code=><option key={code} value={code}>{code}</option>)}</select></label>
+    <label>Status no SIGA<select value={sigaFilter} onChange={event=>{fitNext.current=true;setSigaFilter(event.target.value)}}><option value="">Todos</option><option value="concluido">Somente concluídas</option><option value="andamento">Iniciadas ou em deslocamento</option><option value="pendente">Pendentes</option><option value="problema">Canceladas ou não concluídas</option><option value="sem">Sem dado do SIGA</option></select></label>
     <button className="primary" disabled={loading||!range.start||!range.end||range.end<range.start} onClick={()=>void load()}><RefreshCw size={15}/> {loading?'Carregando…':'Atualizar mapa'}</button>
    </div>
    {error&&<p role="alert" className="warning">{error}</p>}
-   {data&&<p className="muted">{data.points.length} serviço(s) no mapa{data.missing?` · ${data.missing} sem coordenadas na Base de dados`:''} · SIGA: {data.siga_synced_at?'última sincronização às '+new Date(data.siga_synced_at).toLocaleTimeString('pt-BR'):'ainda não sincronizado'} · atualiza a cada 1 minuto</p>}
+   {data&&<p className="muted">{sigaFilter?data.points.filter(point=>sigaGroup(point.siga_status)===sigaFilter).length+' de ':''}{data.points.length} serviço(s) no mapa{data.missing?` · ${data.missing} sem coordenadas na Base de dados`:''} · SIGA: {data.siga_synced_at?'última sincronização às '+new Date(data.siga_synced_at).toLocaleTimeString('pt-BR'):'ainda não sincronizado'} · atualiza a cada 1 minuto</p>}
    <div className="map-legend"><span><i style={{background:'#fff',border:'3px solid #16a34a'}}/>Concluído no SIGA</span><span><i style={{background:'#fff',border:'3px solid #f59e0b'}}/>Iniciado ou em deslocamento</span><span><i style={{background:'#fff',border:'3px solid #dc2626'}}/>Cancelado ou não concluído</span><span><i style={{background:'#fff',border:'1px solid #94a3b8'}}/>Pendente ou sem dado</span></div>
    {shownTeams.length>0&&<div className="map-legend">{shownTeams.map(code=><span key={code}><i style={{background:colors[code]||'#475569'}}/>{code}</span>)}</div>}
   </section>
