@@ -13,11 +13,14 @@ const when=(value:string)=>{
 const statusLabel={open:'Aberto',in_progress:'Em andamento',resolved:'Resolvido'};
 
 // Chat interno dos administradores. Relatos novos aparecem aqui para alguém assumir.
-export default function AdminChat({onOpenReports}:{onOpenReports?:()=>void}){
+type Person={id:number;name:string;role:string};
+export default function AdminChat({onOpenReports,online:appOnline}:{onOpenReports?:()=>void;online?:Person[]}){
  const [messages,setMessages]=useState<Message[]>([]);
  const [tickets,setTickets]=useState<Record<number,Ticket>>({});
  const [me,setMe]=useState<{id:number;name:string}|null>(null);
  const [primary,setPrimary]=useState<number[]>([]);
+ const [admins,setAdmins]=useState<{id:number;name:string}[]>([]);
+ const [chatOnline,setChatOnline]=useState<Person[]>([]);
  const [text,setText]=useState('');
  const [error,setError]=useState('');
  const [sending,setSending]=useState(false);
@@ -32,7 +35,7 @@ export default function AdminChat({onOpenReports}:{onOpenReports?:()=>void}){
    const response=await fetch('/api/admin/chat?after='+last.current+(since.current?'&since='+encodeURIComponent(since.current):''));
    const result=await response.json();
    if(!response.ok)throw Error(result.error||'Falha ao carregar o chat.');
-   setMe({id:result.me,name:result.me_name});setPrimary(result.primary||[]);
+   setMe({id:result.me,name:result.me_name});setPrimary(result.primary||[]);setAdmins(result.admins||[]);setChatOnline(result.online||[]);
    since.current=result.now;
    const fresh:Record<number,Ticket>={};
    for(const message of result.messages as Message[])if(message.feedback)fresh[message.feedback.id]=message.feedback;
@@ -61,10 +64,10 @@ export default function AdminChat({onOpenReports}:{onOpenReports?:()=>void}){
   finally{setSending(false)}
  }
 
- async function act(ticket:Ticket,status:Ticket['status'],claim:boolean){
+ async function act(ticket:Ticket,status:Ticket['status'],claim:boolean,assignTo?:number){
   setBusy(ticket.id);
   try{
-   const response=await fetch('/api/feedback/'+ticket.id,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({status,claim})});
+   const response=await fetch('/api/feedback/'+ticket.id,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(assignTo?{status,assign_to:assignTo}:{status,claim})});
    const result=await response.json().catch(()=>({}));
    if(!response.ok)throw Error(result.error||'Falha ao atualizar o relato.');
    stick.current=true;await load();
@@ -72,6 +75,8 @@ export default function AdminChat({onOpenReports}:{onOpenReports?:()=>void}){
   finally{setBusy(null)}
  }
 
+ const online=chatOnline.length?chatOnline:(appOnline||[]);
+ const onlineIds=new Set(online.map(person=>person.id));
  function card(id:number){
   const ticket=tickets[id];
   if(!ticket)return null;
@@ -82,13 +87,15 @@ export default function AdminChat({onOpenReports}:{onOpenReports?:()=>void}){
    <div className="chat-ticket-actions">
     {ticket.status!=='resolved'&&!mine&&<button type="button" className="primary" disabled={busy===id} onClick={()=>void act(ticket,'in_progress',true)}>{ticket.assigned_to?'Assumir no lugar':'Eu assumo'}</button>}
     {ticket.status!=='resolved'&&mine&&<button type="button" disabled={busy===id} onClick={()=>void act(ticket,'resolved',false)}>Marcar resolvido</button>}
+    {ticket.status!=='resolved'&&admins.length>1&&<select aria-label="Passar o relato para outro administrador" value="" disabled={busy===id} onChange={event=>{const target=Number(event.target.value);if(target)void act(ticket,'in_progress',true,target)}}><option value="">Passar para…</option>{admins.filter(admin=>admin.name!==ticket.assigned_to).map(admin=><option key={admin.id} value={admin.id}>{admin.name}{onlineIds.has(admin.id)?' (online)':''}</option>)}</select>}
     {onOpenReports&&<button type="button" className="link" onClick={onOpenReports}>Ver relatos</button>}
    </div>
   </div>;
  }
 
  return <section className="panel admin-chat">
-  <div className="panelhead"><div><h2><MessageSquare size={19}/> Chat dos administradores</h2><p>Visível só para administradores. Cada relato novo aparece aqui para alguém assumir.</p></div></div>
+  <div className="panelhead"><div><h2><MessageSquare size={19}/> Chat dos administradores</h2><p>Visível só para administradores. Cada relato novo aparece aqui para alguém assumir.</p></div>
+   <div className="chat-online" title="Ativos nos últimos 3 minutos"><b>Online agora ({online.length})</b>{online.map(person=><span key={person.id} className="chat-online-person"><i/>{person.name}<small>{person.role}</small></span>)}{!online.length&&<span className="chat-online-person">ninguém</span>}{'Notification' in window&&Notification.permission==='default'&&<button type="button" className="link" onClick={()=>void Notification.requestPermission()}>Ativar avisos na área de trabalho</button>}</div></div>
   <div className="admin-chat-list" ref={list} onScroll={event=>{const el=event.currentTarget;stick.current=el.scrollHeight-el.scrollTop-el.clientHeight<60}}>
    {!messages.length&&<p className="admin-chat-empty">Nenhuma mensagem ainda. Comece a conversa.</p>}
    {messages.map((message,index)=>{

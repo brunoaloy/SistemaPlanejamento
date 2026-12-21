@@ -21,3 +21,11 @@
 .chat-ticket-actions button.primary { background:#1d4ed8; border-color:#1d4ed8; color:#fff; }
 .chat-ticket-actions button.link { border:0; background:transparent; color:#1d4ed8; text-decoration:underline; }
 .chat-role { margin-left:6px; padding:1px 6px; border-radius:999px; font-size:10px; font-weight:700; background:#ede9fe; color:#5b21b6; }
+.admin-chat .panelhead { display:flex; justify-content:space-between; align-items:flex-start; gap:12px; flex-wrap:wrap; }
+.chat-online { display:flex; flex-wrap:wrap; align-items:center; gap:6px; font-size:12px; max-width:55%; justify-content:flex-end; }
+.chat-online b { color:var(--muted); }
+.chat-online-person { display:inline-flex; align-items:center; gap:5px; padding:3px 8px; border-radius:999px; background:var(--surface); border:1px solid var(--border); }
+.chat-online-person i { width:8px; height:8px; border-radius:50%; background:#16a34a; }
+.chat-online-person small { color:var(--muted); font-size:10.5px; }
+.chat-online button.link { border:0; background:transparent; color:#1d4ed8; text-decoration:underline; cursor:pointer; font-size:12px; }
+.chat-ticket-actions select { padding:4px 6px; border-radius:7px; border:1px solid var(--border); background:var(--surface); color:var(--text); font-size:12px; }

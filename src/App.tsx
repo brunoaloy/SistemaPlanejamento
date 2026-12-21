@@ -1397,11 +1397,31 @@ setProgramConflict(false);setModalDirty(false);setEditing(p);setOs(p.execution_o
   window.addEventListener('keydown',onEscape);return ()=>window.removeEventListener('keydown',onEscape);
  },[]);
  const [openReportsCount,setOpenReportsCount]=useState(0);
+ const [onlineUsers,setOnlineUsers]=useState<{id:number;name:string;role:string}[]>([]);
+ const knownOnline=useRef<Set<number>|null>(null);
+ // Avisa os administradores quando alguém entra no sistema (não avisa na primeira consulta nem sobre si mesmo).
+ function announceOnline(list:{id:number;name:string;role:string}[]){
+  setOnlineUsers(list);
+  const ids=new Set(list.map(person=>person.id));
+  const previous=knownOnline.current;knownOnline.current=ids;
+  if(!previous)return;
+  const arrived=list.filter(person=>!previous.has(person.id)&&person.id!==currentUser?.id);
+  if(!arrived.length)return;
+  const text=arrived.map(person=>`${person.name} (${person.role})`).join(', ')+(arrived.length>1?' entraram no sistema.':' entrou no sistema.');
+  setNotice(text);
+  if('Notification' in window&&Notification.permission==='granted')try{new Notification('Sistema de Planejamento',{body:text})}catch{/* navegador sem suporte */}
+ }
+ // Mantém a presença de todos os usuários atualizada enquanto a página estiver aberta.
+ useEffect(()=>{
+  if(!currentUser)return;
+  const timer=window.setInterval(()=>{void fetch('/api/auth/me').catch(()=>undefined)},60000);
+  return ()=>window.clearInterval(timer);
+ },[currentUser?.id]);
  useEffect(()=>{
   if(currentUser?.role!=='admin'){setOpenReportsCount(0);return;}
   const controller=new AbortController();
   const poll=async()=>{
-   try{const response=await fetch('/api/admin/notifications',{signal:controller.signal});if(response.ok){const data=await response.json();setOpenReportsCount(data.feedback||0)}}catch{/* A próxima consulta tenta novamente. */}
+   try{const response=await fetch('/api/admin/notifications',{signal:controller.signal});if(response.ok){const data=await response.json();setOpenReportsCount(data.feedback||0);announceOnline(data.online||[])}}catch{/* A próxima consulta tenta novamente. */}
   };
   void poll();const timer=window.setInterval(poll,30000);
   return ()=>{controller.abort();window.clearInterval(timer)};
@@ -1594,7 +1614,7 @@ setProgramConflict(false);setModalDirty(false);setEditing(p);setOs(p.execution_o
  {section==='Atualizar sistema'&&currentUser.role==='admin'&&<SyncCenter onSynced={async()=>{await refresh();setReportRevision(value=>value+1)}}/>}
  {section==='Pendências'&&<PendingCenter userId={currentUser.id} canViewValues={!currentUser.profile||!!currentUser.can_view_values} teams={teams.map(team=>team.code)} onOpenOrder={openProgramById}/>}
  {section==='Central operacional'&&currentUser.role==='admin'&&<OperationsCenter onOpenOrder={openProgramById}/>}
-{section==='Chat dos admins'&&currentUser.role==='admin'&&<AdminChat onOpenReports={()=>setSection('Relatos')}/>}
+{section==='Chat dos admins'&&currentUser.role==='admin'&&<AdminChat online={onlineUsers} onOpenReports={()=>setSection('Relatos')}/>}
  {section==='Inteligência operacional'&&profileSectionAllowed(currentUser,section)&&<OperationalIntelligence/>}
  {section==='Planejamento inteligente'&&profileSectionAllowed(currentUser,section)&&<SmartPlanning teams={teams.filter(team=>team.category==='primaria'&&(!currentUser.profile||currentUser.team_codes?.includes(team.code))).map(team=>team.code)} onChanged={()=>void refresh()}/>}
  {section==='Mapa'&&<MapView teams={teams.filter(team=>team.category==='primaria').map(team=>team.code)}/>}

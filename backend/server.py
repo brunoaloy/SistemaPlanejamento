@@ -82,6 +82,15 @@ _auth_attempts={}
 _auth_attempts_lock=threading.Lock()
 PASSWORD_ITERATIONS=310000
 _request_context=threading.local()
+# Quem usou o sistema por último (memória do servidor): id do usuário -> horário. Online = ativo nos últimos 3 minutos.
+LAST_SEEN={}
+ONLINE_SECONDS=180
+def online_users(c):
+ limit=time.time()-ONLINE_SECONDS
+ ids=[uid for uid,seen in list(LAST_SEEN.items()) if seen>=limit]
+ if not ids: return []
+ rows=c.execute(f"SELECT id,display_name,role,is_primary FROM app_users WHERE status='active' AND id IN ({','.join('?'*len(ids))}) ORDER BY is_primary DESC,role,display_name",ids)
+ return [{'id':r['id'],'name':r['display_name'],'role':'Administrador principal' if r['is_primary'] else 'Administrador' if r['role']=='admin' else 'Usuário'} for r in rows]
 PRIMARY_TEAMS=['RS-OSO-P001M','RS-OSO-P002M','RS-OSO-P005M','RS-OSO-P006M','RS-OSO-V002M','RS-OSO-V003M','RS-OSO-T001M','RS-OSO-T002M','RS-OSO-T003M','RS-OSO-O001M','RS-OSO-O002M','RS-OSO-O003M','RS-OSO-O004M']
 # Metas diárias de referência, em centavos, para evitar arredondamento na comparação.
 TEAM_GOAL_WORKDAYS=22
@@ -2134,6 +2143,7 @@ class Handler(BaseHTTPRequestHandler):
   self.user=self._load_user()
   _request_context.user=self.user
   if self.user:
+   LAST_SEEN[self.user['id']]=time.time()
    if ADMIN_ONLY_FLAG.is_file() and self.user['role']!='admin':
     send(self,403,{'error':ADMIN_ONLY_MESSAGE}); return False
    return True
@@ -2239,7 +2249,8 @@ class Handler(BaseHTTPRequestHandler):
     since=q.get('since',[''])[0]
     changed=[dict(r) for r in c.execute("SELECT id,title,kind,status,COALESCE(assigned_to,'') assigned_to FROM user_feedback WHERE updated_at>?",(since,))] if since else []
     primary=[r[0] for r in c.execute('SELECT id FROM app_users WHERE is_primary=1')]
-    return send(self,200,{'me':self.user['id'],'me_name':self.user['display_name'],'primary':primary,'now':datetime.datetime.now(datetime.timezone.utc).isoformat(timespec='seconds'),
+    admins=[{'id':r[0],'name':r[1]} for r in c.execute("SELECT id,display_name FROM app_users WHERE role='admin' AND status='active' ORDER BY is_primary DESC,display_name")]
+    return send(self,200,{'me':self.user['id'],'me_name':self.user['display_name'],'primary':primary,'admins':admins,'online':online_users(c),'now':datetime.datetime.now(datetime.timezone.utc).isoformat(timespec='seconds'),
      'messages':[dict(r,feedback=tickets.get(r['feedback_id'])) for r in rows],'tickets':changed})
   if path=='/api/admin/operations':
    if not self._require_admin(): return
@@ -2294,7 +2305,8 @@ class Handler(BaseHTTPRequestHandler):
    if not self._require_admin(): return
    with database() as c:
     count=c.execute("SELECT COUNT(*) FROM user_feedback WHERE status<>'resolved'").fetchone()[0]
-   return send(self,200,{'feedback':count})
+    online=online_users(c)
+   return send(self,200,{'feedback':count,'online':online})
   if path=='/api/feedback/mine':
    with database() as c:
     rows=c.execute('SELECT id,module,kind,title,description,status,created_at,assigned_to,resolution,updated_at FROM user_feedback WHERE author_user_id=? ORDER BY id DESC LIMIT 100',(self.user['id'],)).fetchall()
@@ -3549,15 +3561,22 @@ class Handler(BaseHTTPRequestHandler):
    if status not in ('open','in_progress','resolved'): return send(self,400,{'error':'Status inválido.'})
    resolution=payload.get('resolution')
    claim=payload.get('claim',False)
-   if (resolution is not None and (not isinstance(resolution,str) or len(resolution)>4000)) or type(claim) is not bool:
+   assign=payload.get('assign_to')
+   if (resolution is not None and (not isinstance(resolution,str) or len(resolution)>4000)) or type(claim) is not bool or (assign is not None and type(assign) is not int):
     return send(self,400,{'error':'Informe uma resposta válida.'})
    with database() as c:
+    target=self.user['display_name']
+    if assign is not None:
+     row=c.execute("SELECT display_name FROM app_users WHERE id=? AND role='admin' AND status='active'",(assign,)).fetchone()
+     if not row: return send(self,400,{'error':'Escolha um administrador ativo.'})
+     target=row['display_name']; claim=True
     before=c.execute('SELECT status,assigned_to,title FROM user_feedback WHERE id=?',(int(feedback[1]),)).fetchone()
     updated=c.execute("UPDATE user_feedback SET status=?,assigned_to=CASE WHEN ? THEN ? ELSE assigned_to END,resolution=COALESCE(?,resolution),updated_at=? WHERE id=?",
-     (status,claim,self.user['display_name'],resolution,datetime.datetime.now(datetime.timezone.utc).isoformat(timespec='seconds'),int(feedback[1]))).rowcount
+     (status,claim,target,resolution,datetime.datetime.now(datetime.timezone.utc).isoformat(timespec='seconds'),int(feedback[1]))).rowcount
     if updated and before:
      fid=int(feedback[1]); who=self.user['display_name']; label={'open':'aberto','in_progress':'em andamento','resolved':'resolvido'}[status]
-     if claim and before['assigned_to']!=who: chat_notice(c,f"{who} assumiu o relato #{fid}: {before['title']}",fid)
+     if claim and before['assigned_to']!=target:
+      chat_notice(c,f"{who} assumiu o relato #{fid}: {before['title']}" if target==who else f"{who} passou o relato #{fid} para {target}: {before['title']}",fid)
      elif before['status']!=status: chat_notice(c,f"{who} marcou o relato #{fid} como {label}: {before['title']}",fid)
    return send(self,200,{'ok':True}) if updated else send(self,404,{'error':'Relato não encontrado.'})
   em=re.match(r'^/api/extra-demands/(\d+)$',urlparse(self.path).path)

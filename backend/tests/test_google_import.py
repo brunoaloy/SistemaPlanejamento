@@ -343,6 +343,24 @@ class GoogleImportTest(unittest.TestCase):
         self.assertEqual(notice[0]["feedback"]["status"],"in_progress")
         self.assertTrue(notice[0]["feedback"]["assigned_to"])
 
+        # passar o relato para outro admin e ver quem está online
+        status,data=self.call(f"/admin/chat?after={notice[0]['id']}","admin-a")
+        others=[a for a in data["admins"] if a["id"]!=data["me"]]
+        self.assertTrue(others)
+        self.assertIn(data["me"],[p["id"] for p in data["online"]])
+        def put(body):
+            req=Request(f"{self.base_url}/feedback/{fid}",json.dumps(body).encode(),
+                {"Content-Type":"application/json","Cookie":"sp_session="+self.tokens["admin-a"]},method="PUT")
+            try:
+                with urlopen(req,timeout=5) as response: return response.status
+            except HTTPError as error: return error.code
+        self.assertEqual(put({"status":"in_progress","assign_to":others[0]["id"]}),200)
+        moved=self.call(f"/admin/chat?after={notice[0]['id']}","admin-a")[1]["messages"]
+        self.assertIn("passou o relato #"+str(fid)+" para "+others[0]["name"],moved[-1]["text"])
+        self.assertEqual(moved[-1]["feedback"]["assigned_to"],others[0]["name"])
+        self.assertEqual(put({"status":"in_progress","assign_to":999999}),400)
+        self.assertIn("online",self.call("/admin/notifications","admin-a")[1])
+
     def test_siga_sync_feeds_map(self):
         team=self.app.PRIMARY_TEAMS[0]
         self.preview("map",orders=("6001000001",))
