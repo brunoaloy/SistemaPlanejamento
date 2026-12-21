@@ -191,6 +191,7 @@ def operational_dashboard(c):
 def init_db():
  with database() as c:
   c.execute('PRAGMA journal_mode=WAL')
+  ensure_siga_tables(c)
   c.executescript('''
   CREATE TABLE IF NOT EXISTS permission_audit(id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL, account TEXT NOT NULL, actor TEXT NOT NULL, changed_at TEXT NOT NULL, before_json TEXT NOT NULL, after_json TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS user_feedback(
@@ -1444,6 +1445,37 @@ def parse_coordinate(value,limit):
  except ValueError: return None
  return number if number and -limit<=number<=limit else None
 
+SIGA_KEY_FILE=DATA_DIR/'siga_integracao.key'
+
+def siga_key():
+ if not SIGA_KEY_FILE.is_file(): SIGA_KEY_FILE.write_text(secrets.token_urlsafe(32),encoding='utf-8')
+ return SIGA_KEY_FILE.read_text(encoding='utf-8').strip()
+
+def ensure_siga_tables(c):
+ c.execute('''CREATE TABLE IF NOT EXISTS siga_activities(aid TEXT PRIMARY KEY,execution_order TEXT NOT NULL,team_code TEXT NOT NULL DEFAULT '',
+  activity_date TEXT NOT NULL,status TEXT NOT NULL DEFAULT '',start_time TEXT NOT NULL DEFAULT '',end_time TEXT NOT NULL DEFAULT '',
+  lat REAL,lng REAL,updated_at TEXT NOT NULL)''')
+ c.execute('CREATE INDEX IF NOT EXISTS idx_siga_order_date ON siga_activities(execution_order,activity_date)')
+ c.execute('CREATE TABLE IF NOT EXISTS siga_sync(id INTEGER PRIMARY KEY CHECK(id=1),synced_at TEXT NOT NULL,received INTEGER NOT NULL)')
+
+def save_siga_activities(c,items):
+ if not isinstance(items,list) or len(items)>3000: raise InvalidRequest('Lista de atividades inválida.')
+ ensure_siga_tables(c)
+ now=datetime.datetime.now().isoformat(timespec='seconds'); saved=0
+ for item in items:
+  if not isinstance(item,dict): continue
+  text=lambda key,size=40: str(item.get(key) or '').strip()[:size]
+  aid=text('aid'); order=text('order'); day=text('date',10)
+  if not aid or not re.fullmatch(r'\d{6,15}',order) or not re.fullmatch(r'\d{4}-\d{2}-\d{2}',day): continue
+  c.execute('''INSERT INTO siga_activities(aid,execution_order,team_code,activity_date,status,start_time,end_time,lat,lng,updated_at)
+   VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(aid) DO UPDATE SET execution_order=excluded.execution_order,team_code=excluded.team_code,
+   activity_date=excluded.activity_date,status=excluded.status,start_time=excluded.start_time,end_time=excluded.end_time,
+   lat=excluded.lat,lng=excluded.lng,updated_at=excluded.updated_at''',
+   (aid,order,text('team'),day,text('status'),text('start',5),text('end',5),parse_coordinate(item.get('lat'),90),parse_coordinate(item.get('lng'),180),now))
+  saved+=1
+ c.execute('INSERT INTO siga_sync(id,synced_at,received) VALUES(1,?,?) ON CONFLICT(id) DO UPDATE SET synced_at=excluded.synced_at,received=excluded.received',(now,saved))
+ return saved
+
 def map_services(c,start,end,team):
  first=datetime.date.fromisoformat(start); last=datetime.date.fromisoformat(end)
  if not 0<=(last-first).days<=31: raise InvalidRequest('Selecione um período de até 31 dias.')
@@ -1452,14 +1484,19 @@ def map_services(c,start,end,team):
  if team: sql+=' AND team_code=?'; params.append(team)
  rows=c.execute(sql+' ORDER BY scheduled_date,team_code,sequence_no',params).fetchall()
  sources=latest_service_payloads(c,(row['execution_order'] for row in rows))
+ siga={(r['execution_order'],r['activity_date']):dict(r) for r in c.execute(
+  'SELECT execution_order,activity_date,status,start_time,end_time,team_code FROM siga_activities WHERE activity_date BETWEEN ? AND ? ORDER BY updated_at',(start,end))}
+ sync=c.execute('SELECT synced_at FROM siga_sync WHERE id=1').fetchone()
  points=[]; missing=0
  for row in rows:
   source=sources.get(row['execution_order']) or {}
   lat=parse_coordinate(source.get('LATITUDE DEFEITO'),90); lng=parse_coordinate(source.get('LONGITUDE DEFEITO'),180)
   if lat is None or lng is None: missing+=1; continue
+  activity=siga.get((row['execution_order'],row['scheduled_date'])) or {}
   points.append({'id':row['id'],'order':row['execution_order'],'team':row['team_code'],'date':row['scheduled_date'],'status':row['status'] or '',
-   'description':source.get('DESCRIÇÃO DA AÇÃO P/ DEF') or '','al':source.get('AL') or '','lat':lat,'lng':lng})
- return {'start':start,'end':end,'points':points,'total':len(rows),'missing':missing}
+   'description':source.get('DESCRIÇÃO DA AÇÃO P/ DEF') or '','al':source.get('AL') or '','lat':lat,'lng':lng,
+   'siga_status':activity.get('status') or '','siga_start':activity.get('start_time') or '','siga_end':activity.get('end_time') or '','siga_team':activity.get('team_code') or ''})
+ return {'start':start,'end':end,'points':points,'total':len(rows),'missing':missing,'siga_synced_at':sync['synced_at'] if sync else None}
 
 def siprog_export_key(start,end):
  return f'siprog_last_export:{start}:{end}'
@@ -2288,8 +2325,18 @@ class Handler(BaseHTTPRequestHandler):
   return send(self,200,result)
 
  def do_POST(self):
-  if not self._valid_origin(): return
   path=urlparse(self.path).path
+  if path=='/api/integrations/siga':
+   if not hmac.compare_digest(self.headers.get('X-Integracao-Chave',''),siga_key()):
+    return send(self,401,{'error':'Chave de integração inválida.'})
+   try:
+    p=self._json()
+    with database() as c:
+     c.execute('BEGIN IMMEDIATE')
+     return send(self,200,{'ok':True,'saved':save_siga_activities(c,p.get('activities'))})
+   except InvalidRequest as error: return send(self,400,{'error':str(error)})
+   except Exception: return self._internal_error()
+  if not self._valid_origin(): return
   try:
    p=self._json()
    if path=='/api/auth/setup':

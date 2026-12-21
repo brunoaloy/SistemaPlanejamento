@@ -5,8 +5,9 @@ import {MapPinned,RefreshCw} from 'lucide-react';
 import {br} from './calendarDates';
 import './intelligence.css';
 
-type Point={id:number;order:string;team:string;date:string;status:string;description:string;al:string;lat:number;lng:number};
-type MapData={points:Point[];total:number;missing:number};
+type Point={id:number;order:string;team:string;date:string;status:string;description:string;al:string;lat:number;lng:number;siga_status:string;siga_start:string;siga_end:string;siga_team:string};
+type MapData={points:Point[];total:number;missing:number;siga_synced_at:string|null};
+const sigaRing=(status:string)=>status==='concluído'?'#16a34a':['iniciado','deslocamento'].includes(status)?'#f59e0b':['cancelado','não concluído','nao concluido','suspenso'].includes(status)?'#dc2626':'#ffffff';
 const palette=['#2563eb','#dc2626','#16a34a','#9333ea','#ea580c','#0891b2','#db2777','#65a30d','#7c3aed','#ca8a04','#0f766e','#be123c','#4f46e5','#15803d'];
 const escape=(value:string)=>value.replace(/[&<>"']/g,char=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]!));
 function dateKey(date:Date){return [date.getFullYear(),String(date.getMonth()+1).padStart(2,'0'),String(date.getDate()).padStart(2,'0')].join('-')}
@@ -29,10 +30,12 @@ export default function MapView({teams}:{teams:string[]}){
   layer.current=L.layerGroup().addTo(map.current);
   return ()=>{map.current?.remove();map.current=null};
  },[]);
- async function load(){
-  setLoading(true);setError('');
+ const fitNext=useRef(true);
+ const filters=useRef({range,team});filters.current={range,team};
+ async function load(silent=false){
+  if(!silent)setLoading(true);setError('');fitNext.current=!silent;
   try{
-   const query=new URLSearchParams({...range,team});
+   const query=new URLSearchParams({...filters.current.range,team:filters.current.team});
    const response=await fetch('/api/map/services?'+query);
    const result=await response.json();
    if(!response.ok)throw Error(result.error||'Falha ao consultar o mapa.');
@@ -40,17 +43,17 @@ export default function MapView({teams}:{teams:string[]}){
   }catch(error){setError(error instanceof Error?error.message:'Falha ao consultar o mapa.')}
   finally{setLoading(false)}
  }
- useEffect(()=>{void load()},[]);
+ useEffect(()=>{void load();const timer=window.setInterval(()=>void load(true),60000);return ()=>window.clearInterval(timer)},[]);
  useEffect(()=>{
   if(!map.current||!layer.current||!data)return;
   layer.current.clearLayers();
   for(const point of data.points){
    const html=`<b>${escape(point.order)}</b><br>Equipe: <b>${escape(point.team)}</b><br>Programado para: <b>${br(point.date)}</b>`+
-    (point.status?`<br>Status: ${escape(point.status)}`:'')+(point.description?`<br><small>${escape(point.description)}${point.al?' · '+escape(point.al):''}</small>`:'');
-   L.circleMarker([point.lat,point.lng],{radius:7,weight:2,color:'#fff',fillColor:colors[point.team]||'#475569',fillOpacity:.9})
+    (point.siga_status?`<br>SIGA: <b>${escape(point.siga_status)}</b>${point.siga_start?' · '+escape(point.siga_start)+(point.siga_end?'–'+escape(point.siga_end):''):''}`:'<br>SIGA: sem atividade sincronizada')+(point.status?`<br>Retorno no sistema: ${escape(point.status)}`:'')+(point.description?`<br><small>${escape(point.description)}${point.al?' · '+escape(point.al):''}</small>`:'');
+   L.circleMarker([point.lat,point.lng],{radius:point.siga_status?8:7,weight:point.siga_status?4:2,color:sigaRing(point.siga_status),fillColor:colors[point.team]||'#475569',fillOpacity:.9})
     .bindTooltip(html).bindPopup(html).addTo(layer.current);
   }
-  if(data.points.length)map.current.fitBounds(L.latLngBounds(data.points.map(point=>[point.lat,point.lng] as [number,number])),{padding:[30,30],maxZoom:14});
+  if(fitNext.current&&data.points.length)map.current.fitBounds(L.latLngBounds(data.points.map(point=>[point.lat,point.lng] as [number,number])),{padding:[30,30],maxZoom:14});
  },[data]);
  const shownTeams=[...new Set(data?.points.map(point=>point.team)||[])].sort();
  return <div className="intelligence-page">
@@ -63,7 +66,8 @@ export default function MapView({teams}:{teams:string[]}){
     <button className="primary" disabled={loading||!range.start||!range.end||range.end<range.start} onClick={()=>void load()}><RefreshCw size={15}/> {loading?'Carregando…':'Atualizar mapa'}</button>
    </div>
    {error&&<p role="alert" className="warning">{error}</p>}
-   {data&&<p className="muted">{data.points.length} serviço(s) no mapa{data.missing?` · ${data.missing} sem coordenadas na Base de dados`:''}</p>}
+   {data&&<p className="muted">{data.points.length} serviço(s) no mapa{data.missing?` · ${data.missing} sem coordenadas na Base de dados`:''} · SIGA: {data.siga_synced_at?'última sincronização às '+new Date(data.siga_synced_at).toLocaleTimeString('pt-BR'):'ainda não sincronizado'} · atualiza a cada 1 minuto</p>}
+   <div className="map-legend"><span><i style={{background:'#fff',border:'3px solid #16a34a'}}/>Concluído no SIGA</span><span><i style={{background:'#fff',border:'3px solid #f59e0b'}}/>Iniciado ou em deslocamento</span><span><i style={{background:'#fff',border:'3px solid #dc2626'}}/>Cancelado ou não concluído</span><span><i style={{background:'#fff',border:'1px solid #94a3b8'}}/>Pendente ou sem dado</span></div>
    {shownTeams.length>0&&<div className="map-legend">{shownTeams.map(code=><span key={code}><i style={{background:colors[code]||'#475569'}}/>{code}</span>)}</div>}
   </section>
   <section className="panel map-panel"><div ref={element} className="services-map" role="region" aria-label="Mapa de serviços"/></section>

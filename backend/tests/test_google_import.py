@@ -203,6 +203,27 @@ class GoogleImportTest(unittest.TestCase):
         self.assertEqual(self.call("/admin/agent/run","admin-a",{})[0],202)
         self.assertTrue(self.call("/admin/agent","admin-a")[1]["pending"])
 
+    def test_siga_sync_feeds_map(self):
+        team=self.app.PRIMARY_TEAMS[0]
+        self.preview("map",orders=("6001000001",))
+        self.app._google_previews["map"]["items"][0]["data"].update({"LATITUDE DEFEITO":"-29,9","LONGITUDE DEFEITO":"-50,1"})
+        self.assertEqual(self.commit("map")[0],200)
+        with closing(self.app.connect()) as db,db:
+            db.execute("INSERT INTO program_services(execution_order,team_code,scheduled_date,created_at,updated_at) VALUES(?,?,?,?,?)",("6001000001",team,"2026-12-21","2026-12-20","2026-12-20"))
+        url=self.base_url+"/integrations/siga"
+        body=json.dumps({"activities":[{"aid":"70359974","order":"6001000001","team":team,"date":"2026-12-21","status":"concluído","start":"08:32","end":"09:02"},{"aid":"1","order":"x"}]}).encode()
+        for key,expected in (("errada",401),(self.app.siga_key(),200)):
+            request=Request(url,body,{"Content-Type":"application/json","X-Integracao-Chave":key,"Origin":"chrome-extension://teste"})
+            try:
+                with urlopen(request,timeout=5) as response: status,result=response.status,json.load(response)
+            except HTTPError as error:
+                with error: status,result=error.code,json.load(error)
+            self.assertEqual(status,expected)
+        self.assertEqual(result["saved"],1)
+        status,data=self.call("/map/services?start=2026-12-21&end=2026-12-21","admin-a")
+        self.assertEqual((data["points"][0]["siga_status"],data["points"][0]["siga_end"]),("concluído","09:02"))
+        self.assertIsNotNone(data["siga_synced_at"])
+
     def test_concurrent_retry_and_persisted_receipt(self):
         self.preview("current")
         barrier = Barrier(2)

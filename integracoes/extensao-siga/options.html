@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <title>Ponte SIGA</title>
+  <style>
+    body { font: 13px system-ui, sans-serif; width: 340px; margin: 14px; color: #1e293b; }
+    h1 { font-size: 15px; margin: 0 0 10px; }
+    label { display: grid; gap: 4px; margin-bottom: 10px; font-weight: 600; }
+    input { padding: 7px; border: 1px solid #cbd5e1; border-radius: 6px; font: inherit; }
+    button { padding: 7px 12px; border: 0; border-radius: 6px; background: #1d4ed8; color: #fff; font-weight: 600; cursor: pointer; }
+    #status { margin-top: 12px; padding: 9px; border-radius: 6px; background: #f1f5f9; white-space: pre-line; }
+    .ok { border-left: 4px solid #16a34a; } .erro { border-left: 4px solid #dc2626; }
+  </style>
+</head>
+<body>
+  <h1>Ponte SIGA → Sistema de Planejamento</h1>
+  <label>Endereço do sistema<input id="server" placeholder="http://192.168.45.152:8766"></label>
+  <label>Chave de integração<input id="key" type="password" autocomplete="off"></label>
+  <button id="save">Salvar</button>
+  <div id="status">Nenhum envio ainda. Deixe o Console Alocação do SIGA aberto em visão de lista.</div>
+  <script src="options.js"></script>
+</body>
+</html>
