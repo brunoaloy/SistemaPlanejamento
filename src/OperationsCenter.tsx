@@ -10,6 +10,8 @@ type Dashboard = {
   backup:{name:string;modified:string;bytes:number}|null;
   monitor:{snapshot:Event|null;events:Event[];recovery:Event[];unavailable?:boolean};
   database_bytes:number;
+  runtime?:{requests:number;errors:number;uptime_seconds:number;cpu_percent:number;p95_ms:number|null;working_set_bytes:number|null};
+  security?:{sessions:{id:number;display_name:string;username:string;sessions:number;last_seen:string}[];events:{event:string;ip:string;created_at:string;username:string|null}[]};
 };
 
 const labels = {
@@ -27,6 +29,7 @@ export default function OperationsCenter({onOpenOrder}:{onOpenOrder:(id:number)=
   const [data,setData]=useState<Dashboard|null>(null);
   const [error,setError]=useState('');
   const [loading,setLoading]=useState(true);
+  const [ending,setEnding]=useState<number|null>(null);
   async function load(){
     setLoading(true);setError('');
     try{
@@ -38,6 +41,16 @@ export default function OperationsCenter({onOpenOrder}:{onOpenOrder:(id:number)=
     finally{setLoading(false)}
   }
   useEffect(()=>{void load()},[]);
+  async function endSessions(id:number,name:string){
+    if(!window.confirm('Encerrar as sessões de '+name+'? O usuário precisará entrar novamente.'))return;
+    setEnding(id);setError('');
+    try{
+      const response=await fetch('/api/admin/security/revoke',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({user_id:id})});
+      const result=await response.json();if(!response.ok)throw Error(result.error||'Falha ao encerrar sessões.');
+      await load();
+    }catch(reason){setError(reason instanceof Error?reason.message:'Falha ao encerrar sessões.')}
+    finally{setEnding(null)}
+  }
   return <div className="operations-center">
     <section className="panel">
       <div className="panelhead"><div><h2>Pendências operacionais</h2><p>Indicadores atualizados na consulta.</p></div>
@@ -62,10 +75,29 @@ export default function OperationsCenter({onOpenOrder}:{onOpenOrder:(id:number)=
           <article className="operations-metric"><span>Último backup</span><strong>{data.backup?fmtDate(data.backup.modified):'Sem backup'}</strong></article>
           <article className="operations-metric"><span>Última análise do monitor</span><strong>{data.monitor.snapshot?fmtDate(data.monitor.snapshot.checked_at):'Sem registro'}</strong></article>
         </div>
+        {data.runtime&&<div className="operations-grid">
+          <article className="operations-metric"><span>Memória do processo</span><strong>{data.runtime.working_set_bytes==null?'—':(data.runtime.working_set_bytes/1048576).toFixed(1)+' MB'}</strong></article>
+          <article className="operations-metric"><span>CPU do processo (intervalo)</span><strong>{data.runtime.cpu_percent.toFixed(1)}%</strong></article>
+          <article className="operations-metric"><span>Latência P95 (até 500 respostas)</span><strong>{data.runtime.p95_ms==null?'—':data.runtime.p95_ms+' ms'}</strong></article>
+          <article className="operations-metric"><span>Requisições / erros 5xx desde o início</span><strong>{data.runtime.requests} / {data.runtime.errors}</strong></article>
+        </div>}
         <h3>Disponibilidade e recuperações recentes</h3>
         <div className="operations-events">{[...data.monitor.events,...data.monitor.recovery].sort((a,b)=>b.checked_at.localeCompare(a.checked_at)).slice(0,12).map((event,index)=>
           <div key={index}><span>{fmtDate(event.checked_at)}</span><b>{event.state||'Recuperação: '+event.status}</b></div>)}</div>
         {data.monitor.unavailable&&<p>Não foi possível consultar o monitor.</p>}
+      </section>
+      <section className="panel"><div className="panelhead"><div><h2>Segurança e sessões</h2><p>Autenticações e contas com sessões válidas.</p></div></div>
+        {data.security&&<>
+          <h3>Sessões ativas</h3>
+          <div className="tablewrap"><table><thead><tr><th>Usuário</th><th>Login</th><th>Sessões</th><th>Última atividade</th><th>Ação</th></tr></thead><tbody>
+            {data.security.sessions.map(user=><tr key={user.id}><td>{user.display_name}</td><td>{user.username}</td><td>{user.sessions}</td><td>{fmtDate(user.last_seen)}</td><td><button disabled={ending!==null} onClick={()=>void endSessions(user.id,user.display_name)}>Encerrar sessões</button></td></tr>)}
+          </tbody></table></div>
+          <h3>Histórico de autenticação</h3>
+          <div className="tablewrap"><table><thead><tr><th>Data e hora</th><th>Evento</th><th>Login</th><th>IP</th></tr></thead><tbody>
+            {data.security.events.map((event,index)=><tr key={index}><td>{fmtDate(event.created_at)}</td><td>{{login_sucesso:'Login realizado',login_falhou:'Tentativa malsucedida',login_bloqueado:'Limite de tentativas atingido',logout:'Saída',sessoes_encerradas:'Sessões encerradas'}[event.event]||event.event}</td><td>{event.username||'—'}</td><td>{event.ip}</td></tr>)}
+            {!data.security.events.length&&<tr><td colSpan={4}>Sem registros desde a implantação.</td></tr>}
+          </tbody></table></div>
+        </>}
       </section>
       <section className="panel"><h2>Alterações de permissões</h2>
         {data.audit.length?<div className="operations-events">{data.audit.map((entry,index)=>

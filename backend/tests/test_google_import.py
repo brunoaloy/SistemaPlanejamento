@@ -128,6 +128,15 @@ class GoogleImportTest(unittest.TestCase):
         for _ in range(8):
             self.assertEqual(self.call("/auth/login", data={"username":"missing","password":"invalid"})[0], 401)
         self.assertEqual(self.call("/auth/login", data={"username":"missing","password":"invalid"})[0], 429)
+        dashboard=self.call("/admin/operations","admin-a")[1]
+        self.assertIn("runtime",dashboard)
+        self.assertEqual(sum(event["event"]=="login_falhou" for event in dashboard["security"]["events"]),8)
+        self.assertEqual(sum(event["event"]=="login_bloqueado" for event in dashboard["security"]["events"]),1)
+        self.assertNotIn("invalid",json.dumps(dashboard["security"]))
+        uid=self.user_ids["usuario"]
+        self.assertEqual(self.call("/admin/security/revoke","usuario",{"user_id":self.user_ids["admin-a"]})[0],403)
+        self.assertEqual(self.call("/admin/security/revoke","admin-a",{"user_id":uid})[1]["ended"],1)
+        self.assertEqual(self.call("/auth/me","usuario")[0],401)
 
     def test_feedback_owner_visibility(self):
         message={"kind":"improvement","title":"Example","description":"Details","module":"Calendar"}
@@ -218,6 +227,71 @@ class GoogleImportTest(unittest.TestCase):
         self.assertFalse(accepts("RS-OSO-O002M","PO"))
         self.assertFalse(accepts("RS-OSO-P002M","CAPEX"))
         self.assertFalse(accepts("RS-OSO-P002M",""))
+
+    def test_ancillary_sync_preview_and_approval(self):
+        team=self.app.PRIMARY_TEAMS[0]
+        with closing(self.app.connect()) as db,db:
+            self.app.set_app_setting(db,'google_sheets_spreadsheet_id','planilha-teste')
+            self.app.set_app_setting(db,'google_sheets_gid','0')
+        extra=["Cidade","OC-1","NDS",team,"21/12/2026","6001234567","AL","COMP","GEO","Serviço","1","SI","Motivo","Pendente","dezembro"]
+        unav=["21/12/2026","21/12/2026",team,"Folga","Turno inteiro","Observação"]
+        def read_sheet(sid,gid):
+            if gid==self.app.ANCILLARY_SHEETS['extras']: return 'Demandas Extras',[list(self.app.ANCILLARY_HEADERS['extras']),extra],""
+            return 'Indisponibilidades',[list(self.app.ANCILLARY_HEADERS['unavailability']),unav],""
+        self.app.read_google_sheet_values=read_sheet
+        self.assertEqual(self.call("/google-sheets/ancillary/preview","usuario",{})[0],403)
+        status,preview=self.call("/google-sheets/ancillary/preview","admin-a",{})
+        self.assertEqual(status,200)
+        self.assertEqual(len(preview["changes"]),2)
+        self.assertEqual(self.call("/google-sheets/ancillary/commit","admin-a",{"token":preview["token"]})[1]["inserted"],2)
+        preview=self.call("/google-sheets/ancillary/preview","admin-a",{})[1]
+        self.assertEqual(preview["identical"],2)
+        extra[13]="Executado"
+        preview=self.call("/google-sheets/ancillary/preview","admin-a",{})[1]
+        self.assertEqual(len(preview["changes"]),1)
+        self.assertEqual(self.call("/google-sheets/ancillary/commit","admin-a",{"token":preview["token"],"approved_updates":[]})[1]["updated"],0)
+        preview=self.call("/google-sheets/ancillary/preview","admin-a",{})[1]
+        key=preview["changes"][0]["key"]
+        self.assertEqual(self.call("/google-sheets/ancillary/commit","admin-a",{"token":preview["token"],"approved_updates":[key]})[1]["updated"],1)
+        with closing(self.app.connect()) as db:
+            self.assertEqual(db.execute("SELECT status FROM extra_demands").fetchone()[0],"Executado")
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM unavailabilities").fetchone()[0],1)
+
+    def test_pending_route_and_capacity(self):
+        team,other=self.app.PRIMARY_TEAMS[:2]
+        date=(datetime.now()-timedelta(days=1)).date().isoformat()
+        self.preview("route",orders=("601","602","603","604"))
+        positions=[(-29.9,-50.1),(-29.7,-50.1),(-29.89,-50.1),(None,None)]
+        for item,(lat,lng) in zip(self.app._google_previews["route"]["items"],positions):
+            item["data"].update({"LATITUDE DEFEITO":lat,"LONGITUDE DEFEITO":lng})
+        self.assertEqual(self.commit("route")[0],200)
+        with closing(self.app.connect()) as db,db:
+            for index,order in enumerate(("601","602","603","604"),1):
+                db.execute("INSERT INTO program_services(execution_order,team_code,scheduled_date,sequence_no,created_at,updated_at) VALUES(?,?,?,?,?,?)",(order,team,date,index,date,date))
+            db.execute("INSERT INTO program_services(execution_order,team_code,scheduled_date,created_at,updated_at) VALUES(?,?,?,?,?)",("605",other,date,date,date))
+        status,route=self.call(f"/calendar/route-preview?team={team}&date={date}","admin-a")
+        self.assertEqual(status,200)
+        self.assertEqual((route["located"],route["missing"]),(3,1))
+        self.assertLess(route["after_km"],route["before_km"])
+        result=self.call("/operations/pending?category=overdue&limit=10","admin-a")[1]
+        self.assertEqual(result["total"],5)
+        self.assertEqual(self.call("/operations/pending?category=invalid","admin-a")[0],400)
+        profile=f"/admin/users/{self.user_ids['usuario']}/role"
+        self.assertEqual(self.call(profile,"admin-a",{"role":"planner","team_codes":[team],"write_modules":["planning"]})[0],200)
+        self.assertEqual(self.call("/operations/pending?category=overdue&limit=10","usuario")[1]["total"],4)
+        self.assertEqual(self.call("/operations/pending?category=unpriced","usuario")[0],403)
+        self.assertEqual(self.call(f"/calendar/route-preview?team={other}&date={date}","usuario")[0],403)
+        batch={"team_code":team,"scheduled_date":date,"ids":route["ids"],"revisions":route["revisions"]}
+        self.assertEqual(self.call("/calendar/reorder","usuario",batch)[0],200)
+        with closing(self.app.connect()) as db,db:
+            db.execute("UPDATE program_services SET observation='concurrent' WHERE id=?",(route["ids"][0],))
+        self.assertEqual(self.call("/calendar/reorder","usuario",batch)[0],409)
+        monday=datetime.fromisoformat(date).date()-timedelta(days=datetime.fromisoformat(date).weekday())
+        sunday=monday+timedelta(days=6)
+        paths=["/operations/pending?category=overdue&limit=10",f"/calendar/route-preview?team={team}&date={date}",f"/reports/weekly?start={monday.isoformat()}&end={sunday.isoformat()}","/program-services/page?limit=10&offset=0"]
+        with ThreadPoolExecutor(max_workers=6) as pool:
+            statuses=list(pool.map(lambda path:self.call(path,"admin-a")[0],paths*6))
+        self.assertEqual(statuses,[200]*len(statuses))
 
     def test_works_module_unavailable(self):
         for user in ("admin-a","usuario"):

@@ -5,4 +5,5 @@ import "@fontsource-variable/inter";
 import "./styles.css";
 import "./appearance.css";
 import "./institutional.css";
+import "./corporate.css";
 ReactDOM.createRoot(document.getElementById("root")!).render(<React.StrictMode><App/></React.StrictMode>);

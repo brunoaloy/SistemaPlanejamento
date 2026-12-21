@@ -19,6 +19,18 @@ export function WorkspaceTools({destinations,onNavigate,onOpenOrder,admin,feedba
  const [error,setError]=useState('');
  const [searchOpen,setSearchOpen]=useState(false);
  const [searched,setSearched]=useState('');
+ const [pendingCount,setPendingCount]=useState(0);
+ useEffect(()=>{
+  let active=true;const controller=new AbortController();
+  async function check(){
+   try{const response=await fetch('/api/operations/pending?category=overdue&limit=10',{signal:controller.signal});
+    if(response.ok){const data=await response.json();if(active)setPendingCount(data.total||0)}
+   }catch{}
+  }
+  void check();const timer=window.setInterval(check,60000);
+  return ()=>{active=false;controller.abort();window.clearInterval(timer)}
+ },[]);
+ const notificationCount=(admin?feedbackCount:0)+pendingCount;
  function openSearch(){setSearchOpen(true);searchDialog.current?.showModal();searchInput.current?.focus()}
  useEffect(()=>{
   const listener=(event:KeyboardEvent)=>{
@@ -49,7 +61,7 @@ export function WorkspaceTools({destinations,onNavigate,onOpenOrder,admin,feedba
  function closeSearch(){searchDialog.current?.close();setSearchOpen(false)}
  return <div className="workspace-tools">
   <button type="button" className="workspace-search-trigger" onClick={openSearch} title="Busca global (Ctrl+K)"><Search size={16}/><span>Buscar</span><kbd>Ctrl K</kbd></button>
-  <button type="button" className="workspace-icon-button" aria-label="Notificações" title="Notificações" onClick={()=>notifications.current?.showModal()}><Bell size={17}/>{admin&&feedbackCount>0&&<span className="workspace-badge">{feedbackCount}</span>}</button>
+  <button type="button" className="workspace-icon-button" aria-label="Notificações" title="Notificações" onClick={()=>notifications.current?.showModal()}><Bell size={17}/>{notificationCount>0&&<span className="workspace-badge">{notificationCount>99?'99+':notificationCount}</span>}</button>
   <button type="button" className="workspace-icon-button" title={expanded?'Sair do modo ampliado':'Ampliar área de trabalho'} aria-label={expanded?'Sair do modo ampliado':'Ampliar área de trabalho'} aria-pressed={expanded} onClick={onExpand}>{expanded?<Minimize2 size={17}/>:<Maximize2 size={17}/>}</button>
   <dialog ref={searchDialog} className="workspace-dialog" onClose={()=>setSearchOpen(false)}>
    <div className="workspace-dialog-heading"><h2>Busca global</h2><button type="button" aria-label="Fechar pesquisa" onClick={closeSearch}><X size={18}/></button></div>
@@ -63,6 +75,7 @@ export function WorkspaceTools({destinations,onNavigate,onOpenOrder,admin,feedba
    <div className="workspace-dialog-heading"><h2>Notificações</h2><button type="button" aria-label="Fechar notificações" onClick={()=>notifications.current?.close()}><X size={18}/></button></div>
    {admin&&<button className="notification-line" onClick={()=>{notifications.current?.close();onNavigate('Relatos')}}><Bell size={19}/><span><b>{feedbackCount} relato(s) pendente(s)</b><small>Gestão de problemas e melhorias</small></span><ArrowRight size={16}/></button>}
    <button className="notification-line" onClick={()=>{notifications.current?.close();onNavigate('Meus relatos')}}><span><b>Meus relatos</b><small>Acompanhar respostas e atualizações</small></span><ArrowRight size={16}/></button>
+   <button className="notification-line" onClick={()=>{notifications.current?.close();onNavigate('Pendências')}}><span><b>{pendingCount} programação(ões) sem retorno</b><small>Acompanhar pendências de execução</small></span><ArrowRight size={16}/></button>
    {admin&&<button className="notification-line" onClick={()=>{notifications.current?.close();onNavigate('Central operacional')}}><span><b>Pendências operacionais</b><small>Consultar alertas e saúde do sistema</small></span><ArrowRight size={16}/></button>}
   </dialog>
  </div>
