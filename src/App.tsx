@@ -1,4 +1,5 @@
 import {OperationalIntelligence,SmartPlanning,AgentPanel} from './Intelligence';
+import MapView from './MapView';
 import TablePreferences, {ConfigurableTable} from './TablePreferences';
 import {WorkspaceTools, AccountMenu} from './WorkspaceTools';
 import OperationsCenter from './OperationsCenter';
@@ -6,7 +7,7 @@ import {FeedbackButton, FeedbackAdmin, MyFeedback} from './Feedback';
 import {Fragment,useEffect,useMemo,useRef,useState} from 'react';
 import {createPortal} from 'react-dom';
 import {normalizeReturnBulkStatus, parseReturnBulkGrid, RETURN_BULK_STATUSES, serializeReturnBulkGrid} from './returnBulkGrid';
-import {LayoutDashboard,CalendarDays,CalendarX,Database,Calculator,ClipboardList,Users,FileText,Settings,ChevronLeft,ChevronRight,ChevronDown,Layers,Bell,FolderOpen,Plus,Upload,Search,Download,CheckCircle2,AlertCircle,X,FileSpreadsheet,HardDrive,RefreshCw,Save,Trash2,Copy,Eye,EyeOff,Clock3,PanelLeftClose,PanelLeftOpen} from 'lucide-react';
+import {MapPinned,LayoutDashboard,CalendarDays,CalendarX,Database,Calculator,ClipboardList,Users,FileText,Settings,ChevronLeft,ChevronRight,ChevronDown,Layers,Bell,FolderOpen,Plus,Upload,Search,Download,CheckCircle2,AlertCircle,X,FileSpreadsheet,HardDrive,RefreshCw,Save,Trash2,Copy,Eye,EyeOff,Clock3,PanelLeftClose,PanelLeftOpen} from 'lucide-react';
 import {readWorkbook,ImportedRow} from './importWorkbook';
 import { goalPercent, goalStatus } from './teamGoals';
 import WeeklyReports from './WeeklyReports';
@@ -424,7 +425,7 @@ function ProfileOptions(){
 }
 function profileSectionAllowed(user:AuthUser|null,section:string){
  if(!user?.profile)return true;
- if(['Calendário','Cadastro de serviços','Indisponibilidades','Agenda de emergências','Demandas Extras','Equipes','Configurações','Meus relatos','Versões'].includes(section))return true;
+ if(['Mapa','Calendário','Cadastro de serviços','Indisponibilidades','Agenda de emergências','Demandas Extras','Equipes','Configurações','Meus relatos','Versões'].includes(section))return true;
  if(['Visão Geral','Valores','Inteligência operacional'].includes(section))return !!user.can_view_values;
  if(section==='Planejamento inteligente')return ['planner','supervisor'].includes(user.profile)&&!!user.write_modules?.includes('planning');
  if(['Orçamento','Produção'].includes(section))return ['finance','supervisor'].includes(user.profile)&&!!user.can_view_values;
@@ -1326,7 +1327,7 @@ setProgramConflict(false);setModalDirty(false);setEditing(p);setOs(p.execution_o
  }
  const [openNavigationGroup,setOpenNavigationGroup]=useState<string|null>(null);
  const navigationGroups=[
-  {id:'programacao',label:'Programação',icon:Layers,items:[['Calendário',CalendarDays],['Cadastro de serviços',ClipboardList],['Indisponibilidades',CalendarX],['Planejamento inteligente',ClipboardList]]},
+  {id:'programacao',label:'Programação',icon:Layers,items:[['Calendário',CalendarDays],['Cadastro de serviços',ClipboardList],['Indisponibilidades',CalendarX],['Mapa',MapPinned],['Planejamento inteligente',ClipboardList]]},
   {id:'ocorrencias',label:'Ocorrências',icon:Bell,items:[['Agenda de emergências',AlertCircle],['Demandas Extras',FileSpreadsheet]]},
   {id:'consultas',label:'Consultas',icon:FolderOpen,items:[['Base de dados',Database],['Valores',Calculator],['Orçamento',ClipboardList],['Produção',LayoutDashboard],['Elisandro',FileSpreadsheet],['Relatórios',FileText],['Inteligência operacional',LayoutDashboard]]},
   {id:'gestao',label:'Gestão',icon:Settings,items:[['Equipes',Users],['Meus relatos',ClipboardList],['Versões',FileText],...(currentUser?.role==='admin'?[['Usuários',Users] as const,['Relatos',ClipboardList] as const,['Central operacional',LayoutDashboard] as const,['Agente moderador',Settings] as const]:[])]},
@@ -1550,10 +1551,11 @@ setProgramConflict(false);setModalDirty(false);setEditing(p);setOs(p.execution_o
  {section==='Central operacional'&&currentUser.role==='admin'&&<OperationsCenter onOpenOrder={openProgramById}/>}
  {section==='Inteligência operacional'&&profileSectionAllowed(currentUser,section)&&<OperationalIntelligence/>}
  {section==='Planejamento inteligente'&&profileSectionAllowed(currentUser,section)&&<SmartPlanning teams={teams.filter(team=>team.category==='primaria'&&(!currentUser.profile||currentUser.team_codes?.includes(team.code))).map(team=>team.code)} onChanged={()=>void refresh()}/>}
+ {section==='Mapa'&&<MapView teams={teams.filter(team=>team.category==='primaria').map(team=>team.code)}/>}
  {section==='Agente moderador'&&currentUser.role==='admin'&&<AgentPanel/>}
  {section==='Usuários'&&currentUser.role==='admin'?<UserAdminPanel onNotice={setNotice} teams={teams}/>:null}
  {section==='Configurações'?<AccountSettings user={currentUser} onLogout={logout} onNotice={setNotice}/>:null}
- {!['Visão Geral','Calendário','Agenda de emergências','Indisponibilidades','Demandas Extras','Cadastro de serviços','Base de dados','Serviços Executados','Ordens excluídas','Equipes','Configurações','Elisandro','Usuários','Relatos','Meus relatos','Versões','Central operacional','Inteligência operacional','Planejamento inteligente','Agente moderador','Relatórios','Valores','Produção','Orçamento'].includes(section)?<section className="panel empty"><Settings/><b>{section}</b><span>Área prevista para etapa futura.</span></section>:null}
+ {!['Visão Geral','Calendário','Agenda de emergências','Indisponibilidades','Demandas Extras','Cadastro de serviços','Base de dados','Serviços Executados','Ordens excluídas','Equipes','Configurações','Elisandro','Usuários','Relatos','Meus relatos','Versões','Central operacional','Inteligência operacional','Planejamento inteligente','Agente moderador','Mapa','Relatórios','Valores','Produção','Orçamento'].includes(section)?<section className="panel empty"><Settings/><b>{section}</b><span>Área prevista para etapa futura.</span></section>:null}
  <footer>
   <div>© 2026 Sistema de Planejamento V1.3.0. Todos os direitos reservados.</div>
   <div>Desenvolvido por Gilmar Armichi e Bruno Aloy.</div>

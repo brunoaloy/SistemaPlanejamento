@@ -110,7 +110,7 @@ PROFILE_READ={
  '/api/auth/me','/api/feedback/mine','/api/settings','/api/teams','/api/calendar','/api/unavailabilities',
  '/api/program-services/page','/api/program-services','/api/program-services/lookup',
  '/api/program-services/bulk-preview','/api/extra-demands','/api/extra-demands/cities',
- '/api/emergency-calendar','/api/services/return-history'
+ '/api/emergency-calendar','/api/services/return-history','/api/map/services'
 }
 PROFILE_SUPERVISOR_READ={'/api/services','/api/services/schema','/api/services/filter-options','/api/services/data','/api/elisandro','/api/elisandro/changes','/api/bulk-change-audit'}
 PROFILE_FINANCE_READ={'/api/service-prices','/api/reports/daily','/api/reports/weekly',
@@ -1439,6 +1439,28 @@ def agent_status():
  except (sqlite3.Error,ValueError): result['unavailable']=True
  return result
 
+def parse_coordinate(value,limit):
+ try: number=float(str(value or '').strip().replace(',','.'))
+ except ValueError: return None
+ return number if number and -limit<=number<=limit else None
+
+def map_services(c,start,end,team):
+ first=datetime.date.fromisoformat(start); last=datetime.date.fromisoformat(end)
+ if not 0<=(last-first).days<=31: raise InvalidRequest('Selecione um período de até 31 dias.')
+ sql="SELECT id,execution_order,team_code,scheduled_date,status FROM program_services WHERE scheduled_date BETWEEN ? AND ? AND TRIM(team_code)<>''"
+ params=[start,end]
+ if team: sql+=' AND team_code=?'; params.append(team)
+ rows=c.execute(sql+' ORDER BY scheduled_date,team_code,sequence_no',params).fetchall()
+ sources=latest_service_payloads(c,(row['execution_order'] for row in rows))
+ points=[]; missing=0
+ for row in rows:
+  source=sources.get(row['execution_order']) or {}
+  lat=parse_coordinate(source.get('LATITUDE DEFEITO'),90); lng=parse_coordinate(source.get('LONGITUDE DEFEITO'),180)
+  if lat is None or lng is None: missing+=1; continue
+  points.append({'id':row['id'],'order':row['execution_order'],'team':row['team_code'],'date':row['scheduled_date'],'status':row['status'] or '',
+   'description':source.get('DESCRIÇÃO DA AÇÃO P/ DEF') or '','al':source.get('AL') or '','lat':lat,'lng':lng})
+ return {'start':start,'end':end,'points':points,'total':len(rows),'missing':missing}
+
 def siprog_export_key(start,end):
  return f'siprog_last_export:{start}:{end}'
 
@@ -1621,7 +1643,7 @@ class Handler(BaseHTTPRequestHandler):
  def parse_request(self):
   return super().parse_request()
  def end_headers(self):
-  self.send_header('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'")
+  self.send_header('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://*.tile.openstreetmap.org; font-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'")
   self.send_header('X-Frame-Options','DENY')
   self.send_header('Referrer-Policy','same-origin')
   self.send_header('Permissions-Policy','camera=(), microphone=(), geolocation=()')
@@ -1763,6 +1785,14 @@ class Handler(BaseHTTPRequestHandler):
   if path=='/api/admin/agent':
    if not self._require_admin(): return
    return send(self,200,agent_status())
+  if path=='/api/map/services':
+   try:
+    start=datetime.date.fromisoformat(q.get('start',[''])[0]).isoformat()
+    end=datetime.date.fromisoformat(q.get('end',[''])[0]).isoformat()
+    with database() as c:
+     c.execute('BEGIN')
+     return send(self,200,map_services(c,start,end,q.get('team',[''])[0].strip()))
+   except ValueError as error: return send(self,400,{'error':str(error)})
   if path=='/api/intelligence':
    try:
     start=datetime.date.fromisoformat(q.get('start',[''])[0]).isoformat()
