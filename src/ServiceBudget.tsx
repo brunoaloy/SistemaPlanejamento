@@ -1,7 +1,6 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import { Download, Plus, Search, Trash2 } from 'lucide-react';
-import { utils, writeFile } from 'xlsx';
 
 const types=['OPEX','CAPEX','OBRAS'] as const;
 type BudgetType=typeof types[number];
@@ -99,11 +98,12 @@ export default function ServiceBudget({teamCodes,allowExport=true}:{teamCodes:st
     if(!checked)setLines(previous=>previous.map(line=>({...line,teams:line.teams.filter(value=>value!==team)})));
   }
 
-  function exportBudget(){
+  async function exportBudget(){
     if(!allowExport)return;
     if(!totals.valid)return;
     setExportError('');
     try{
+      const {utils,writeFile}=await import('xlsx');
       const book=utils.book_new();
       utils.book_append_sheet(book,utils.aoa_to_sheet([
         ['Tipo',type],['Ordem / PEP',order.trim()],['Total teórico',Math.round(totals.theoretical)/100],['Total do orçamento',totals.cents/100],[],

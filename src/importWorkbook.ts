@@ -1,4 +1,3 @@
-import * as XLSX from "xlsx";
 export type ImportedRow = Record<string, unknown>;
 
 function normalizeValue(value: unknown): unknown {
@@ -21,6 +20,7 @@ export function dateBRToISO(value: string): string | null {
   return `${yyyy}-${mm}-${dd}`;
 }
 export async function readWorkbook(file: File): Promise<{sheetName:string;headers:string[];rows:ImportedRow[];nonEmptyRows:number}> {
+  const XLSX=await import("xlsx");
   const wb=XLSX.read(await file.arrayBuffer(),{type:"array",cellDates:true,cellNF:true,dateNF:"dd/mm/yyyy"});
   const sheetName=wb.SheetNames[0]; if(!sheetName) throw new Error("O arquivo não possui planilhas.");
   const raw=XLSX.utils.sheet_to_json<ImportedRow>(wb.Sheets[sheetName],{defval:null,raw:true});
