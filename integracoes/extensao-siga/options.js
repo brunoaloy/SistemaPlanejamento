@@ -11,8 +11,8 @@ async function render() {
 
   ponto("p-servidor", stats.serverOk ? "ok" : "erro");
   $("servidor").textContent = !key ? "sem chave" : stats.serverOk ? `conectado (${hora(stats.serverAt)})` : "sem resposta";
-  ponto("p-siga", sigaAberto ? "ok" : "erro");
-  $("siga").textContent = sigaAberto ? "aberta" : "fechada ou sem login";
+  ponto("p-siga", sigaAberto && !page.sessionLost ? "ok" : "erro");
+  $("siga").textContent = page.sessionLost ? "pediu login de novo" : sigaAberto ? "aberta e conectada" : "fechada ou sem resposta";
   ponto("p-lista", listaOk ? "ok" : "aviso");
   $("lista").textContent = stats.listAt ? `${stats.listRead ?? 0} atividades às ${hora(stats.listAt)}` : "ainda não leu";
 

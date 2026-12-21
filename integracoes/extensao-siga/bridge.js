@@ -2,8 +2,8 @@ window.addEventListener("message", async event=>{
   if(event.source!==window||event.origin!==location.origin||!event.data)return;
   const data=event.data;
   if(data.__sigaEstado===true){
-    const {templateReady,listReady,queue,current,sent,checked,errors}=data;
-    chrome.runtime.sendMessage({type:"siga-state",state:{templateReady,listReady,queue,current,sent,checked,errors}}).catch(()=>{});
+    const {templateReady,listReady,sessionLost,queue,current,sent,checked,errors}=data;
+    chrome.runtime.sendMessage({type:"siga-state",state:{templateReady,listReady,sessionLost,queue,current,sent,checked,errors}}).catch(()=>{});
     return;
   }
   let message;

@@ -1,9 +1,10 @@
 {
   "manifest_version": 3,
   "name": "Ponte SIGA → Sistema de Planejamento",
-  "version": "1.4.1",
+  "version": "1.5.0",
   "description": "Envia ao Sistema de Planejamento o status das atividades que o Console Alocação do SIGA já carregou no navegador.",
-  "permissions": ["storage", "alarms"],
+  "icons": { "128": "icon.png" },
+  "permissions": ["storage", "alarms", "notifications"],
   "host_permissions": [
     "https://equatorialenergia.fs.ocs.oraclecloud.com/*",
     "http://192.168.45.152:8766/*",

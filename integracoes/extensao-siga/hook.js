@@ -6,7 +6,9 @@
   const LIST_REFRESH_MS = 60000;
   let listInFlight = false;
   const MAX_ORIGINAL = 10 * 1024 * 1024;
+  const LIST_KEY = "__sigaPonteLista";
   let lastList = null;     // último pedido da lista: url, método, corpo e cabeçalhos
+  try { lastList = JSON.parse(sessionStorage.getItem(LIST_KEY) || "null"); } catch { lastList = null; }
   let syncObserved = false;
   const sentPhotos = new Set();
   const state = (window.__sigaPonteDebug = { syncs: 0, forms: 0, files: 0, sent: 0, checked: 0, current: null, errors: [] });
@@ -22,7 +24,7 @@
     const timer=setTimeout(()=>{window.removeEventListener("message",listener);reject(new Error("A extensão não confirmou a captura."))},15000);
     window.addEventListener("message",listener);post({...message,requestId});
   });
-  const report = () => post({ __sigaEstado: true, templateReady: syncObserved, listReady: !!lastList, queue: 0,
+  const report = () => post({ __sigaEstado: true, templateReady: syncObserved, listReady: !!lastList, sessionLost: !!state.sessionLost, queue: 0,
     current: state.current, sent: state.sent, checked: state.checked, errors: state.errors.slice(-3) });
   const fail = (text) => { state.errors.push(`${new Date().toLocaleTimeString("pt-BR")} ${String(text).slice(0, 140)}`); if (state.errors.length > 10) state.errors.shift(); };
 
@@ -146,18 +148,29 @@
       this.addEventListener("load", () => { if (this.status === 200) void collectPhotos(this.responseText); });
     }
     if (url.includes("m=Grid") && url.includes("a=get")) {
-      if (!this.__sigaReplay) lastList = { url, method: this.__sigaMethod, body, headers: this.__sigaHeaders };
+      if (!this.__sigaReplay) {
+        lastList = { url, method: this.__sigaMethod, body, headers: this.__sigaHeaders };
+        state.sessionLost = false;
+        // Guarda o pedido da lista para continuar depois de um F5, sem precisar abrir a lista de novo.
+        if (typeof body === "string") try { sessionStorage.setItem(LIST_KEY, JSON.stringify(lastList)); } catch { /* sem espaço */ }
+      }
       this.addEventListener("load", () => { if (this.status === 200) publishList(this.responseText); });
     }
     return send.apply(this, arguments);
   };
 
   setInterval(() => {
-    if (!lastList || document.hidden || listInFlight) return;
+    if (!lastList || listInFlight) return;
     listInFlight=true;
     const request = new XMLHttpRequest();
     request.__sigaReplay = true;
-    request.addEventListener("load", () => { if (request.status === 401 || request.status === 403 || /SESSION_DESTROYED/i.test(request.responseText || "")) lastList = null; });
+    request.addEventListener("load", () => {
+      const text = request.responseText || "";
+      if (request.status === 401 || request.status === 403 || /SESSION_DESTROYED/i.test(text) || !/activitiesRows/.test(text)) {
+        // O SIGA pediu login de novo (ou respondeu outra coisa): para de repetir e avisa a extensão.
+        lastList = null; sessionStorage.removeItem(LIST_KEY); state.sessionLost = true; report();
+      } else if (state.sessionLost) { state.sessionLost = false; report(); }
+    });
     request.open(lastList.method, lastList.url, true);
     for (const [name, value] of lastList.headers) request.setRequestHeader(name, value);
     request.timeout=15000; request.addEventListener("loadend",()=>{listInFlight=false});
