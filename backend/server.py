@@ -1430,7 +1430,7 @@ def day_planning_load(c,team,date):
  return scheduled+extras
 
 # Tipo de serviço da ordem (campo EQUIPE PEP) e letras das equipes que podem executá-lo:
-# RS-OSO-T… = TAT, RS-OSO-V… = Linha Viva, RS-OSO-P… = PV, RS-OSO-O… = Linha Morta. Tipos fora da tabela não restringem.
+# RS-OSO-T… = TAT, RS-OSO-V… = Linha Viva, RS-OSO-P… = PV, RS-OSO-O… = Linha Morta. Tipos fora da tabela exigem revisão manual.
 SERVICE_TYPE_TEAMS={'TT':{'T'},'LV':{'V','P'},'PV':{'V','P'},'PO':{'P'},'LM':{'O'}}
 
 def team_accepts_service(team,service_type):
@@ -1592,8 +1592,9 @@ def map_services(c,start,end,team,user=None):
   sql+=' AND team_code IN (SELECT value FROM json_each(?))'; params.append(json.dumps(user['team_codes']))
  rows=c.execute(sql+' ORDER BY scheduled_date,team_code,sequence_no',params).fetchall()
  sources=latest_service_payloads(c,(row['execution_order'] for row in rows))
- siga={(r['execution_order'],r['activity_date'],r['team_code'].strip().upper()):dict(r) for r in c.execute(
-  'SELECT aid,execution_order,activity_date,status,start_time,end_time,team_code FROM siga_activities WHERE activity_date BETWEEN ? AND ? ORDER BY updated_at,aid',(start,end))}
+ siga={}
+ for r in c.execute('SELECT aid,execution_order,activity_date,status,start_time,end_time,team_code FROM siga_activities WHERE activity_date BETWEEN ? AND ? ORDER BY updated_at DESC,aid DESC',(start,end)):
+  siga.setdefault((r['execution_order'],r['activity_date'],r['team_code'].strip().upper()),[]).append(dict(r))
  photos={}; seen=set()
  for r in c.execute('''SELECT f.aid,f.file_id,f.form_label,f.name,f.size FROM siga_photos f JOIN siga_activities a ON a.aid=f.aid
   WHERE a.activity_date BETWEEN ? AND ? ORDER BY f.form_label DESC,f.file_id''',(start,end)):
@@ -1606,10 +1607,12 @@ def map_services(c,start,end,team,user=None):
   source=sources.get(row['execution_order']) or {}
   lat=parse_coordinate(source.get('LATITUDE DEFEITO'),90); lng=parse_coordinate(source.get('LONGITUDE DEFEITO'),180)
   if lat is None or lng is None: missing+=1; continue
-  activity=siga.get((row['execution_order'],row['scheduled_date'],row['team_code'].strip().upper())) or {}
+  activities=siga.get((row['execution_order'],row['scheduled_date'],row['team_code'].strip().upper()),[])
+  activity=activities[0] if activities else {}
+  activity_photos=[photo for item in activities for photo in photos.get(item['aid'],[])]
   points.append({'id':row['id'],'order':row['execution_order'],'team':row['team_code'],'date':row['scheduled_date'],'status':row['status'] or '',
    'description':source.get('DESCRIÇÃO DA AÇÃO P/ DEF') or '','al':source.get('AL') or '','lat':lat,'lng':lng,
-   'siga_status':activity.get('status') or '','siga_start':activity.get('start_time') or '','siga_end':activity.get('end_time') or '','siga_team':activity.get('team_code') or '','photos':photos.get(activity.get('aid'),[])})
+   'siga_status':activity.get('status') or '','siga_start':activity.get('start_time') or '','siga_end':activity.get('end_time') or '','siga_team':activity.get('team_code') or '','siga_activity_count':len(activities),'photos':activity_photos})
  return {'start':start,'end':end,'points':points,'total':len(rows),'missing':missing,'siga_synced_at':sync['synced_at'] if sync else None}
 
 def siprog_export_key(start,end):

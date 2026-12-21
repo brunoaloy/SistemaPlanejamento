@@ -5,7 +5,7 @@ import {MapPinned,RefreshCw} from 'lucide-react';
 import {br} from './calendarDates';
 import './intelligence.css';
 
-type Point={id:number;order:string;team:string;date:string;status:string;description:string;al:string;lat:number;lng:number;siga_status:string;siga_start:string;siga_end:string;siga_team:string;photos:{id:string;form:string}[]};
+type Point={id:number;order:string;team:string;date:string;status:string;description:string;al:string;lat:number;lng:number;siga_status:string;siga_start:string;siga_end:string;siga_team:string;siga_activity_count?:number;photos:{id:string;form:string}[]};
 type MapData={points:Point[];total:number;missing:number;siga_synced_at:string|null};
 const sigaGroup=(status:string)=>!status?'sem':status==='concluído'?'concluido':['iniciado','deslocamento'].includes(status)?'andamento':status==='pendente'?'pendente':'problema';
 const sigaRing=(status:string)=>status==='concluído'?'#16a34a':['iniciado','deslocamento'].includes(status)?'#f59e0b':['cancelado','não concluído','nao concluido','suspenso'].includes(status)?'#dc2626':'#ffffff';
@@ -71,10 +71,11 @@ export default function MapView({teams}:{teams:string[]}){
   for(const point of visible){
    const html=`<b>${escape(point.order)}</b><br>Equipe: <b>${escape(point.team)}</b><br>Programado para: <b>${br(point.date)}</b>`+
     (point.siga_status?`<br>SIGA: <b>${escape(point.siga_status)}</b>${point.siga_start?' · '+escape(point.siga_start)+(point.siga_end?'–'+escape(point.siga_end):''):''}`:'<br>SIGA: sem atividade sincronizada')+(point.status?`<br>Retorno no sistema: ${escape(point.status)}`:'')+(point.description?`<br><small>${escape(point.description)}${point.al?' · '+escape(point.al):''}</small>`:'');
+   const activityNote=(point.siga_activity_count||0)>1?'<br><small>'+point.siga_activity_count+' atividades SIGA · status mais recente</small>':'';
    const photoCount=point.photos?.length?`<br>📷 ${point.photos.length} foto(s) do SIGA — clique para ver`:'';
    const gallery=point.photos?.length?'<div class="map-photos">'+point.photos.map(photo=>`<a href="/api/siga/photos/${encodeURIComponent(photo.id)}" data-title="Ordem ${escape(point.order)} · ${escape(point.team)}" target="_blank" rel="noopener"><img src="/api/siga/photos/${encodeURIComponent(photo.id)}?mini=1" alt="Foto ${escape(photo.form)}" loading="lazy"><small>${escape(photo.form)}</small></a>`).join('')+'</div>':'';
    const marker=L.circleMarker([point.lat,point.lng],{radius:point.siga_status?8:7,weight:point.siga_status?4:2,color:sigaRing(point.siga_status),fillColor:colors[point.team]||'#475569',fillOpacity:.9})
-    .bindTooltip(html+photoCount).bindPopup(html+gallery,{maxWidth:360}).addTo(layer.current);
+    .bindTooltip(html+activityNote+photoCount).bindPopup(html+activityNote+gallery,{maxWidth:360}).addTo(layer.current);
    if(search.trim()&&visible.length===1)window.setTimeout(()=>marker.openPopup(),300);
   }
   if(fitNext.current&&visible.length)map.current.fitBounds(L.latLngBounds(visible.map(point=>[point.lat,point.lng] as [number,number])),{padding:[30,30],maxZoom:14});

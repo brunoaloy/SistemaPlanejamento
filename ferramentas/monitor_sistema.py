@@ -97,8 +97,20 @@ def operational_snapshot(path):
     with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=4)) as db:
         db.execute("BEGIN")
         counts = {key: db.execute(sql, params).fetchone()[0] for key, sql, params in queries}
+        counts["programacoes_sem_tipo_compativel"] = db.execute("""
+            SELECT COUNT(*) FROM program_services p
+            JOIN services s ON s.id=(SELECT MAX(id) FROM services WHERE execution_order=p.execution_order)
+            WHERE (p.scheduled_date='' OR p.team_code='')
+            AND upper(trim(coalesce(json_extract(s.source_payload,'$."EQUIPE PEP"'),''))) NOT IN ('TT','LM','LV','PV','PO')
+        """).fetchone()[0]
         tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         if {"siga_activities", "siga_photos"} <= tables:
+            counts["siga_concluidas_sem_retorno"] = db.execute("""
+                SELECT COUNT(*) FROM siga_activities a WHERE a.status='concluído'
+                AND EXISTS (SELECT 1 FROM program_services p
+                    WHERE p.execution_order=a.execution_order AND p.team_code=a.team_code
+                    AND p.scheduled_date=a.activity_date AND coalesce(p.status,'')<>'Executado')
+            """).fetchone()[0]
             counts["siga_concluidas_sem_foto"] = db.execute("""
                 SELECT COUNT(*) FROM siga_activities a WHERE a.status='concluído'
                 AND NOT EXISTS (SELECT 1 FROM siga_photos f WHERE f.aid=a.aid)
@@ -119,6 +131,8 @@ def record_operational_snapshot(db, path):
     try:
         counts = operational_snapshot(path)
         checks = {
+            "siga_concluidas_sem_retorno": "Conferir retorno de campo antes de alterar o status operacional.",
+            "programacoes_sem_tipo_compativel": "Revisar o tipo da ordem antes de programar a equipe.",
             "siga_concluidas_sem_foto": "Conferir a captura das fotos na interface do SIGA.",
             "siga_ordens_com_varias_atividades": "Revisar as atividades da mesma ordem, equipe e dia.",
             "siga_fotos_sem_arquivo": "Conferir os arquivos da pasta de fotografias e o backup.",
@@ -145,6 +159,8 @@ def record_operational_snapshot(db, path):
 
 
 AGENT_INDICATORS = {
+    "siga_concluidas_sem_retorno": ("atividades concluídas no SIGA com programação correspondente sem status executado", "revisar o retorno operacional com a equipe"),
+    "programacoes_sem_tipo_compativel": ("registros da fila sem tipo de serviço reconhecido", "revisar o tipo da ordem antes de sugerir equipe"),
     "siga_concluidas_sem_foto": ("atividades concluídas no SIGA sem foto importada", "conferir as fotografias na interface do SIGA"),
     "siga_ordens_com_varias_atividades": ("grupos de atividades SIGA da mesma ordem, equipe e dia", "conferir a correspondência das atividades"),
     "siga_fotos_sem_arquivo": ("fotografias SIGA registradas sem o arquivo local", "conferir o armazenamento e o backup"),
