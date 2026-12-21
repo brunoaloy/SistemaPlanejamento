@@ -328,6 +328,21 @@ class GoogleImportTest(unittest.TestCase):
         self.assertEqual(self.call("/admin/chat","usuario")[0],403)
         self.assertEqual(self.call("/admin/chat","usuario",{"text":"oi"})[0],403)
 
+        # relato novo aparece no chat para alguém assumir
+        self.assertEqual(self.call("/feedback","usuario",{"kind":"problem","title":"Mapa lento","description":"Demora a abrir","module":"Mapa"})[0],201)
+        message=self.call(f"/admin/chat?after={last}","admin-a")[1]["messages"][-1]
+        self.assertEqual((message["user_id"],message["feedback"]["title"],message["feedback"]["assigned_to"]),(0,"Mapa lento",""))
+        self.assertIn("Quem assume?",message["text"])
+        fid=message["feedback_id"]
+        request=Request(f"{self.base_url}/feedback/{fid}",json.dumps({"status":"in_progress","claim":True}).encode(),
+            {"Content-Type":"application/json","Cookie":"sp_session="+self.tokens["admin-a"]},method="PUT")
+        with urlopen(request,timeout=5) as response: self.assertEqual(response.status,200)
+        notice=self.call(f"/admin/chat?after={message['id']}","admin-a")[1]["messages"]
+        self.assertEqual(len(notice),1)
+        self.assertIn("assumiu o relato #"+str(fid),notice[0]["text"])
+        self.assertEqual(notice[0]["feedback"]["status"],"in_progress")
+        self.assertTrue(notice[0]["feedback"]["assigned_to"])
+
     def test_siga_sync_feeds_map(self):
         team=self.app.PRIMARY_TEAMS[0]
         self.preview("map",orders=("6001000001",))

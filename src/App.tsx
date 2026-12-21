@@ -1594,7 +1594,7 @@ setProgramConflict(false);setModalDirty(false);setEditing(p);setOs(p.execution_o
  {section==='Atualizar sistema'&&currentUser.role==='admin'&&<SyncCenter onSynced={async()=>{await refresh();setReportRevision(value=>value+1)}}/>}
  {section==='Pendências'&&<PendingCenter userId={currentUser.id} canViewValues={!currentUser.profile||!!currentUser.can_view_values} teams={teams.map(team=>team.code)} onOpenOrder={openProgramById}/>}
  {section==='Central operacional'&&currentUser.role==='admin'&&<OperationsCenter onOpenOrder={openProgramById}/>}
-{section==='Chat dos admins'&&currentUser.role==='admin'&&<AdminChat/>}
+{section==='Chat dos admins'&&currentUser.role==='admin'&&<AdminChat onOpenReports={()=>setSection('Relatos')}/>}
  {section==='Inteligência operacional'&&profileSectionAllowed(currentUser,section)&&<OperationalIntelligence/>}
  {section==='Planejamento inteligente'&&profileSectionAllowed(currentUser,section)&&<SmartPlanning teams={teams.filter(team=>team.category==='primaria'&&(!currentUser.profile||currentUser.team_codes?.includes(team.code))).map(team=>team.code)} onChanged={()=>void refresh()}/>}
  {section==='Mapa'&&<MapView teams={teams.filter(team=>team.category==='primaria').map(team=>team.code)}/>}

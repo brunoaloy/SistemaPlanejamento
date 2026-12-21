@@ -1748,6 +1748,14 @@ def ensure_siga_tables(c):
 def ensure_admin_chat(c):
  c.execute('''CREATE TABLE IF NOT EXISTS admin_chat(id INTEGER PRIMARY KEY AUTOINCREMENT,user_id INTEGER NOT NULL,
   author TEXT NOT NULL,text TEXT NOT NULL,created_at TEXT NOT NULL)''')
+ if 'feedback_id' not in {r[1] for r in c.execute('PRAGMA table_info(admin_chat)')}:
+  c.execute('ALTER TABLE admin_chat ADD COLUMN feedback_id INTEGER')
+
+def chat_notice(c,text,feedback_id=None):
+ """Mensagem automática do sistema no chat dos administradores (user_id 0)."""
+ ensure_admin_chat(c)
+ c.execute('INSERT INTO admin_chat(user_id,author,text,created_at,feedback_id) VALUES(0,?,?,?,?)',
+  ('Sistema',text[:2000],datetime.datetime.now().isoformat(timespec='seconds'),feedback_id))
 
 SIGA_PHOTO_DIR=DATA_DIR/'fotos_siga'
 SIGA_PHOTO_MAX=10*1024*1024
@@ -2224,8 +2232,14 @@ class Handler(BaseHTTPRequestHandler):
    except ValueError: after=0
    with database() as c:
     ensure_admin_chat(c)
-    rows=c.execute('SELECT * FROM (SELECT id,user_id,author,text,created_at FROM admin_chat WHERE id>? ORDER BY id DESC LIMIT 200) ORDER BY id',(after,)).fetchall()
-    return send(self,200,{'me':self.user['id'],'messages':[dict(r) for r in rows]})
+    rows=c.execute('SELECT * FROM (SELECT id,user_id,author,text,created_at,feedback_id FROM admin_chat WHERE id>? ORDER BY id DESC LIMIT 200) ORDER BY id',(after,)).fetchall()
+    ids=sorted({r['feedback_id'] for r in rows if r['feedback_id']})
+    tickets={r['id']:{'id':r['id'],'title':r['title'],'kind':r['kind'],'status':r['status'],'assigned_to':r['assigned_to'] or ''} for r in
+     c.execute(f"SELECT id,title,kind,status,assigned_to FROM user_feedback WHERE id IN ({','.join('?'*len(ids))})",ids)} if ids else {}
+    since=q.get('since',[''])[0]
+    changed=[dict(r) for r in c.execute("SELECT id,title,kind,status,COALESCE(assigned_to,'') assigned_to FROM user_feedback WHERE updated_at>?",(since,))] if since else []
+    return send(self,200,{'me':self.user['id'],'me_name':self.user['display_name'],'now':datetime.datetime.now(datetime.timezone.utc).isoformat(timespec='seconds'),
+     'messages':[dict(r,feedback=tickets.get(r['feedback_id'])) for r in rows],'tickets':changed})
   if path=='/api/admin/operations':
    if not self._require_admin(): return
    with database() as c: return send(self,200,operational_dashboard(c))
@@ -2863,9 +2877,10 @@ class Handler(BaseHTTPRequestHandler):
      or not 1<=len(description.strip())<=4000 or not isinstance(module,str) or len(module)>80):
      return send(self,400,{'error':'Confira o tipo, o título e a descrição do relato.'})
     with database() as c:
-     c.execute('INSERT INTO user_feedback(author,module,kind,title,description,created_at,author_user_id) VALUES(?,?,?,?,?,?,?)',
+     fid=c.execute('INSERT INTO user_feedback(author,module,kind,title,description,created_at,author_user_id) VALUES(?,?,?,?,?,?,?)',
       (self.user['display_name'],module.strip(),kind,title.strip(),description.strip(),
-       datetime.datetime.now(datetime.timezone.utc).isoformat(timespec='seconds'),self.user['id']))
+       datetime.datetime.now(datetime.timezone.utc).isoformat(timespec='seconds'),self.user['id'])).lastrowid
+     chat_notice(c,f"Novo relato #{fid} ({'problema' if kind=='problem' else 'melhoria'}{' · '+module.strip() if module.strip() else ''}) de {self.user['display_name']}: {title.strip()}. Quem assume?",fid)
     return send(self,201,{'ok':True})
 
    if path in ('/api/services/exclude','/api/services/restore') and not self._require_admin(): return
@@ -3536,8 +3551,13 @@ class Handler(BaseHTTPRequestHandler):
    if (resolution is not None and (not isinstance(resolution,str) or len(resolution)>4000)) or type(claim) is not bool:
     return send(self,400,{'error':'Informe uma resposta válida.'})
    with database() as c:
+    before=c.execute('SELECT status,assigned_to,title FROM user_feedback WHERE id=?',(int(feedback[1]),)).fetchone()
     updated=c.execute("UPDATE user_feedback SET status=?,assigned_to=CASE WHEN ? THEN ? ELSE assigned_to END,resolution=COALESCE(?,resolution),updated_at=? WHERE id=?",
      (status,claim,self.user['display_name'],resolution,datetime.datetime.now(datetime.timezone.utc).isoformat(timespec='seconds'),int(feedback[1]))).rowcount
+    if updated and before:
+     fid=int(feedback[1]); who=self.user['display_name']; label={'open':'aberto','in_progress':'em andamento','resolved':'resolvido'}[status]
+     if claim and before['assigned_to']!=who: chat_notice(c,f"{who} assumiu o relato #{fid}: {before['title']}",fid)
+     elif before['status']!=status: chat_notice(c,f"{who} marcou o relato #{fid} como {label}: {before['title']}",fid)
    return send(self,200,{'ok':True}) if updated else send(self,404,{'error':'Relato não encontrado.'})
   em=re.match(r'^/api/extra-demands/(\d+)$',urlparse(self.path).path)
   if em:
