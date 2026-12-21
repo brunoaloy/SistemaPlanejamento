@@ -224,6 +224,21 @@ class GoogleImportTest(unittest.TestCase):
         self.assertEqual((data["points"][0]["siga_status"],data["points"][0]["siga_end"]),("concluído","09:02"))
         self.assertIsNotNone(data["siga_synced_at"])
 
+        import base64
+        jpeg=b"\xff\xd8\xff\xe0teste\xff\xd9"
+        photo={"aid":"70359974","file_id":"179494717168","form":"formFotoFinalMAN","name":"foto.jpg","image":base64.b64encode(jpeg).decode()}
+        headers={"Content-Type":"application/json","X-Integracao-Chave":self.app.siga_key()}
+        for expected in (True,False):
+            with urlopen(Request(url+"/photos",json.dumps(photo).encode(),headers),timeout=5) as response:
+                self.assertEqual(json.load(response)["saved"],expected)
+        with self.assertRaises(HTTPError) as bad:
+            urlopen(Request(url+"/photos",json.dumps(dict(photo,file_id="2",image=base64.b64encode(b"nao").decode())).encode(),headers),timeout=5)
+        self.assertEqual(bad.exception.code,400)
+        point=self.call("/map/services?start=2026-12-21&end=2026-12-21","admin-a")[1]["points"][0]
+        self.assertEqual(point["photos"],[{"id":"179494717168","form":"Final"}])
+        with urlopen(Request(self.base_url+"/siga/photos/179494717168",headers={"Cookie":"sp_session="+self.tokens["usuario"]}),timeout=5) as response:
+            self.assertEqual(response.read(),jpeg)
+
     def test_concurrent_retry_and_persisted_receipt(self):
         self.preview("current")
         barrier = Barrier(2)

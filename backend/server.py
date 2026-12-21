@@ -12,7 +12,7 @@ from io import BytesIO
 import gzip
 from xml.sax.saxutils import escape
 from zipfile import ZipFile, ZIP_DEFLATED
-import sqlite3, json, datetime, re, sys, time, unicodedata, uuid
+import sqlite3, json, datetime, re, sys, time, unicodedata, uuid, base64
 
 BASE=Path(__file__).resolve().parent
 DATA_DIR=BASE.parent/'dados'; DATA_DIR.mkdir(exist_ok=True)
@@ -1457,6 +1457,24 @@ def ensure_siga_tables(c):
   lat REAL,lng REAL,updated_at TEXT NOT NULL)''')
  c.execute('CREATE INDEX IF NOT EXISTS idx_siga_order_date ON siga_activities(execution_order,activity_date)')
  c.execute('CREATE TABLE IF NOT EXISTS siga_sync(id INTEGER PRIMARY KEY CHECK(id=1),synced_at TEXT NOT NULL,received INTEGER NOT NULL)')
+ c.execute('''CREATE TABLE IF NOT EXISTS siga_photos(file_id TEXT PRIMARY KEY,aid TEXT NOT NULL,form_label TEXT NOT NULL DEFAULT '',
+  name TEXT NOT NULL DEFAULT '',size INTEGER NOT NULL,created_at TEXT NOT NULL)''')
+ c.execute('CREATE INDEX IF NOT EXISTS idx_siga_photos_aid ON siga_photos(aid)')
+
+SIGA_PHOTO_DIR=DATA_DIR/'fotos_siga'
+
+def save_siga_photo(c,p):
+ aid=str(p.get('aid') or '').strip(); file_id=str(p.get('file_id') or '').strip()
+ if not re.fullmatch(r'\d{1,15}',aid) or not re.fullmatch(r'\d{1,20}',file_id): raise InvalidRequest('Foto inválida.')
+ if c.execute('SELECT 1 FROM siga_photos WHERE file_id=?',(file_id,)).fetchone(): return False
+ try: image=base64.b64decode(str(p.get('image') or ''),validate=True)
+ except ValueError: raise InvalidRequest('Imagem inválida.') from None
+ if not image.startswith(b'\xff\xd8') or len(image)>1500000: raise InvalidRequest('A foto deve ser JPEG de até 1,5 MB.')
+ SIGA_PHOTO_DIR.mkdir(exist_ok=True)
+ (SIGA_PHOTO_DIR/f'{file_id}.jpg').write_bytes(image)
+ c.execute('INSERT INTO siga_photos(file_id,aid,form_label,name,size,created_at) VALUES(?,?,?,?,?,?)',
+  (file_id,aid,str(p.get('form') or '')[:60],str(p.get('name') or '')[:120],len(image),datetime.datetime.now().isoformat(timespec='seconds')))
+ return True
 
 def save_siga_activities(c,items):
  if not isinstance(items,list) or len(items)>3000: raise InvalidRequest('Lista de atividades inválida.')
@@ -1485,7 +1503,11 @@ def map_services(c,start,end,team):
  rows=c.execute(sql+' ORDER BY scheduled_date,team_code,sequence_no',params).fetchall()
  sources=latest_service_payloads(c,(row['execution_order'] for row in rows))
  siga={(r['execution_order'],r['activity_date']):dict(r) for r in c.execute(
-  'SELECT execution_order,activity_date,status,start_time,end_time,team_code FROM siga_activities WHERE activity_date BETWEEN ? AND ? ORDER BY updated_at',(start,end))}
+  'SELECT aid,execution_order,activity_date,status,start_time,end_time,team_code FROM siga_activities WHERE activity_date BETWEEN ? AND ? ORDER BY updated_at',(start,end))}
+ photos={}
+ for r in c.execute('''SELECT f.aid,f.file_id,f.form_label FROM siga_photos f JOIN siga_activities a ON a.aid=f.aid
+  WHERE a.activity_date BETWEEN ? AND ? ORDER BY f.form_label DESC,f.file_id''',(start,end)):
+  photos.setdefault(r['aid'],[]).append({'id':r['file_id'],'form':'Inicial' if 'Inicial' in r['form_label'] else 'Final' if 'Final' in r['form_label'] else ''})
  sync=c.execute('SELECT synced_at FROM siga_sync WHERE id=1').fetchone()
  points=[]; missing=0
  for row in rows:
@@ -1495,7 +1517,7 @@ def map_services(c,start,end,team):
   activity=siga.get((row['execution_order'],row['scheduled_date'])) or {}
   points.append({'id':row['id'],'order':row['execution_order'],'team':row['team_code'],'date':row['scheduled_date'],'status':row['status'] or '',
    'description':source.get('DESCRIÇÃO DA AÇÃO P/ DEF') or '','al':source.get('AL') or '','lat':lat,'lng':lng,
-   'siga_status':activity.get('status') or '','siga_start':activity.get('start_time') or '','siga_end':activity.get('end_time') or '','siga_team':activity.get('team_code') or ''})
+   'siga_status':activity.get('status') or '','siga_start':activity.get('start_time') or '','siga_end':activity.get('end_time') or '','siga_team':activity.get('team_code') or '','photos':photos.get(activity.get('aid'),[])})
  return {'start':start,'end':end,'points':points,'total':len(rows),'missing':missing,'siga_synced_at':sync['synced_at'] if sync else None}
 
 def siprog_export_key(start,end):
@@ -1762,7 +1784,7 @@ class Handler(BaseHTTPRequestHandler):
    allowed=(path in PROFILE_READ or (profile in ('planner','supervisor') and 'planning' in self.user['write_modules'] and path=='/api/planning/suggestions') or (self.user['can_view_values'] and path in PROFILE_FINANCE_READ)
     or (profile=='supervisor' and path in PROFILE_SUPERVISOR_READ)
     or (profile=='supervisor' and self.user['can_export'] and self.user['can_view_values'] and path=='/api/services/export')
-    or bool(re.fullmatch(r'/api/program-services/[0-9]+',path)))
+    or bool(re.fullmatch(r'/api/program-services/[0-9]+',path)) or bool(re.fullmatch(r'/api/siga/photos/[0-9]+',path)))
   elif method=='POST':
    allowed=(path in ('/api/feedback','/api/auth/change-password','/api/program-services/selection')
     or (profile in ('planner','supervisor') and path in PROFILE_PLANNING_WRITE)
@@ -1822,6 +1844,16 @@ class Handler(BaseHTTPRequestHandler):
   if path=='/api/admin/agent':
    if not self._require_admin(): return
    return send(self,200,agent_status())
+  if re.fullmatch(r'/api/siga/photos/[0-9]+',path):
+   photo=SIGA_PHOTO_DIR/(path.rsplit('/',1)[1]+'.jpg')
+   if not photo.is_file(): return send(self,404,{'error':'Foto não encontrada.'})
+   image=photo.read_bytes()
+   self.send_response(200)
+   self.send_header('Content-Type','image/jpeg')
+   self.send_header('Content-Length',str(len(image)))
+   self.send_header('Cache-Control','private, max-age=86400')
+   self.end_headers()
+   self.wfile.write(image); return
   if path=='/api/map/services':
    try:
     start=datetime.date.fromisoformat(q.get('start',[''])[0]).isoformat()
@@ -2326,13 +2358,14 @@ class Handler(BaseHTTPRequestHandler):
 
  def do_POST(self):
   path=urlparse(self.path).path
-  if path=='/api/integrations/siga':
+  if path in ('/api/integrations/siga','/api/integrations/siga/photos'):
    if not hmac.compare_digest(self.headers.get('X-Integracao-Chave',''),siga_key()):
     return send(self,401,{'error':'Chave de integração inválida.'})
    try:
     p=self._json()
     with database() as c:
      c.execute('BEGIN IMMEDIATE')
+     if path.endswith('/photos'): return send(self,200,{'ok':True,'saved':save_siga_photo(c,p)})
      return send(self,200,{'ok':True,'saved':save_siga_activities(c,p.get('activities'))})
    except InvalidRequest as error: return send(self,400,{'error':str(error)})
    except Exception: return self._internal_error()
