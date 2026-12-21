@@ -136,6 +136,34 @@ class GoogleImportTest(unittest.TestCase):
         self.assertEqual(self.call("/feedback/mine","admin-a")[1]["items"],[])
         self.assertEqual(self.call("/feedback","usuario")[0],403)
 
+    def test_supervisor_view_and_safe_unscheduling(self):
+        user_id=self.user_ids["usuario"]
+        profile=f"/admin/users/{user_id}/role"
+        team,other=self.app.PRIMARY_TEAMS[:2]
+        self.assertEqual(self.call(profile,"admin-a",{"role":"supervisor","team_codes":[team]})[0],200)
+        for path in ("/services","/services/schema","/elisandro/changes","/service-prices"):
+            status,_=self.call(path,"usuario")
+            # Some operational queries require additional parameters.
+            self.assertNotIn(status,(401,403))
+        self.assertEqual(self.call("/admin/users","usuario")[0],403)
+        self.preview("safe",orders=("501","502"))
+        self.assertEqual(self.commit("safe")[0],200)
+        with closing(self.app.connect()) as db,db:
+            ids=[]
+            for order,team_code in (("501",team),("502",other)):
+                ids.append(db.execute("INSERT INTO program_services(execution_order,team_code,scheduled_date,created_at,updated_at) VALUES(?,?,?,?,?)",(order,team_code,"2026-12-22","2026-12-20","2026-12-20")).lastrowid)
+            revision=db.execute("SELECT revision FROM program_services WHERE id=?",(ids[0],)).fetchone()[0]
+        self.assertEqual(self.call("/program-services/unschedule","usuario",{"id":ids[0],"revision":revision})[0],200)
+        request=Request(self.base_url+f"/program-services/{ids[1]}",headers={"Cookie":"sp_session="+self.tokens["usuario"]},method="DELETE")
+        with self.assertRaises(HTTPError) as error:
+            urlopen(request,timeout=5)
+        self.assertEqual(error.exception.code,403)
+        with closing(self.app.connect()) as db:
+            row=db.execute("SELECT team_code,scheduled_date FROM program_services WHERE id=?",(ids[0],)).fetchone()
+            self.assertEqual(tuple(row),("",""))
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM services WHERE execution_order='501'").fetchone()[0],1)
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM schedule_history WHERE program_service_id=? AND change_type='Desprogramação'",(ids[0],)).fetchone()[0],1)
+
     def test_concurrent_retry_and_persisted_receipt(self):
         self.preview("current")
         barrier = Barrier(2)

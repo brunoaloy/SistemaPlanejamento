@@ -100,3 +100,9 @@
 .feedback-item-heading > div { flex: 1 1 12rem; min-width: 0; }
 .feedback-item h2 { margin-block: .2rem; font-size: 1rem; overflow-wrap: anywhere; }
 .feedback-item p { margin-bottom: 0; line-height: 1.55; }
+.feedback-list-tools { display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; }
+.feedback-pending-count { display:inline-flex; align-items:center; gap:7px; border-radius:8px; padding:7px 11px; background:var(--info-bg); color:var(--info-text); font-size:12px; }
+.feedback-pending-count b { font-size:16px; }
+.feedback-item[data-status="open"] { border-inline-start:3px solid var(--warning-text); }
+.feedback-item[data-status="in_progress"] { border-inline-start:3px solid var(--accent-text); }
+.feedback-item[data-status="resolved"] { border-inline-start:3px solid var(--positive-text); }

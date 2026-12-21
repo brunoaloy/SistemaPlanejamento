@@ -93,7 +93,7 @@ export function FeedbackButton({module}: {module:string}) {
   </>;
 }
 
-export function FeedbackAdmin() {
+export function FeedbackAdmin({pendingCount,onChanged}:{pendingCount:number;onChanged:()=>void}) {
   const [items,setItems] = useState<Feedback[]>([]);
   const [next,setNext] = useState<number|null>(null);
   const [error,setError] = useState('');
@@ -120,6 +120,7 @@ export function FeedbackAdmin() {
     setError('');
     try {
       await request('/api/feedback/'+id,'PUT',{status,...details});
+      onChanged();
       await load();
     } catch (error) {
       setError((error as Error).message);
@@ -129,11 +130,11 @@ export function FeedbackAdmin() {
   }
 
   return <section className="panel feedback-list">
-    <div className="feedback-list-tools"><button type="button" onClick={()=>void load()} disabled={loading||saving!==null}><RefreshCw size={15} aria-hidden="true"/> Atualizar relatos</button></div>
+    <div className="feedback-list-tools"><div className="feedback-pending-count" role="status"><b>{pendingCount}</b> {pendingCount===1?'relato pendente':'relatos pendentes'}</div><button type="button" onClick={()=>void load()} disabled={loading||saving!==null}><RefreshCw size={15} aria-hidden="true"/> Atualizar relatos</button></div>
     {error&&<p role="alert">{error}</p>}
     {loading&&<p role="status">Carregando relatos…</p>}
     {!loading&&!error&&!items.length&&<p>Nenhum relato recebido.</p>}
-    {items.map(item=><article key={item.id} className="feedback-item">
+    {items.map(item=><article key={item.id} className="feedback-item" data-status={item.status}>
       <div className="feedback-item-heading">
         <div><small className="feedback-meta">{item.kind==='problem'?'Problema':'Sugestão de melhoria'} · Nº {item.id}</small><h2>{item.title}</h2></div>
         <label>Status<select value={item.status} disabled={saving!==null||loading}

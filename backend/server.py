@@ -112,12 +112,13 @@ PROFILE_READ={
  '/api/program-services/bulk-preview','/api/extra-demands','/api/extra-demands/cities',
  '/api/emergency-calendar','/api/services/return-history'
 }
+PROFILE_SUPERVISOR_READ={'/api/services','/api/services/schema','/api/services/filter-options','/api/services/data','/api/elisandro','/api/elisandro/changes','/api/bulk-change-audit'}
 PROFILE_FINANCE_READ={'/api/service-prices','/api/reports/daily','/api/reports/weekly',
  '/api/overview','/api/measurement/production','/api/measurement/budget'}
 PROFILE_PLANNING_WRITE={
  '/api/program-services','/api/program-services/bulk','/api/program-services/change-dates',
  '/api/program-services/schedule-pending','/api/program-services/unschedule','/api/calendar/reorder','/api/unavailabilities',
- '/api/extra-demands','/api/extra-demands/cities'
+ '/api/extra-demands','/api/extra-demands/cities','/api/extra-demands/bulk'
 }
 
 def auth_attempt(key,limit):
@@ -1201,7 +1202,7 @@ def build_google_preview(c, rows):
 def redact_profile_values(value):
  if isinstance(value,dict):
   return {key:redact_profile_values(item) for key,item in value.items()
-   if key not in ('service_price','daily_goals','goal_workdays')}
+   if key not in ('service_price','_valor_servico','daily_goals','goal_workdays','price_cents_by_team','executed_by_team')}
  if isinstance(value,list): return [redact_profile_values(item) for item in value]
  return value
 
@@ -1633,13 +1634,18 @@ class Handler(BaseHTTPRequestHandler):
   allowed=False
   if method=='GET':
    allowed=(path in PROFILE_READ or (self.user['can_view_values'] and path in PROFILE_FINANCE_READ)
+    or (profile=='supervisor' and path in PROFILE_SUPERVISOR_READ)
+    or (profile=='supervisor' and self.user['can_export'] and self.user['can_view_values'] and path=='/api/services/export')
     or bool(re.fullmatch(r'/api/program-services/[0-9]+',path)))
   elif method=='POST':
    allowed=(path in ('/api/feedback','/api/auth/change-password','/api/program-services/selection')
     or (profile in ('planner','supervisor') and path in PROFILE_PLANNING_WRITE)
-    or (profile=='supervisor' and path in ('/api/services/return','/api/services/return-bulk')))
+    or (profile=='supervisor' and path in ('/api/services/return','/api/services/return-bulk'))
+    or (profile=='supervisor' and self.user['can_export'] and path=='/api/elisandro/export'))
   elif method=='PUT':
    allowed=profile in ('planner','supervisor') and bool(re.fullmatch(r'/api/(program-services|extra-demands)/[0-9]+',path))
+  elif method=='DELETE':
+   allowed=profile in ('planner','supervisor') and bool(re.fullmatch(r'/api/program-services/[0-9]+',path))
   if allowed and method in ('POST','PUT','DELETE'):
    module=None
    if path in ('/api/services/return','/api/services/return-bulk'): module='returns'
@@ -2488,6 +2494,9 @@ class Handler(BaseHTTPRequestHandler):
       if not old:
        c.rollback()
        return send(self,404,{'error':'Uma demanda da seleção foi excluída. Atualize a lista e tente novamente.'})
+      if not self._teams_allowed(old['team_code'],changes.get('team_code',old['team_code'])):
+       c.rollback()
+       return
       changes={field:value for field,value in changes.items() if value!=old[field]}
       if not changes:
        continue
@@ -2720,20 +2729,7 @@ class Handler(BaseHTTPRequestHandler):
     sid=p.get('id'); revision=p.get('revision')
     if type(sid) is not int or type(revision) is not int:
      return send(self,400,{'error':'Informe a programação e sua revisão.'})
-    with database() as c:
-     c.execute('BEGIN IMMEDIATE')
-     old=c.execute('SELECT * FROM program_services WHERE id=?',(sid,)).fetchone()
-     if not old: return send(self,404,{'error':'Programação não encontrada.'})
-     if not self._teams_allowed(old['team_code']): return
-     if old['revision']!=revision: return send(self,409,{'error':'A programação mudou. Atualize a tela.'})
-     if old['status'] or c.execute('SELECT 1 FROM service_return_history WHERE program_service_id=? LIMIT 1',(sid,)).fetchone():
-      return send(self,409,{'error':'Programação com retorno registrado. Utilize a reprogramação ou solicite revisão administrativa.'})
-     if not old['scheduled_date'] and not old['team_code']: return send(self,409,{'error':'A ordem já está na fila a programar.'})
-     actor=require_operator(c)
-     add_history(c,sid,old['team_code'],old['scheduled_date'],old['status'],'',actor,'Desprogramação')
-     c.execute("UPDATE program_services SET scheduled_date='',team_code='',sequence_no=0,support_teams='',updated_at=? WHERE id=?",(datetime.datetime.now().isoformat(timespec='seconds'),sid))
-     refresh_current_return(c,old['execution_order'])
-    return send(self,200,{'ok':True})
+    return self._unschedule_program(sid,revision)
    if path=='/api/program-services/change-dates':
     revisions,date=programming_batch(p)
     with database() as c:
@@ -2933,6 +2929,21 @@ class Handler(BaseHTTPRequestHandler):
   except InvalidRequest as e: return send(self,400,{'error':str(e)})
   except Exception: return self._internal_error()
 
+ def _unschedule_program(self,sid,revision=None):
+  with database() as c:
+   c.execute('BEGIN IMMEDIATE')
+   old=c.execute('SELECT * FROM program_services WHERE id=?',(sid,)).fetchone()
+   if not old: return send(self,404,{'error':'Programação não encontrada.'})
+   if not self._teams_allowed(old['team_code']): return
+   if revision is not None and old['revision']!=revision: return send(self,409,{'error':'A programação mudou. Atualize a tela.'})
+   if old['status'] or c.execute('SELECT 1 FROM service_return_history WHERE program_service_id=? LIMIT 1',(sid,)).fetchone():
+    return send(self,409,{'error':'Programação com retorno registrado. Utilize a reprogramação ou solicite revisão administrativa.'})
+   if not old['scheduled_date'] and not old['team_code']: return send(self,409,{'error':'A ordem já está na fila a programar.'})
+   actor=require_operator(c)
+   add_history(c,sid,old['team_code'],old['scheduled_date'],old['status'],'',actor,'Desprogramação')
+   c.execute("UPDATE program_services SET scheduled_date='',team_code='',sequence_no=0,support_teams='',updated_at=? WHERE id=?",(datetime.datetime.now().isoformat(timespec='seconds'),sid))
+   refresh_current_return(c,old['execution_order'])
+  return send(self,200,{'ok':True})
  def do_DELETE(self):
   if not self._valid_origin(): return
   if not self._authorize() or not self._profile_access('DELETE',urlparse(self.path).path): return
@@ -2980,19 +2991,9 @@ class Handler(BaseHTTPRequestHandler):
      if not cur.rowcount: return send(self,404,{'error':'Indisponibilidade não encontrada ou já excluída.'})
     return send(self,200,{'ok':True,'group_id':group_id,'deleted_by':actor})
    except Exception: return self._internal_error()
-  m=re.match(r'^/api/program-services/(\d+)$',urlparse(self.path).path)
+  m=re.fullmatch(r'/api/program-services/(\d+)',urlparse(self.path).path)
   if not m: return send(self,404,{'error':'Rota não encontrada.'})
-  try:
-   sid=int(m.group(1))
-   with database() as c:
-    actor=require_operator(c)
-    row=c.execute('SELECT id,execution_order FROM program_services WHERE id=?',(sid,)).fetchone()
-    if not row: return send(self,404,{'error':'Cadastro não encontrado ou já excluído.'})
-    # Exclusão definitiva do cadastro e do histórico exclusivo daquela programação.
-    c.execute('DELETE FROM schedule_history WHERE program_service_id=?',(sid,))
-    c.execute('DELETE FROM program_services WHERE id=?',(sid,))
-    refresh_current_return(c,row['execution_order'])
-    return send(self,200,{'ok':True,'id':sid,'execution_order':row['execution_order'],'deleted_by':actor})
+  try: return self._unschedule_program(int(m.group(1)))
   except Exception: return self._internal_error()
  def log_request(self,code='-',size='-'):
   LOGGER.info('%s %s %s',self.command,urlparse(self.path).path,code)
