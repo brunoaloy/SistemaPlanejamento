@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Ponte SIGA → Sistema de Planejamento",
-  "version": "1.4.0",
+  "version": "1.4.1",
   "description": "Envia ao Sistema de Planejamento o status das atividades que o Console Alocação do SIGA já carregou no navegador.",
   "permissions": ["storage", "alarms"],
   "host_permissions": [

@@ -22,8 +22,6 @@ async function render() {
   $("concluded").textContent = server.recent_concluded ?? "—";
   $("missing").textContent = server.recent_missing_photos ?? "—";
   $("divergence").textContent = server.recent_divergences ?? "—";
-  $("autoret").textContent = server.auto_return_enabled === undefined ? "—" : server.auto_return_enabled ? "ligado" + (server.last_auto_return_at ? " · último às " + hora(server.last_auto_return_at) : "") : "desligado no sistema";
-  $("autocount").textContent = server.auto_returns === undefined ? "—" : `${server.auto_returns} / ${server.auto_return_reviews}`;
   const buscaAtiva = sigaAberto; // captura ao abrir a atividade no SIGA
   ponto("p-busca", buscaAtiva ? "ok" : "aviso");
   $("busca").textContent = buscaAtiva ? "ao abrir a atividade" : "aguardando o SIGA";

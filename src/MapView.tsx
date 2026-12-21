@@ -23,17 +23,6 @@ export default function MapView({teams}:{teams:string[]}){
  const [team,setTeam]=useState('');
  const [sigaFilter,setSigaFilter]=useState('');
  const [viewer,setViewer]=useState<{photos:string[];index:number;title:string}|null>(null);
- const [autoReturn,setAutoReturn]=useState<{auto_return_enabled:boolean;auto_returns:number;auto_return_reviews:number;last_auto_return_at:string|null}|null>(null);
- const loadAutoReturn=()=>fetch('/api/admin/siga/status').then(response=>response.ok?response.json():null).then(setAutoReturn).catch(()=>setAutoReturn(null));
- useEffect(()=>{void loadAutoReturn()},[]);
- async function toggleAutoReturn(){
-  if(!autoReturn)return;
-  const enabled=!autoReturn.auto_return_enabled;
-  if(!enabled||window.confirm('Ligar o retorno automático? Quando o SIGA marcar uma atividade como concluída, o sistema lança "Executado" na programação que tiver a mesma ordem, equipe e data, se ela ainda não tiver retorno.')){
-   const response=await fetch('/api/admin/siga/automatic-return',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({enabled})});
-   if(response.ok)void loadAutoReturn();
-  }
- }
  useEffect(()=>{if(!viewer)return;const close=(event:KeyboardEvent)=>{if(event.key==='Escape')setViewer(null)};window.addEventListener('keydown',close);return ()=>window.removeEventListener('keydown',close)},[viewer]);
  const [data,setData]=useState<MapData|null>(null);
  const [error,setError]=useState('');
@@ -105,7 +94,6 @@ export default function MapView({teams}:{teams:string[]}){
     <button className="primary" disabled={loading||!range.start} onClick={()=>void load()}><RefreshCw size={15}/> {loading?'Carregando…':'Atualizar mapa'}</button>
    </div>
    {error&&<p role="alert" className="warning">{error}</p>}
-   {autoReturn&&<div className="map-summary"><b>Retorno automático do SIGA: {autoReturn.auto_return_enabled?'ligado':'desligado'}</b><span>{autoReturn.auto_returns} lançado(s) sozinho(s){autoReturn.last_auto_return_at?' · último em '+new Date(autoReturn.last_auto_return_at).toLocaleString('pt-BR'):''}</span><span>{autoReturn.auto_return_reviews} para conferir manualmente</span><button type="button" className="secondary" onClick={()=>void toggleAutoReturn()}>{autoReturn.auto_return_enabled?'Desligar':'Ligar'}</button></div>}
    {data&&search.trim()&&!data.points.some(matches)&&<p role="status" className="warning">Nenhuma ordem com "{search.trim()}" programada em {br(range.start)}{sigaFilter||onlyPhotos?' com os filtros escolhidos':''}. Confira a data.</p>}
    {data&&<div className="map-summary"><b>{sigaFilter||onlyPhotos||search.trim()?data.points.filter(matches).length+' de ':''}{data.points.length} serviço(s) no mapa</b>{data.missing?<span>{data.missing} sem coordenadas</span>:null}<span>{data.points.filter(point=>point.photos?.length).length} com fotos do SIGA</span><span>{data.points.filter(divergent).length} divergências de retorno</span><span>SIGA: {data.siga_synced_at?'sincronizado às '+new Date(data.siga_synced_at).toLocaleTimeString('pt-BR'):'ainda não sincronizado'} · atualiza a cada 1 minuto</span></div>}
    <div className="map-legend"><b>Status no SIGA</b><span><i style={{background:'#fff',border:'3px solid #16a34a'}}/>Concluído</span><span><i style={{background:'#fff',border:'3px solid #f59e0b'}}/>Iniciado ou em deslocamento</span><span><i style={{background:'#fff',border:'3px solid #dc2626'}}/>Cancelado ou não concluído</span><span><i style={{background:'#fff',border:'1px solid #94a3b8'}}/>Pendente ou sem dado</span></div>

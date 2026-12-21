@@ -300,31 +300,23 @@ class GoogleImportTest(unittest.TestCase):
             self.assertEqual(self.call("/works/program",user,{})[0],404)
         self.assertEqual(self.call("/teams","usuario")[0],200)
 
-    def test_siga_completion_becomes_automatic_return(self):
-        team=self.app.PRIMARY_TEAMS[0]; day=datetime.now().date().isoformat()
-        self.preview("auto",orders=("6001000002","6001000003"))
+    def test_siga_completion_does_not_change_programming(self):
+        team=self.app.PRIMARY_TEAMS[0]; day=(datetime.now()-timedelta(days=1)).date().isoformat()
+        self.preview("auto",orders=("6001000002",))
         self.assertEqual(self.commit("auto")[0],200)
         with closing(self.app.connect()) as db,db:
-            for order in ("6001000002","6001000003"):
-                db.execute("INSERT INTO program_services(execution_order,team_code,scheduled_date,created_at,updated_at) VALUES(?,?,?,?,?)",(order,team,day,day,day))
+            db.execute("INSERT INTO program_services(execution_order,team_code,scheduled_date,created_at,updated_at) VALUES(?,?,?,?,?)",("6001000002",team,day,day,day))
+        body={"activities":[{"aid":"901","order":"6001000002","order_verified":True,"team":team,"date":day,"status":"concluído"}],
+              "captured_at":datetime.now(timezone.utc).isoformat(timespec="milliseconds"),"auto_return":True}
         headers={"Content-Type":"application/json","X-Integracao-Chave":self.app.siga_key()}
-        def send(activities,auto=True):
-            body={"activities":activities,"captured_at":datetime.now(timezone.utc).isoformat(timespec="milliseconds"),"auto_return":auto}
-            with urlopen(Request(self.base_url+"/integrations/siga",json.dumps(body).encode(),headers),timeout=5) as response:
-                return json.load(response)["returns"]
-        done={"aid":"901","order":"6001000002","order_verified":True,"team":team,"date":day,"status":"concluído","start":"08:00","end":"09:00"}
-        guess=dict(done,aid="902",order="6001000003",order_verified=False)
-        self.assertEqual(send([dict(done,status="iniciado")]),{"applied":0,"review":0})
-        self.assertEqual(send([done,guess]),{"applied":1,"review":1})
-        self.assertEqual(send([done]),{"applied":0,"review":0})  # não lança duas vezes
+        with urlopen(Request(self.base_url+"/integrations/siga",json.dumps(body).encode(),headers),timeout=5) as response:
+            self.assertEqual(json.load(response)["saved"],1)
         with closing(self.app.connect()) as db:
-            rows=dict(db.execute("SELECT execution_order,status FROM program_services WHERE scheduled_date=?",(day,)).fetchall())
+            status=db.execute("SELECT status FROM program_services WHERE execution_order='6001000002'").fetchone()[0]
             history=db.execute("SELECT COUNT(*) FROM service_return_history WHERE execution_order='6001000002'").fetchone()[0]
-        self.assertEqual((rows["6001000002"],rows["6001000003"] or "",history),("Executado","",1))
-        self.assertEqual(self.call("/admin/siga/automatic-return","admin-a",{"enabled":False})[0],200)
-        self.assertEqual(send([dict(guess,aid="903",order_verified=True)]),{"applied":0,"review":0})
-        self.assertFalse(self.call("/admin/siga/status","admin-a")[1]["auto_return_enabled"])
-
+        self.assertEqual((status or "",history),("",0))
+        with closing(self.app.connect()) as db:
+            self.assertEqual(db.execute("SELECT status FROM siga_activities WHERE aid='901'").fetchone()[0],"concluído")
     def test_siga_sync_feeds_map(self):
         team=self.app.PRIMARY_TEAMS[0]
         self.preview("map",orders=("6001000001",))
