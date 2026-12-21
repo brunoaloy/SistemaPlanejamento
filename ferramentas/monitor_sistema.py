@@ -9,7 +9,7 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
-from urllib.request import urlopen
+from urllib.request import ProxyHandler, build_opener, urlopen
 
 
 DEFAULT_DB = Path(__file__).resolve().parents[1] / "dados" / "monitor.db"
@@ -17,7 +17,9 @@ DEFAULT_DB = Path(__file__).resolve().parents[1] / "dados" / "monitor.db"
 
 def probe(url):
     try:
-        with urlopen(url, timeout=5) as response:
+        target = urlsplit(url)
+        opener = build_opener(ProxyHandler({})).open if target.hostname in ('localhost', '127.0.0.1', '::1') else urlopen
+        with opener(url, timeout=5) as response:
             data = json.loads(response.read(4096))
         if isinstance(data, dict) and data.get("ok") is True:
             return "disponivel", "API respondeu normalmente."
