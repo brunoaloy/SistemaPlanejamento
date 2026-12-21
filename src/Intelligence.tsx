@@ -79,7 +79,7 @@ export function OperationalIntelligence(){
 
 type Suggestion={id:number;revision:number;order:string;description:string;al:string;service_type:string};
 type Group={team:string;load:number;capacity:number;unavailable:boolean;items:Suggestion[]};
-type Preview={date:string;limit:number;groups:Group[];candidates:number;skipped:number;incompatible:number};
+type Preview={date:string;limit:number;groups:Group[];candidates:number;skipped:number;incompatible:number;no_room:number};
 export function SmartPlanning({teams,onChanged}:{teams:string[];onChanged:()=>void}){
  const [date,setDate]=useState(todayISO);
  const [limit,setLimit]=useState(10);
@@ -120,7 +120,7 @@ export function SmartPlanning({teams,onChanged}:{teams:string[];onChanged:()=>vo
   {!teams.length&&<p className="warning">Nenhuma equipe primária está vinculada ao seu perfil.</p>}
   {error&&<p role="alert" className="warning">{error}</p>}{notice&&<p role="status" className="notice">{notice}</p>}
  </section>
- {preview&&<section className="panel"><div className="panelhead"><div><h2>Prévia para {br(preview.date)}</h2><p>{preview.candidates} registros da fila avaliados · {preview.skipped} registros sem condição de lançamento · {preview.incompatible} sem equipe compatível entre as selecionadas (TT só para equipes T; LV e PV só para V e P; LM só para O). Selecione as ordens que deseja confirmar.</p></div></div>
+ {preview&&<section className="panel"><div className="panelhead"><div><h2>Prévia para {br(preview.date)}</h2><p>{preview.candidates} registros da fila avaliados · {preview.skipped} registros sem condição de lançamento · {preview.no_room} sem vaga no limite diário · {preview.incompatible} sem equipe compatível entre as selecionadas (TT só para equipes T; LV e PV só para V e P; LM só para O). Selecione as ordens que deseja confirmar.</p></div></div>
   <div className="intelligence-groups">{preview.groups.map(group=><article className="intelligence-group" key={group.team}><div className="intelligence-group-heading"><div><h3>{group.team}</h3><small>{group.unavailable?'Indisponível no dia':group.load+' serviços/demandas já programados · '+group.capacity+' vagas de referência'}</small></div>
    <button className="primary" disabled={!!saving||!group.items.some(item=>selected.includes(item.id))} onClick={()=>void apply(group)}>{saving===group.team?'Programando…':'Confirmar selecionadas'}</button></div>
    {group.items.length?<><label className="intelligence-select-all"><input type="checkbox" checked={group.items.every(item=>selected.includes(item.id))} disabled={!!saving} onChange={event=>setSelected(previous=>event.target.checked?[...new Set([...previous,...group.items.map(item=>item.id)])]:previous.filter(id=>!group.items.some(item=>item.id===id)))}/> Selecionar todas desta equipe</label>

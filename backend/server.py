@@ -1420,23 +1420,26 @@ def planning_suggestions(c,user,date,teams,limit):
   ORDER BY created_at,id LIMIT 300""",(json.dumps(teams),)).fetchall()
  sources=latest_service_payloads(c,(row['execution_order'] for row in candidates))
  seen=set(); skipped=0; incompatible=0
+ no_room=0
  for row in candidates:
-  eligible=[group for group in groups if len(group['items'])<group['capacity'] and (not row['team_code'] or row['team_code']==group['team'])]
-  if not eligible: continue
   order=row['execution_order']
   if order in seen or order not in sources or programming_state(c,order)!='Encontrada e disponível':
    skipped+=1
    continue
   source=sources[order]
   service_type=str(source.get('EQUIPE PEP') or '').strip().upper()
-  eligible=[group for group in eligible if team_accepts_service(group['team'],service_type)]
-  if not eligible:
+  compatible=[group for group in groups if (not row['team_code'] or row['team_code']==group['team']) and team_accepts_service(group['team'],service_type)]
+  if not compatible:
    incompatible+=1
+   continue
+  eligible=[group for group in compatible if len(group['items'])<group['capacity']]
+  if not eligible:
+   no_room+=1
    continue
   group=min(eligible,key=lambda value:(value['load']+len(value['items']),value['team']))
   group['items'].append({'id':row['id'],'revision':row['revision'],'order':order,'description':source.get('DESCRIÇÃO DA AÇÃO P/ DEF') or '', 'al':source.get('AL') or '','service_type':service_type})
   seen.add(order)
- return {'date':date,'limit':limit,'groups':groups,'candidates':len(candidates),'skipped':skipped,'incompatible':incompatible}
+ return {'date':date,'limit':limit,'groups':groups,'candidates':len(candidates),'skipped':skipped,'incompatible':incompatible,'no_room':no_room}
 
 def agent_status():
  path=DATA_DIR/'monitor.db'
