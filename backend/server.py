@@ -114,7 +114,7 @@ PROFILE_READ={
 }
 PROFILE_SUPERVISOR_READ={'/api/services','/api/services/schema','/api/services/filter-options','/api/services/data','/api/elisandro','/api/elisandro/changes','/api/bulk-change-audit'}
 PROFILE_FINANCE_READ={'/api/service-prices','/api/reports/daily','/api/reports/weekly',
- '/api/overview','/api/measurement/production','/api/measurement/budget'}
+ '/api/overview','/api/measurement/production','/api/measurement/budget','/api/intelligence'}
 PROFILE_PLANNING_WRITE={
  '/api/program-services','/api/program-services/bulk','/api/program-services/change-dates',
  '/api/program-services/schedule-pending','/api/program-services/unschedule','/api/calendar/reorder','/api/unavailabilities',
@@ -1372,6 +1372,73 @@ def weekly_report(c,start,end,include_details=False):
   'teams':[{'team':team,'reasons':values_for(by_team_reasons,team),'components':values_for(by_team_components,team),
    'occurrences':values_for(by_team_occurrences,team),**value} for team,value in sorted(teams.items())]}
 
+def intelligence_report(c,start,end):
+ first=datetime.date.fromisoformat(start)
+ last=datetime.date.fromisoformat(end)
+ length=(last-first).days+1
+ if not 1<=length<=92: raise InvalidRequest('Selecione um período de até 92 dias.')
+ current=weekly_report(c,start,end)
+ previous=weekly_report(c,(first-datetime.timedelta(days=length)).isoformat(),(first-datetime.timedelta(days=1)).isoformat())
+ full_month=first.day==1 and last.month==first.month and (last+datetime.timedelta(days=1)).day==1
+ reference_days=22 if full_month else sum((first+datetime.timedelta(days=i)).weekday()<5 for i in range(length))
+ for team in current['teams']:
+  target=TEAM_DAILY_GOALS.get(team['team'])
+  team['reference_target_cents']=target*reference_days if target is not None else None
+ return {'start':start,'end':end,'reference_days':reference_days,'current':current,'previous':{'start':previous['start'],'end':previous['end'],'totals':previous['totals']}}
+
+def day_planning_load(c,team,date):
+ scheduled=c.execute('SELECT COUNT(*) FROM program_services WHERE team_code=? AND scheduled_date=?',(team,date)).fetchone()[0]
+ extras=c.execute('SELECT COUNT(*) FROM extra_demands WHERE team_code=? AND scheduled_date=?',(team,date)).fetchone()[0]
+ return scheduled+extras
+
+def planning_suggestions(c,user,date,teams,limit):
+ if not 1<=limit<=100 or not teams or len(teams)>len(PRIMARY_TEAMS):
+  raise InvalidRequest('Selecione equipes e um limite diário de 1 a 100.')
+ if datetime.date.fromisoformat(date)<datetime.date.today(): raise InvalidRequest('Selecione hoje ou uma data futura.')
+ active={row['code'] for row in c.execute("SELECT code FROM teams WHERE active=1")}
+ if any(team not in PRIMARY_TEAMS or team not in active for team in teams): raise InvalidRequest('Selecione equipes primárias ativas.')
+ if user.get('profile') in ('planner','supervisor') and any(team not in user['team_codes'] for team in teams):
+  raise PermissionError('Selecione somente equipes vinculadas à sua conta.')
+ groups=[]
+ for team in sorted(set(teams)):
+  load=day_planning_load(c,team,date)
+  conflict=bool(scheduling_conflict(c,team,date,None))
+  groups.append({'team':team,'load':load,'capacity':max(0,limit-load) if not conflict else 0,'unavailable':conflict,'items':[]})
+ candidates=c.execute("""SELECT id,revision,execution_order,team_code,scheduled_date,status FROM program_services p
+  WHERE (TRIM(scheduled_date)='' OR TRIM(team_code)='') AND (TRIM(team_code)='' OR team_code IN (SELECT value FROM json_each(?)))
+  ORDER BY created_at,id LIMIT 300""",(json.dumps(teams),)).fetchall()
+ sources=latest_service_payloads(c,(row['execution_order'] for row in candidates))
+ seen=set(); skipped=0
+ for row in candidates:
+  eligible=[group for group in groups if len(group['items'])<group['capacity'] and (not row['team_code'] or row['team_code']==group['team'])]
+  if not eligible: continue
+  order=row['execution_order']
+  if order in seen or order not in sources or programming_state(c,order)!='Encontrada e disponível':
+   skipped+=1
+   continue
+  group=min(eligible,key=lambda value:(value['load']+len(value['items']),value['team']))
+  source=sources[order]
+  group['items'].append({'id':row['id'],'revision':row['revision'],'order':order,'description':source.get('DESCRIÇÃO DA AÇÃO P/ DEF') or '', 'al':source.get('AL') or ''})
+  seen.add(order)
+ return {'date':date,'limit':limit,'groups':groups,'candidates':len(candidates),'skipped':skipped}
+
+def agent_status():
+ path=DATA_DIR/'monitor.db'
+ result={'snapshot':None,'analysis':None,'pending':(DATA_DIR/'agent_request.flag').exists(),'model':'qwen2.5:1.5b'}
+ if not path.is_file(): return result
+ try:
+  with closing(sqlite3.connect(path.resolve().as_uri()+'?mode=ro',uri=True,timeout=2)) as c:
+   c.row_factory=sqlite3.Row
+   tables={row[0] for row in c.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+   if 'operational_snapshots' in tables:
+    row=c.execute('SELECT checked_at,status,summary FROM operational_snapshots ORDER BY id DESC LIMIT 1').fetchone()
+    if row: result['snapshot']={**dict(row),'summary':json.loads(row['summary'])}
+   if 'agent_analyses' in tables:
+    row=c.execute('SELECT checked_at,status,model,analysis FROM agent_analyses ORDER BY id DESC LIMIT 1').fetchone()
+    if row: result['analysis']=dict(row)
+ except (sqlite3.Error,ValueError): result['unavailable']=True
+ return result
+
 def siprog_export_key(start,end):
  return f'siprog_last_export:{start}:{end}'
 
@@ -1633,7 +1700,7 @@ class Handler(BaseHTTPRequestHandler):
   if not profile or self.user['role']=='admin': return True
   allowed=False
   if method=='GET':
-   allowed=(path in PROFILE_READ or (self.user['can_view_values'] and path in PROFILE_FINANCE_READ)
+   allowed=(path in PROFILE_READ or (profile in ('planner','supervisor') and 'planning' in self.user['write_modules'] and path=='/api/planning/suggestions') or (self.user['can_view_values'] and path in PROFILE_FINANCE_READ)
     or (profile=='supervisor' and path in PROFILE_SUPERVISOR_READ)
     or (profile=='supervisor' and self.user['can_export'] and self.user['can_view_values'] and path=='/api/services/export')
     or bool(re.fullmatch(r'/api/program-services/[0-9]+',path)))
@@ -1693,6 +1760,26 @@ class Handler(BaseHTTPRequestHandler):
   if path=='/api/admin/operations':
    if not self._require_admin(): return
    with database() as c: return send(self,200,operational_dashboard(c))
+  if path=='/api/admin/agent':
+   if not self._require_admin(): return
+   return send(self,200,agent_status())
+  if path=='/api/intelligence':
+   try:
+    start=datetime.date.fromisoformat(q.get('start',[''])[0]).isoformat()
+    end=datetime.date.fromisoformat(q.get('end',[''])[0]).isoformat()
+    with database() as c:
+     c.execute('BEGIN')
+     return send(self,200,intelligence_report(c,start,end))
+   except ValueError as error: return send(self,400,{'error':str(error)})
+  if path=='/api/planning/suggestions':
+   try:
+    date=datetime.date.fromisoformat(q.get('date',[''])[0]).isoformat()
+    teams=q.get('team',[])
+    with database() as c:
+     c.execute('BEGIN')
+     return send(self,200,planning_suggestions(c,self.user,date,teams,int(q.get('limit',['10'])[0])))
+   except PermissionError as error: return send(self,403,{'error':str(error)})
+   except ValueError as error: return send(self,400,{'error':str(error)})
   if path=='/api/admin/notifications':
    if not self._require_admin(): return
    with database() as c:
@@ -2223,6 +2310,12 @@ class Handler(BaseHTTPRequestHandler):
     with database() as c: c.execute('DELETE FROM app_sessions WHERE token_hash=?',(token_hash,))
     self._clear_session_cookie(); return send(self,200,{'ok':True})
    if not self._authorize() or not self._profile_access('POST',path): return
+   if path=='/api/admin/agent/run':
+    if not self._require_admin(): return
+    flag=DATA_DIR/'agent_request.flag'
+    if not flag.exists(): flag.touch()
+    return send(self,202,{'ok':True,'pending':True})
+
    if path=='/api/feedback':
     kind=p.get('kind')
     title=p.get('title')
@@ -2790,6 +2883,13 @@ class Handler(BaseHTTPRequestHandler):
       if state!='Encontrada e disponível':
        return send(self,409,{'error':f'Ordem {order}: {state}. Revise a seleção.'})
       rows.append(row)
+     capacity=p.get('capacity_limit')
+     if capacity is not None:
+      if type(capacity) is not int or not 1<=capacity<=100: raise InvalidRequest('Limite de capacidade inválido.')
+      if datetime.date.fromisoformat(date)<datetime.date.today() or scheduling_conflict(c,team,date,None):
+       return send(self,409,{'error':'A data ou a disponibilidade da equipe mudou. Gere uma nova sugestão.'})
+      if day_planning_load(c,team,date)+len(rows)>capacity:
+       return send(self,409,{'error':'A capacidade da equipe mudou. Gere uma nova sugestão.'})
      conflict=scheduling_conflict(c,team,date,p.get('unavailability_ack'))
      if conflict: return send(self,409,conflict)
      sequence=c.execute('SELECT COALESCE(MAX(sequence_no),0) FROM program_services WHERE team_code=? AND scheduled_date=?',(team,date)).fetchone()[0]

@@ -4,12 +4,13 @@ import json
 import sqlite3
 import subprocess
 import time
+from threading import Thread
 from contextlib import closing
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
-from urllib.request import ProxyHandler, build_opener, urlopen
+from urllib.request import ProxyHandler, Request, build_opener, urlopen
 
 
 DEFAULT_DB = Path(__file__).resolve().parents[1] / "dados" / "monitor.db"
@@ -122,6 +123,83 @@ def record_operational_snapshot(db, path):
             "INSERT INTO operational_snapshots(checked_at,status,summary) VALUES(?,?,?)",
             (checked_at, status, json.dumps(result, ensure_ascii=False)),
         )
+    return result.get("contagens") if status == "ok" else None
+
+
+AGENT_INDICATORS = {
+    "programacoes_passadas_sem_retorno": (
+        "programações de serviço com data já passada que ainda não têm retorno de campo registrado",
+        "cobrar das equipes ou dos planejadores o retorno (executado, não executado ou reprogramar)",
+    ),
+    "programacoes_sem_ordem_na_base": (
+        "programações cuja ordem de execução não existe na Base de dados",
+        "conferir o número da ordem ou importar a ordem na Base de dados",
+    ),
+    "programacoes_com_equipe_desconhecida": (
+        "programações vinculadas a uma equipe que não está cadastrada",
+        "cadastrar a equipe ou corrigir a equipe da programação",
+    ),
+    "grupos_de_programacoes_repetidas": (
+        "casos em que a mesma ordem foi programada mais de uma vez para a mesma equipe e data",
+        "verificar se a repetição é intencional e desprogramar a duplicata se não for",
+    ),
+}
+AGENT_CONTEXT = {
+    "usuarios_com_sessao_ativa_15min": "usuários ativos nos últimos 15 minutos",
+    "programacoes_cadastradas_hoje": "programações cadastradas hoje",
+    "retornos_registrados_hoje": "retornos de campo registrados hoje",
+}
+
+
+def build_agent_prompt(counts):
+    """Descreve os indicadores em português para que um modelo pequeno não os interprete mal."""
+    problems = [
+        f"- {counts[key]} {description}. Ação esperada: {action}."
+        for key, (description, action) in AGENT_INDICATORS.items() if counts.get(key)
+    ]
+    context = "; ".join(f"{counts.get(key, 0)} {label}" for key, label in AGENT_CONTEXT.items())
+    return (
+        "Você apoia a equipe de planejamento de um sistema interno que programa serviços de equipes de campo "
+        "em um calendário e registra o retorno de cada serviço. Responda em português do Brasil.\n"
+        f"Uso de hoje: {context}.\n"
+        + ("Inconsistências encontradas:\n" + "\n".join(problems) if problems
+           else "Nenhuma inconsistência foi encontrada.")
+        + "\nEscreva no máximo três recomendações numeradas, com uma ou duas frases cada, em ordem de prioridade, "
+        "para os administradores do sistema. Use apenas os números acima, sem inventar causas, nomes ou datas. "
+        "As ações são revisões internas feitas pela equipe de planejamento: não sugira contatar clientes, "
+        "enviar promoções, apagar registros nem alterar dados automaticamente."
+    )
+
+
+def analyze_with_ollama(path, counts):
+    """Executa uma análise curta a partir de indicadores agregados, via loopback."""
+    model = "qwen2.5:1.5b"
+    stamp = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    with closing(sqlite3.connect(path, timeout=10)) as db:
+        with db:
+            analysis_id = db.execute(
+                "INSERT INTO agent_analyses(checked_at,status,model,analysis) VALUES(?,?,?,?)",
+                (stamp, "processando", model, ""),
+            ).lastrowid
+        prompt = build_agent_prompt(counts)
+        payload = json.dumps({
+            "model": model, "prompt": prompt, "stream": False, "keep_alive": 0,
+            "options": {"temperature": 0.2, "num_thread": 2, "num_ctx": 2048, "num_predict": 400},
+        }).encode()
+        status = "erro"
+        analysis = "Não foi possível gerar análise local. Confira o serviço Ollama e o modelo instalado."
+        try:
+            request = Request("http://127.0.0.1:11434/api/generate", data=payload, headers={"Content-Type": "application/json"})
+            with build_opener(ProxyHandler({})).open(request, timeout=120) as response:
+                result = json.loads(response.read(65536))
+            text = result.get("response")
+            if isinstance(text, str) and text.strip():
+                status, analysis = "ok", text.strip()[:6000]
+        except (OSError, HTTPError, URLError, ValueError):
+            pass
+        with db:
+            db.execute("UPDATE agent_analyses SET checked_at=?,status=?,analysis=? WHERE id=?",
+                       (datetime.now(timezone.utc).isoformat(timespec="seconds"), status, analysis, analysis_id))
 
 
 def request_recovery(db, task):
@@ -187,6 +265,18 @@ def main():
                     summary TEXT NOT NULL
                 )
             """)
+        if args.base_operacional:
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS agent_analyses(
+                    id INTEGER PRIMARY KEY,
+                    checked_at TEXT NOT NULL,
+                    status TEXT NOT NULL,
+                    model TEXT NOT NULL,
+                    analysis TEXT NOT NULL
+                )
+            """)
+            with db:
+                db.execute("UPDATE agent_analyses SET status='erro',analysis='Análise interrompida pelo reinício do monitor.' WHERE status='processando'")
         if args.tarefa_reinicio:
             db.execute("""
                 CREATE TABLE IF NOT EXISTS recovery_attempts(
@@ -196,6 +286,9 @@ def main():
                 )
             """)
         next_analysis = 0.0
+        next_ai = 0.0
+        ai_worker = None
+        agent_flag = (args.base_operacional or args.banco).resolve().parent / "agent_request.flag"
         next_recovery = 0.0
         consecutive_failures = 0
         try:
@@ -210,9 +303,19 @@ def main():
                     if not maintenance_flag.is_file():
                         request_recovery(db, args.tarefa_reinicio)
                         next_recovery = time.monotonic() + 180
-                if state != "manutencao" and args.base_operacional and time.monotonic() >= next_analysis:
-                    record_operational_snapshot(db, args.base_operacional)
-                    next_analysis = time.monotonic() + 3600
+                if state != "manutencao" and args.base_operacional:
+                    clock = time.monotonic()
+                    automatic = clock >= next_analysis
+                    manual = agent_flag.exists() and clock >= next_ai
+                    if automatic or manual:
+                        counts = record_operational_snapshot(db, args.base_operacional)
+                        next_analysis = clock + 3600
+                        next_ai = max(next_ai, clock + 300) if manual else next_ai
+                        if counts is not None and (ai_worker is None or not ai_worker.is_alive()) and not args.uma_vez:
+                            agent_flag.unlink(missing_ok=True)
+                            ai_worker = Thread(target=analyze_with_ollama, args=(args.banco, counts), daemon=True)
+                            ai_worker.start()
+                            next_ai = clock + 300
                 if args.uma_vez:
                     return 1 if state == "indisponivel" else 0
                 time.sleep(args.intervalo)

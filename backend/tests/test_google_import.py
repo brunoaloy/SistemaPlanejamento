@@ -164,6 +164,45 @@ class GoogleImportTest(unittest.TestCase):
             self.assertEqual(db.execute("SELECT COUNT(*) FROM services WHERE execution_order='501'").fetchone()[0],1)
             self.assertEqual(db.execute("SELECT COUNT(*) FROM schedule_history WHERE program_service_id=? AND change_type='Desprogramação'",(ids[0],)).fetchone()[0],1)
 
+    def test_intelligence_planning_and_agent(self):
+        user_id=self.user_ids["usuario"]
+        profile=f"/admin/users/{user_id}/role"
+        team=self.app.PRIMARY_TEAMS[0]
+        tomorrow=(datetime.now()+timedelta(days=1)).date().isoformat()
+        self.preview("queue",orders=("501","502","503"))
+        self.assertEqual(self.commit("queue")[0],200)
+        with closing(self.app.connect()) as db,db:
+            for order in ("501","502","503"):
+                db.execute("INSERT INTO program_services(execution_order,team_code,scheduled_date,created_at,updated_at) VALUES(?,?,?,?,?)",(order,"","","2026-12-20","2026-12-20"))
+
+        status,report=self.call(f"/intelligence?start={tomorrow}&end={tomorrow}","admin-a")
+        self.assertEqual(status,200)
+        self.assertIn("totals",report["current"])
+        self.assertEqual(self.call("/intelligence?start=2026-01-01&end=2026-12-31","admin-a")[0],400)
+
+        self.assertEqual(self.call(profile,"admin-a",{"role":"viewer","team_codes":[team]})[0],200)
+        self.assertEqual(self.call(f"/planning/suggestions?date={tomorrow}&team={team}&limit=2","usuario")[0],403)
+        self.assertEqual(self.call(profile,"admin-a",{"role":"planner","team_codes":[team],"write_modules":["planning"]})[0],200)
+        status,preview=self.call(f"/planning/suggestions?date={tomorrow}&team={team}&limit=2","usuario")
+        self.assertEqual(status,200)
+        items=preview["groups"][0]["items"]
+        self.assertEqual(len(items),2)
+        batch={"items":[{"id":item["id"],"revision":item["revision"]} for item in items],
+               "team_code":team,"scheduled_date":tomorrow,"capacity_limit":2}
+        self.assertEqual(self.call("/program-services/schedule-pending","usuario",batch)[1].get("scheduled"),2)
+        status,preview=self.call(f"/planning/suggestions?date={tomorrow}&team={team}&limit=2","usuario")
+        self.assertEqual((preview["groups"][0]["load"],preview["groups"][0]["items"]),(2,[]))
+        with closing(self.app.connect()) as db:
+            left=db.execute("SELECT id,revision FROM program_services WHERE execution_order='503'").fetchone()
+        over=dict(batch,items=[{"id":left[0],"revision":left[1]}])
+        self.assertEqual(self.call("/program-services/schedule-pending","usuario",over)[0],409)
+
+        self.assertEqual(self.call("/admin/agent","usuario")[0],403)
+        self.assertEqual(self.call("/admin/agent/run","usuario",{})[0],403)
+        self.assertEqual(self.call("/admin/agent","admin-a")[1]["pending"],False)
+        self.assertEqual(self.call("/admin/agent/run","admin-a",{})[0],202)
+        self.assertTrue(self.call("/admin/agent","admin-a")[1]["pending"])
+
     def test_concurrent_retry_and_persisted_receipt(self):
         self.preview("current")
         barrier = Barrier(2)

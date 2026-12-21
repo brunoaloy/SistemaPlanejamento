@@ -1,3 +1,4 @@
+import {OperationalIntelligence,SmartPlanning,AgentPanel} from './Intelligence';
 import TablePreferences, {ConfigurableTable} from './TablePreferences';
 import {WorkspaceTools, AccountMenu} from './WorkspaceTools';
 import OperationsCenter from './OperationsCenter';
@@ -417,14 +418,15 @@ function PasswordField({label,value,onChange,autoComplete='new-password',placeho
 const writeModuleLabels={planning:'Programação de serviços',returns:'Retornos de campo',unavailability:'Indisponibilidades',extra_demands:'Demandas extras'};
 const profileNames={admin:'Administrador',user:'Usuário comum',planner:'Planejador',supervisor:'Supervisor de equipe',viewer:'Consulta',finance:'Financeiro'};
 type AccountProfile='planner'|'supervisor'|'viewer'|'finance';
-type AuthUser={id:number;display_name:string;username:string;role:'admin'|'user';profile?:AccountProfile|null;can_view_values?:boolean;can_export?:boolean};
+type AuthUser={id:number;display_name:string;username:string;role:'admin'|'user';profile?:AccountProfile|null;can_view_values?:boolean;can_export?:boolean;team_codes?:string[];write_modules?:string[]};
 function ProfileOptions(){
  return <>{Object.entries(profileNames).map(([value,label])=><option key={value} value={value}>{label}</option>)}</>;
 }
 function profileSectionAllowed(user:AuthUser|null,section:string){
  if(!user?.profile)return true;
  if(['Calendário','Cadastro de serviços','Indisponibilidades','Agenda de emergências','Demandas Extras','Equipes','Configurações','Meus relatos','Versões'].includes(section))return true;
- if(['Visão Geral','Valores'].includes(section))return !!user.can_view_values;
+ if(['Visão Geral','Valores','Inteligência operacional'].includes(section))return !!user.can_view_values;
+ if(section==='Planejamento inteligente')return ['planner','supervisor'].includes(user.profile)&&!!user.write_modules?.includes('planning');
  if(['Orçamento','Produção'].includes(section))return ['finance','supervisor'].includes(user.profile)&&!!user.can_view_values;
  if(['Base de dados','Serviços Executados','Elisandro'].includes(section))return user.profile==='supervisor';
  if(section==='Relatórios')return !!user.can_view_values;
@@ -451,7 +453,7 @@ function AuthLayout({children}:{children:React.ReactNode}){
   </aside>
   <main className="auth-main">
    <div className="auth-main-inner">{children}</div>
-   <footer className="auth-version">Sistema de Planejamento · V1.2.0</footer>
+   <footer className="auth-version">Sistema de Planejamento · V1.3.0</footer>
   </main>
  </div>;
 }
@@ -1324,10 +1326,10 @@ setProgramConflict(false);setModalDirty(false);setEditing(p);setOs(p.execution_o
  }
  const [openNavigationGroup,setOpenNavigationGroup]=useState<string|null>(null);
  const navigationGroups=[
-  {id:'programacao',label:'Programação',icon:Layers,items:[['Calendário',CalendarDays],['Cadastro de serviços',ClipboardList],['Indisponibilidades',CalendarX]]},
+  {id:'programacao',label:'Programação',icon:Layers,items:[['Calendário',CalendarDays],['Cadastro de serviços',ClipboardList],['Indisponibilidades',CalendarX],['Planejamento inteligente',ClipboardList]]},
   {id:'ocorrencias',label:'Ocorrências',icon:Bell,items:[['Agenda de emergências',AlertCircle],['Demandas Extras',FileSpreadsheet]]},
-  {id:'consultas',label:'Consultas',icon:FolderOpen,items:[['Base de dados',Database],['Valores',Calculator],['Orçamento',ClipboardList],['Produção',LayoutDashboard],['Elisandro',FileSpreadsheet],['Relatórios',FileText]]},
-  {id:'gestao',label:'Gestão',icon:Settings,items:[['Equipes',Users],['Meus relatos',ClipboardList],['Versões',FileText],...(currentUser?.role==='admin'?[['Usuários',Users] as const,['Relatos',ClipboardList] as const,['Central operacional',LayoutDashboard] as const]:[])]},
+  {id:'consultas',label:'Consultas',icon:FolderOpen,items:[['Base de dados',Database],['Valores',Calculator],['Orçamento',ClipboardList],['Produção',LayoutDashboard],['Elisandro',FileSpreadsheet],['Relatórios',FileText],['Inteligência operacional',LayoutDashboard]]},
+  {id:'gestao',label:'Gestão',icon:Settings,items:[['Equipes',Users],['Meus relatos',ClipboardList],['Versões',FileText],...(currentUser?.role==='admin'?[['Usuários',Users] as const,['Relatos',ClipboardList] as const,['Central operacional',LayoutDashboard] as const,['Agente moderador',Settings] as const]:[])]},
  ] as const;
  useEffect(()=>{
   if(currentUser&&!profileSectionAllowed(currentUser,section))setSection('Calendário');
@@ -1544,13 +1546,16 @@ setProgramConflict(false);setModalDirty(false);setEditing(p);setOs(p.execution_o
  {section==='Equipes'?<section className="panel"><div className="panelhead"><div><h2>Equipes</h2><p>As 12 primárias são fixas no calendário. Equipes de retorno não alteram suas linhas.</p></div><button onClick={addTeam}><Plus size={16}/> Adicionar retorno</button></div><div className="tablewrap"><table><thead><tr><th>Equipe</th><th>Categoria</th><th>Calendário</th></tr></thead><tbody>{teams.map(t=><tr key={t.code}><td>{t.code}</td><td>{t.category}</td><td>{t.category==='primaria'?'Sim':'Não'}</td></tr>)}</tbody></table></div></section>:null}
  {section==='Relatos'&&currentUser.role==='admin'&&<FeedbackAdmin pendingCount={openReportsCount} onChanged={()=>{fetch('/api/admin/notifications').then(response=>response.ok?response.json():null).then(data=>{if(data)setOpenReportsCount(data.feedback||0)}).catch(()=>{})}}/>}
  {section==='Meus relatos'&&<MyFeedback/>}
- {section==='Versões'&&<section className="panel"><h2>Histórico de versões</h2><h3>V1.2.0</h3><ul><li>Central operacional e indicador de relatos</li><li>Desprogramação com histórico e permissões de supervisor</li><li>Proteções adicionais de autenticação e atualização da biblioteca Excel</li></ul><h3>V1.1.44</h3><p>Calendário, produção, orçamento, relatórios, SIPROG, integração com planilhas e perfis de acesso.</p></section>}
+ {section==='Versões'&&<section className="panel"><h2>Histórico de versões</h2><h3>V1.3.0</h3><ul><li>Inteligência operacional com produtividade, metas e comparação entre períodos</li><li>Planejamento inteligente com sugestão de distribuição por capacidade e disponibilidade das equipes</li><li>Agente moderador com análise local por IA (Ollama), sem envio de dados para fora da empresa</li></ul><h3>V1.2.0</h3><ul><li>Central operacional e indicador de relatos</li><li>Desprogramação com histórico e permissões de supervisor</li><li>Proteções adicionais de autenticação e atualização da biblioteca Excel</li></ul><h3>V1.1.44</h3><p>Calendário, produção, orçamento, relatórios, SIPROG, integração com planilhas e perfis de acesso.</p></section>}
  {section==='Central operacional'&&currentUser.role==='admin'&&<OperationsCenter onOpenOrder={openProgramById}/>}
+ {section==='Inteligência operacional'&&profileSectionAllowed(currentUser,section)&&<OperationalIntelligence/>}
+ {section==='Planejamento inteligente'&&profileSectionAllowed(currentUser,section)&&<SmartPlanning teams={teams.filter(team=>team.category==='primaria'&&(!currentUser.profile||currentUser.team_codes?.includes(team.code))).map(team=>team.code)} onChanged={()=>void refresh()}/>}
+ {section==='Agente moderador'&&currentUser.role==='admin'&&<AgentPanel/>}
  {section==='Usuários'&&currentUser.role==='admin'?<UserAdminPanel onNotice={setNotice} teams={teams}/>:null}
  {section==='Configurações'?<AccountSettings user={currentUser} onLogout={logout} onNotice={setNotice}/>:null}
- {!['Visão Geral','Calendário','Agenda de emergências','Indisponibilidades','Demandas Extras','Cadastro de serviços','Base de dados','Serviços Executados','Ordens excluídas','Equipes','Configurações','Elisandro','Usuários','Relatos','Meus relatos','Versões','Central operacional','Relatórios','Valores','Produção','Orçamento'].includes(section)?<section className="panel empty"><Settings/><b>{section}</b><span>Área prevista para etapa futura.</span></section>:null}
+ {!['Visão Geral','Calendário','Agenda de emergências','Indisponibilidades','Demandas Extras','Cadastro de serviços','Base de dados','Serviços Executados','Ordens excluídas','Equipes','Configurações','Elisandro','Usuários','Relatos','Meus relatos','Versões','Central operacional','Inteligência operacional','Planejamento inteligente','Agente moderador','Relatórios','Valores','Produção','Orçamento'].includes(section)?<section className="panel empty"><Settings/><b>{section}</b><span>Área prevista para etapa futura.</span></section>:null}
  <footer>
-  <div>© 2026 Sistema de Planejamento V1.2.0. Todos os direitos reservados.</div>
+  <div>© 2026 Sistema de Planejamento V1.3.0. Todos os direitos reservados.</div>
   <div>Desenvolvido por Gilmar Armichi e Bruno Aloy.</div>
  </footer></main>
  {extraBulkOpen&&<div className="overlay" onChangeCapture={(e:any)=>{if(e.target.type!=='checkbox')setModalDirty(true)}} onClick={()=>requestModalClose(()=>setExtraBulkOpen(false))}><div className="modal extra-bulk-modal" onClick={e=>e.stopPropagation()}><div className="modalhead"><div><h2>Alteração em massa — Demandas Extras</h2><small>Pesquise somente pela Ocorrência. Selecione os registros que deseja alterar.</small></div><button onClick={()=>requestModalClose(()=>setExtraBulkOpen(false))}><X/></button></div><div className="extra-bulk-search"><label>Ocorrência<input value={extraBulkOccurrence} onChange={e=>setExtraBulkOccurrence(e.target.value)} placeholder="Digite a ocorrência" onKeyDown={e=>{if(e.key==='Enter')findExtraBulk()}}/></label><button className="primary" onClick={findExtraBulk}><Search size={15}/> Pesquisar</button></div>{extraBulkRows.length>0&&<><p>{extraBulkRows.length} registro(s) encontrado(s). {extraSelectedIds.length} selecionado(s). Aplique equipe, data, status ou SI aos selecionados, ou edite cada linha.</p><div className="extra-bulk-apply"><label>Aplicar equipe aos selecionados<select value={extraBulkTeam} onChange={e=>setExtraBulkTeam(e.target.value)}><option value="">Manter equipe atual</option>{PRIMARY.map(t=><option key={t}>{t}</option>)}</select></label><label>Aplicar programação aos selecionados<input type="date" value={extraBulkSchedule} onChange={e=>setExtraBulkSchedule(e.target.value)}/></label><label>Aplicar conclusão aos selecionados<input type="date" value={extraBulkDate} onChange={e=>setExtraBulkDate(e.target.value)}/></label><label>Aplicar status aos selecionados<select value={extraBulkStatus} onChange={e=>setExtraBulkStatus(e.target.value)}><option value="">Manter status atual</option>{['Executado','Pendente','Reprogramada','N/A'].map(v=><option key={v}>{v}</option>)}</select></label><label>Aplicar SI aos selecionados<input value={extraBulkSI} onChange={e=>setExtraBulkSI(e.target.value)} placeholder="Manter SI atual"/></label><button type="button" onClick={applyExtraBulkValues}>Aplicar aos selecionados</button><button type="button" onClick={()=>setExtraSelectedIds(extraBulkRows.map(r=>Number(r.id)))}>Selecionar todos</button><button type="button" onClick={()=>setExtraSelectedIds([])}>Limpar seleção</button></div><div className="tablewrap"><table><thead><tr><th>Selecionar</th><th>Localidade</th><th>Ocorrência</th><th>Ordem</th><th>Equipe</th><th>Data de programação</th><th>Data de conclusão</th><th>Status</th><th>SI</th></tr></thead><tbody>{extraBulkRows.map((r,i)=><tr key={r.id}><td><input type="checkbox" checked={extraSelectedIds.includes(Number(r.id))} onChange={e=>toggleExtraBulkSelection(Number(r.id),e.target.checked)}/></td><td>{r.locality||'—'}</td><td>{r.occurrence}</td><td>{r.execution_order||'—'}</td><td><select value={r.team_code} onChange={e=>setExtraBulkRows(old=>old.map((v,j)=>j===i?{...v,team_code:e.target.value}:v))}><option value="">Selecione</option>{PRIMARY.map(t=><option key={t}>{t}</option>)}</select></td><td><input type="date" value={r.scheduled_date||''} onChange={e=>setExtraBulkRows(old=>old.map(v=>v.id===r.id?{...v,scheduled_date:e.target.value}:v))}/></td><td><input type="date" value={r.completion_date} onChange={e=>setExtraBulkRows(old=>old.map((v,j)=>j===i?{...v,completion_date:e.target.value,month:e.target.value?new Date(e.target.value+'T12:00:00').toLocaleDateString('pt-BR',{month:'long'}):v.month}:v))}/></td><td><select value={r.status||'Pendente'} onChange={e=>setExtraBulkRows(old=>old.map((v,j)=>j===i?{...v,status:e.target.value}:v))}>{['Executado','Pendente','Reprogramada','N/A'].map(v=><option key={v}>{v}</option>)}</select></td><td><input aria-label={`SI da ordem ${r.execution_order || r.id}`} value={r.si} onChange={e=>setExtraBulkRows(old=>old.map(v=>v.id===r.id?{...v,si:e.target.value}:v))}/></td></tr>)}</tbody></table></div><div className="confirmrow"><button onClick={()=>requestModalClose(()=>setExtraBulkOpen(false))}>Cancelar</button><button className="primary" disabled={extraBulkBusy||!extraSelectedIds.length} onClick={saveExtraBulk}>{extraBulkBusy?'Salvando...':'Salvar alterações selecionadas'}</button></div></>}</div></div>}
