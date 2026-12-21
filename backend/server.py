@@ -74,6 +74,10 @@ EXECUTED_ORDER_PREDICATE="""COALESCE(TRIM(s.execution_order) IN (
  SELECT TRIM(execution_order) FROM service_returns WHERE status='Executado'
 ),0)"""
 SESSION_HOURS=12
+SESSION_IDLE_MINUTES=30
+AUTH_WINDOW_SECONDS=300
+_auth_attempts={}
+_auth_attempts_lock=threading.Lock()
 PASSWORD_ITERATIONS=310000
 _request_context=threading.local()
 PRIMARY_TEAMS=['RS-OSO-P001M','RS-OSO-P002M','RS-OSO-P005M','RS-OSO-P006M','RS-OSO-V002M','RS-OSO-V003M','RS-OSO-T001M','RS-OSO-T002M','RS-OSO-T003M','RS-OSO-O001M','RS-OSO-O002M','RS-OSO-O003M','RS-OSO-O004M']
@@ -114,6 +118,17 @@ PROFILE_PLANNING_WRITE={
  '/api/program-services/schedule-pending','/api/program-services/unschedule','/api/calendar/reorder','/api/unavailabilities',
  '/api/extra-demands','/api/extra-demands/cities'
 }
+
+def auth_attempt(key,limit):
+ now=time.monotonic()
+ with _auth_attempts_lock:
+  for old,(_,expiry) in list(_auth_attempts.items()):
+   if expiry<=now: _auth_attempts.pop(old,None)
+  if key not in _auth_attempts and len(_auth_attempts)>=10000: return False
+  count,expiry=_auth_attempts.get(key,(0,now+AUTH_WINDOW_SECONDS))
+  if count>=limit: return False
+  _auth_attempts[key]=(count+1,expiry)
+  return True
 
 def account_profile(row):
  return {'id':row['id'],'display_name':row['display_name'],'username':row['username'],
@@ -1524,12 +1539,32 @@ class InvalidRequest(ValueError):
 
 
 class Handler(BaseHTTPRequestHandler):
+ timeout=20
  def parse_request(self):
   return super().parse_request()
+ def end_headers(self):
+  self.send_header('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'")
+  self.send_header('X-Frame-Options','DENY')
+  self.send_header('Referrer-Policy','same-origin')
+  self.send_header('Permissions-Policy','camera=(), microphone=(), geolocation=()')
+  super().end_headers()
+
+ def _valid_origin(self):
+  origin=self.headers.get('Origin')
+  if self.headers.get('Sec-Fetch-Site')=='cross-site':
+   send(self,403,{'error':'Origem da requisição não autorizada.'}); return False
+  if origin:
+   parsed=urlparse(origin)
+   if parsed.scheme not in ('http','https') or parsed.netloc.lower()!=self.headers.get('Host','').lower():
+    send(self,403,{'error':'Origem da requisição não autorizada.'}); return False
+  return True
+
  def _json(self):
   try:
    size=int(self.headers.get('Content-Length','0'))
    if size<0: raise ValueError
+   limit=16384 if urlparse(self.path).path.startswith('/api/auth/') else 32*1024*1024
+   if size>limit: raise InvalidRequest('A requisição excede o tamanho permitido.')
    data=json.loads(self.rfile.read(size).decode('utf-8')) if size else {}
   except ValueError:
    raise InvalidRequest('Envie um objeto JSON válido.') from None
@@ -1562,7 +1597,7 @@ class Handler(BaseHTTPRequestHandler):
    row=c.execute('''SELECT u.id,u.display_name,u.username,u.role,u.profile,u.profile_teams,u.can_view_values,u.can_export,u.status,s.expires_at,s.last_seen_at
     FROM app_sessions s JOIN app_users u ON u.id=s.user_id WHERE s.token_hash=?''',(token_hash,)).fetchone()
    if not row: return None
-   if row['status']!='active' or row['expires_at']<now:
+   if row['status']!='active' or row['expires_at']<now or row['last_seen_at']<(current-datetime.timedelta(minutes=SESSION_IDLE_MINUTES)).isoformat(timespec='seconds'):
     c.execute('DELETE FROM app_sessions WHERE token_hash=?',(token_hash,)); return None
    if row['last_seen_at']<=cutoff:
     c.execute('PRAGMA busy_timeout=0')
@@ -2102,6 +2137,7 @@ class Handler(BaseHTTPRequestHandler):
   return send(self,200,result)
 
  def do_POST(self):
+  if not self._valid_origin(): return
   path=urlparse(self.path).path
   try:
    p=self._json()
@@ -2120,6 +2156,7 @@ class Handler(BaseHTTPRequestHandler):
     self._set_session_cookie(token)
     return send(self,201,{'ok':True,'user':{'id':user_id,'display_name':name,'username':username,'role':'admin'}})
    if path=='/api/auth/register':
+    if not auth_attempt(('register',self.client_address[0]),10): return send(self,429,{'error':'Aguarde antes de solicitar outro cadastro.'})
     if ADMIN_ONLY_FLAG.is_file(): return send(self,403,{'error':'Solicitações de cadastro pausadas. Procure um administrador.'})
     name=str(p.get('display_name','')).strip(); username=str(p.get('username','')).strip(); password=str(p.get('password','')); confirm=str(p.get('confirm_password',''))
     try: valid_credentials(name,username,password)
@@ -2133,6 +2170,9 @@ class Handler(BaseHTTPRequestHandler):
     return send(self,201,{'ok':True,'pending':True,'message':'Solicitação enviada. Aguarde a aprovação de um administrador.'})
    if path=='/api/auth/login':
     username=str(p.get('username','')).strip(); password=str(p.get('password',''))
+    identity=('login',self.client_address[0],username.casefold()[:100])
+    if not auth_attempt(('login-ip',self.client_address[0]),30) or not auth_attempt(identity,8):
+     return send(self,429,{'error':'Muitas tentativas. Aguarde cinco minutos e tente novamente.'})
     with database() as c:
      row=c.execute('SELECT * FROM app_users WHERE username=? COLLATE NOCASE',(username,)).fetchone()
      if not row or not verify_password(password,row['password_hash']): return send(self,401,{'error':'Login ou senha incorretos.'})
@@ -2141,6 +2181,7 @@ class Handler(BaseHTTPRequestHandler):
      if ADMIN_ONLY_FLAG.is_file() and row['role']!='admin':
       return send(self,403,{'error':ADMIN_ONLY_MESSAGE})
      token,expires=create_session(c,row['id']); user=account_profile(row)
+     with _auth_attempts_lock: _auth_attempts.pop(identity,None)
     self._set_session_cookie(token)
     return send(self,200,{'ok':True,'user':user})
    if path=='/api/auth/logout':
@@ -2790,6 +2831,7 @@ class Handler(BaseHTTPRequestHandler):
   except InvalidRequest as e: return send(self,400,{'error':str(e)})
   except Exception: return self._internal_error()
  def do_PUT(self):
+  if not self._valid_origin(): return
   if not self._authorize() or not self._profile_access('PUT',urlparse(self.path).path): return
   feedback=re.fullmatch(r'/api/feedback/([0-9]{1,18})',urlparse(self.path).path)
   if feedback:
@@ -2859,6 +2901,7 @@ class Handler(BaseHTTPRequestHandler):
   except Exception: return self._internal_error()
 
  def do_DELETE(self):
+  if not self._valid_origin(): return
   if not self._authorize() or not self._profile_access('DELETE',urlparse(self.path).path): return
   # Exclusão definitiva de contas antigas: somente contas inativas ou recusadas.
   # O login fica liberado para reutilização; os registros históricos de operação

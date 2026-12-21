@@ -110,6 +110,22 @@ class GoogleImportTest(unittest.TestCase):
         self.assertEqual(self.call(profile, "admin-a", {"role": "user"})[0], 200)
         self.assertIsNone(self.call("/auth/me", "usuario")[1]["user"]["profile"])
 
+    def test_operations_and_authentication_limits(self):
+        status, dashboard = self.call("/admin/operations", "admin-a")
+        self.assertEqual(status, 200)
+        self.assertEqual(dashboard["metrics"]["overdue"], 0)
+        self.assertEqual(self.call("/admin/operations", "usuario")[0], 403)
+        request = Request(self.base_url + "/feedback", b"{}", {
+            "Content-Type": "application/json", "Origin": "https://example.invalid",
+            "Cookie": "sp_session=" + self.tokens["usuario"],
+        })
+        with self.assertRaises(HTTPError) as error:
+            urlopen(request, timeout=5)
+        self.assertEqual(error.exception.code, 403)
+        for _ in range(8):
+            self.assertEqual(self.call("/auth/login", data={"username":"missing","password":"invalid"})[0], 401)
+        self.assertEqual(self.call("/auth/login", data={"username":"missing","password":"invalid"})[0], 429)
+
     def test_concurrent_retry_and_persisted_receipt(self):
         self.preview("current")
         barrier = Barrier(2)
