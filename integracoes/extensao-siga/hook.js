@@ -1,14 +1,11 @@
 // Roda dentro da página do SIGA (Oracle Field Service).
-// 1. Lista: lê a resposta da lista de atividades que a página já pede (m=Grid&a=get) e repete esse pedido a cada minuto.
+// 1. Lista: lê a resposta da lista de atividades que a página já pede (m=Grid&a=get) sem repetir pedidos: o SIGA recusa reenvios (SESSION_DESTROYED).
 // 2. Fotos: lê os formulários de fotografia que chegam na sincronização (m=sync) e baixa as fotos pelo link de download.
 // 3. A captura só é considerada concluída após a extensão persistir o envio na fila local.
 (() => {
-  const LIST_REFRESH_MS = 60000;
-  let listInFlight = false;
   const MAX_ORIGINAL = 10 * 1024 * 1024;
-  const LIST_KEY = "__sigaPonteLista";
-  let lastList = null;     // último pedido da lista: url, método, corpo e cabeçalhos
-  try { lastList = JSON.parse(sessionStorage.getItem(LIST_KEY) || "null"); } catch { lastList = null; }
+  let lastList = false;    // a página já carregou a lista nesta aba
+  try { sessionStorage.removeItem("__sigaPonteLista"); } catch { /* sobra da versão 1.5.0 */ }
   let syncObserved = false;
   const sentPhotos = new Set();
   const state = (window.__sigaPonteDebug = { syncs: 0, forms: 0, files: 0, sent: 0, checked: 0, current: null, errors: [] });
@@ -148,34 +145,18 @@
       this.addEventListener("load", () => { if (this.status === 200) void collectPhotos(this.responseText); });
     }
     if (url.includes("m=Grid") && url.includes("a=get")) {
-      if (!this.__sigaReplay) {
-        lastList = { url, method: this.__sigaMethod, body, headers: this.__sigaHeaders };
-        state.sessionLost = false;
-        // Guarda o pedido da lista para continuar depois de um F5, sem precisar abrir a lista de novo.
-        if (typeof body === "string") try { sessionStorage.setItem(LIST_KEY, JSON.stringify(lastList)); } catch { /* sem espaço */ }
-      }
-      this.addEventListener("load", () => { if (this.status === 200) publishList(this.responseText); });
+      lastList = true;
+      // Só lê a lista que a própria página pede. O SIGA recusa pedidos repetidos (SESSION_DESTROYED).
+      this.addEventListener("load", () => {
+        const text = this.responseText || "";
+        const lost = this.status === 401 || this.status === 403 || /SESSION_DESTROYED/.test(text.slice(0, 200));
+        if (lost !== !!state.sessionLost) { state.sessionLost = lost; report(); }
+        if (this.status === 200 && !lost) publishList(text);
+      });
     }
     return send.apply(this, arguments);
   };
 
-  setInterval(() => {
-    if (!lastList || listInFlight) return;
-    listInFlight=true;
-    const request = new XMLHttpRequest();
-    request.__sigaReplay = true;
-    request.addEventListener("load", () => {
-      const text = request.responseText || "";
-      if (request.status === 401 || request.status === 403 || /SESSION_DESTROYED/i.test(text) || !/activitiesRows/.test(text)) {
-        // O SIGA pediu login de novo (ou respondeu outra coisa): para de repetir e avisa a extensão.
-        lastList = null; sessionStorage.removeItem(LIST_KEY); state.sessionLost = true; report();
-      } else if (state.sessionLost) { state.sessionLost = false; report(); }
-    });
-    request.open(lastList.method, lastList.url, true);
-    for (const [name, value] of lastList.headers) request.setRequestHeader(name, value);
-    request.timeout=15000; request.addEventListener("loadend",()=>{listInFlight=false});
-    try{request.send(lastList.body)}catch{listInFlight=false;lastList=null;}
-  }, LIST_REFRESH_MS);
   setInterval(report, 20000);
   report();
 })();

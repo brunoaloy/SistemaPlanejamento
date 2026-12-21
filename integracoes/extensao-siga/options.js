@@ -39,7 +39,7 @@ async function render() {
   if(stats.queued) dicas.push("Envios guardados nesta máquina. A extensão tenta entregar quando o servidor voltar.");
   if (!sigaAberto) dicas.push("Abra o SIGA (Console Alocação) neste Chrome e faça login.");
   else dicas.push("As fotos são baixadas quando os detalhes de uma atividade concluída são abertos no SIGA.");
-  if (sigaAberto && !listaOk) dicas.push("Para atualizar a lista, deixe uma aba do SIGA na visão em lista do grupo \"setup manutenção\".");
+  if (sigaAberto && !listaOk) dicas.push("A lista só chega quando o SIGA carrega a lista do \"setup manutenção\" (ao abrir a lista ou apertar F5 nela). O SIGA não aceita que a extensão repita esse pedido sozinha.");
   $("dica").style.display = dicas.length ? "block" : "none";
   $("dica").textContent = dicas.join(" ");
 
