@@ -111,7 +111,7 @@ PROFILE_FINANCE_READ={'/api/service-prices','/api/reports/daily','/api/reports/w
  '/api/overview','/api/measurement/production','/api/measurement/budget'}
 PROFILE_PLANNING_WRITE={
  '/api/program-services','/api/program-services/bulk','/api/program-services/change-dates',
- '/api/program-services/schedule-pending','/api/calendar/reorder','/api/unavailabilities',
+ '/api/program-services/schedule-pending','/api/program-services/unschedule','/api/calendar/reorder','/api/unavailabilities',
  '/api/extra-demands','/api/extra-demands/cities'
 }
 
@@ -128,12 +128,13 @@ def account_profile_options(c,p,profile):
  if profile not in ('planner','supervisor'): codes=[]
  for name in ('can_view_values','can_export'):
   if name in p and type(p[name]) is not bool: raise InvalidRequest('Permissão inválida.')
- return json.dumps(sorted(set(codes))),int(p.get('can_view_values',profile=='finance')),int(p.get('can_export',False))
+ return json.dumps(sorted(set(codes))),int(p.get('can_view_values',profile in ('finance','supervisor'))),int(p.get('can_export',False))
 
 def init_db():
  with database() as c:
   c.execute('PRAGMA journal_mode=WAL')
   c.executescript('''
+  CREATE TABLE IF NOT EXISTS permission_audit(id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL, account TEXT NOT NULL, actor TEXT NOT NULL, changed_at TEXT NOT NULL, before_json TEXT NOT NULL, after_json TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS user_feedback(
    id INTEGER PRIMARY KEY, author TEXT NOT NULL, module TEXT NOT NULL,
    kind TEXT NOT NULL CHECK(kind IN ('problem','improvement')), title TEXT NOT NULL,
@@ -1553,10 +1554,10 @@ class Handler(BaseHTTPRequestHandler):
     or bool(re.fullmatch(r'/api/program-services/[0-9]+',path)))
   elif method=='POST':
    allowed=(path in ('/api/feedback','/api/auth/change-password','/api/program-services/selection')
-    or (profile=='planner' and path in PROFILE_PLANNING_WRITE)
+    or (profile in ('planner','supervisor') and path in PROFILE_PLANNING_WRITE)
     or (profile=='supervisor' and path in ('/api/services/return','/api/services/return-bulk')))
   elif method=='PUT':
-   allowed=profile=='planner' and bool(re.fullmatch(r'/api/(program-services|extra-demands)/[0-9]+',path))
+   allowed=profile in ('planner','supervisor') and bool(re.fullmatch(r'/api/(program-services|extra-demands)/[0-9]+',path))
   if not allowed: send(self,403,{'error':'Seu perfil não permite esta ação.'})
   return allowed
 
@@ -2308,6 +2309,11 @@ class Handler(BaseHTTPRequestHandler):
       if role!=row['role'] and n>=limit: return send(self,409,{'error':f'Limite de {limit} contas ativas para esse perfil atingido.'})
       options=account_profile_options(c,p,profile) if row['profile']!=profile or 'team_codes' in p else (row['profile_teams'],row['can_view_values'],row['can_export'])
       c.execute('UPDATE app_users SET role=?,profile=?,profile_teams=?,can_view_values=?,can_export=? WHERE id=?',(role,profile,*options,uid))
+      before={key:row[key] for key in ('role','profile','profile_teams','can_view_values','can_export')}
+      after=dict(zip(before,(role,profile,*options)))
+      if before!=after:
+       c.execute('INSERT INTO permission_audit(user_id,account,actor,changed_at,before_json,after_json) VALUES(?,?,?,?,?,?)',
+        (uid,row['display_name'],self.user['display_name'],datetime.datetime.now(datetime.timezone.utc).isoformat(timespec='seconds'),json.dumps(before),json.dumps(after)))
       c.commit()
       return send(self,200,{'ok':True,'user':{'id':uid,'role':role,'profile':profile,
        'profile_teams':options[0],'can_view_values':options[1],'can_export':options[2]}})
@@ -2387,7 +2393,7 @@ class Handler(BaseHTTPRequestHandler):
     if data['status'] not in allowed_status: data['status']='Pendente'
     with database() as c:
      actor=require_operator(c); now=datetime.datetime.now().isoformat(timespec='seconds')
-     if self.user.get('profile')=='planner' and self.command=='PUT':
+     if self.user.get('profile') in ('planner','supervisor') and self.command=='PUT':
       c.execute('BEGIN IMMEDIATE')
       existing=c.execute('SELECT team_code FROM extra_demands WHERE id=?',(int(em.group(1)),)).fetchone()
       if not existing: return send(self,404,{'error':'Demanda extra não encontrada.'})
@@ -2596,6 +2602,24 @@ class Handler(BaseHTTPRequestHandler):
     self.end_headers()
     self.wfile.write(workbook)
     return
+   if path=='/api/program-services/unschedule':
+    sid=p.get('id'); revision=p.get('revision')
+    if type(sid) is not int or type(revision) is not int:
+     return send(self,400,{'error':'Informe a programação e sua revisão.'})
+    with database() as c:
+     c.execute('BEGIN IMMEDIATE')
+     old=c.execute('SELECT * FROM program_services WHERE id=?',(sid,)).fetchone()
+     if not old: return send(self,404,{'error':'Programação não encontrada.'})
+     if not self._teams_allowed(old['team_code']): return
+     if old['revision']!=revision: return send(self,409,{'error':'A programação mudou. Atualize a tela.'})
+     if old['status'] or c.execute('SELECT 1 FROM service_return_history WHERE program_service_id=? LIMIT 1',(sid,)).fetchone():
+      return send(self,409,{'error':'Programação com retorno registrado. Utilize a reprogramação ou solicite revisão administrativa.'})
+     if not old['scheduled_date'] and not old['team_code']: return send(self,409,{'error':'A ordem já está na fila a programar.'})
+     actor=require_operator(c)
+     add_history(c,sid,old['team_code'],old['scheduled_date'],old['status'],'',actor,'Desprogramação')
+     c.execute("UPDATE program_services SET scheduled_date='',team_code='',sequence_no=0,support_teams='',updated_at=? WHERE id=?",(datetime.datetime.now().isoformat(timespec='seconds'),sid))
+     refresh_current_return(c,old['execution_order'])
+    return send(self,200,{'ok':True})
    if path=='/api/program-services/change-dates':
     revisions,date=programming_batch(p)
     with database() as c:
@@ -2743,7 +2767,7 @@ class Handler(BaseHTTPRequestHandler):
     if data['status'] not in {'Executado','Pendente','Reprogramada','N/A'}: return send(self,400,{'error':'Status inválido.'})
     with database() as c:
      actor=require_operator(c); now=datetime.datetime.now().isoformat(timespec='seconds')
-     if self.user.get('profile')=='planner' and self.command=='PUT':
+     if self.user.get('profile') in ('planner','supervisor') and self.command=='PUT':
       c.execute('BEGIN IMMEDIATE')
       existing=c.execute('SELECT team_code FROM extra_demands WHERE id=?',(int(em.group(1)),)).fetchone()
       if not existing: return send(self,404,{'error':'Demanda extra não encontrada.'})

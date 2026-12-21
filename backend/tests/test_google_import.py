@@ -98,8 +98,8 @@ class GoogleImportTest(unittest.TestCase):
             self.assertEqual(self.call("/teams", "usuario")[0], 200)
             self.assertEqual(self.call("/admin/users", "usuario")[0], 403)
             self.assertEqual(self.call("/services/export", "usuario")[0], 403)
-            self.assertEqual(self.call("/service-prices", "usuario")[0], 200 if role == "finance" else 403)
-            if role != "planner":
+            self.assertEqual(self.call("/service-prices", "usuario")[0], 200 if role in ("finance", "supervisor") else 403)
+            if role not in ("planner", "supervisor"):
                 self.assertEqual(self.call("/program-services", "usuario", {})[0], 403)
 
         unavailable = {"teams": [team], "start_date": "2026-12-10", "end_date": "2026-12-10",
