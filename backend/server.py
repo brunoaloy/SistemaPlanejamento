@@ -1392,6 +1392,16 @@ def day_planning_load(c,team,date):
  extras=c.execute('SELECT COUNT(*) FROM extra_demands WHERE team_code=? AND scheduled_date=?',(team,date)).fetchone()[0]
  return scheduled+extras
 
+# Tipo de serviço da ordem (campo EQUIPE PEP) e letras das equipes que podem executá-lo:
+# RS-OSO-T… = TAT, RS-OSO-V… = Linha Viva, RS-OSO-P… = PV, RS-OSO-O… = Linha Morta. Tipos fora da tabela não restringem.
+SERVICE_TYPE_TEAMS={'TT':{'T'},'LV':{'V','P'},'PV':{'V','P'},'LM':{'O'}}
+
+def team_accepts_service(team,service_type):
+ allowed=SERVICE_TYPE_TEAMS.get(service_type)
+ if not allowed: return True
+ match=re.fullmatch(r'RS-OSO-([A-Z])\d+M',team or '')
+ return bool(match) and match.group(1) in allowed
+
 def planning_suggestions(c,user,date,teams,limit):
  if not 1<=limit<=100 or not teams or len(teams)>len(PRIMARY_TEAMS):
   raise InvalidRequest('Selecione equipes e um limite diário de 1 a 100.')
@@ -1409,7 +1419,7 @@ def planning_suggestions(c,user,date,teams,limit):
   WHERE (TRIM(scheduled_date)='' OR TRIM(team_code)='') AND (TRIM(team_code)='' OR team_code IN (SELECT value FROM json_each(?)))
   ORDER BY created_at,id LIMIT 300""",(json.dumps(teams),)).fetchall()
  sources=latest_service_payloads(c,(row['execution_order'] for row in candidates))
- seen=set(); skipped=0
+ seen=set(); skipped=0; incompatible=0
  for row in candidates:
   eligible=[group for group in groups if len(group['items'])<group['capacity'] and (not row['team_code'] or row['team_code']==group['team'])]
   if not eligible: continue
@@ -1417,11 +1427,16 @@ def planning_suggestions(c,user,date,teams,limit):
   if order in seen or order not in sources or programming_state(c,order)!='Encontrada e disponível':
    skipped+=1
    continue
-  group=min(eligible,key=lambda value:(value['load']+len(value['items']),value['team']))
   source=sources[order]
-  group['items'].append({'id':row['id'],'revision':row['revision'],'order':order,'description':source.get('DESCRIÇÃO DA AÇÃO P/ DEF') or '', 'al':source.get('AL') or ''})
+  service_type=str(source.get('EQUIPE PEP') or '').strip().upper()
+  eligible=[group for group in eligible if team_accepts_service(group['team'],service_type)]
+  if not eligible:
+   incompatible+=1
+   continue
+  group=min(eligible,key=lambda value:(value['load']+len(value['items']),value['team']))
+  group['items'].append({'id':row['id'],'revision':row['revision'],'order':order,'description':source.get('DESCRIÇÃO DA AÇÃO P/ DEF') or '', 'al':source.get('AL') or '','service_type':service_type})
   seen.add(order)
- return {'date':date,'limit':limit,'groups':groups,'candidates':len(candidates),'skipped':skipped}
+ return {'date':date,'limit':limit,'groups':groups,'candidates':len(candidates),'skipped':skipped,'incompatible':incompatible}
 
 def agent_status():
  path=DATA_DIR/'monitor.db'
@@ -3002,6 +3017,10 @@ class Handler(BaseHTTPRequestHandler):
        return send(self,409,{'error':'A data ou a disponibilidade da equipe mudou. Gere uma nova sugestão.'})
       if day_planning_load(c,team,date)+len(rows)>capacity:
        return send(self,409,{'error':'A capacidade da equipe mudou. Gere uma nova sugestão.'})
+      payloads=latest_service_payloads(c,(row['execution_order'] for row in rows))
+      wrong=[row['execution_order'] for row in rows if not team_accepts_service(team,str((payloads.get(row['execution_order']) or {}).get('EQUIPE PEP') or '').strip().upper())]
+      if wrong:
+       return send(self,409,{'error':f'Ordem {wrong[0]} é de outro tipo de equipe. Gere uma nova sugestão.'})
      conflict=scheduling_conflict(c,team,date,p.get('unavailability_ack'))
      if conflict: return send(self,409,conflict)
      sequence=c.execute('SELECT COALESCE(MAX(sequence_no),0) FROM program_services WHERE team_code=? AND scheduled_date=?',(team,date)).fetchone()[0]

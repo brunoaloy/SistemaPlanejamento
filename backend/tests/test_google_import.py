@@ -203,6 +203,17 @@ class GoogleImportTest(unittest.TestCase):
         self.assertEqual(self.call("/admin/agent/run","admin-a",{})[0],202)
         self.assertTrue(self.call("/admin/agent","admin-a")[1]["pending"])
 
+    def test_service_type_matches_team_type(self):
+        accepts=self.app.team_accepts_service
+        self.assertTrue(accepts("RS-OSO-T001M","TT"))
+        self.assertFalse(accepts("RS-OSO-V002M","TT"))
+        self.assertFalse(accepts("RS-OSO-P001M","TT"))
+        self.assertTrue(accepts("RS-OSO-V003M","LV") and accepts("RS-OSO-P005M","PV"))
+        self.assertFalse(accepts("RS-OSO-T002M","LV"))
+        self.assertTrue(accepts("RS-OSO-O001M","LM"))
+        self.assertFalse(accepts("RS-OSO-P002M","LM"))
+        self.assertTrue(accepts("RS-OSO-P002M","PO"))
+
     def test_siga_sync_feeds_map(self):
         team=self.app.PRIMARY_TEAMS[0]
         self.preview("map",orders=("6001000001",))

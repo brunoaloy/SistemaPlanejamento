@@ -77,9 +77,9 @@ export function OperationalIntelligence(){
  </div>;
 }
 
-type Suggestion={id:number;revision:number;order:string;description:string;al:string};
+type Suggestion={id:number;revision:number;order:string;description:string;al:string;service_type:string};
 type Group={team:string;load:number;capacity:number;unavailable:boolean;items:Suggestion[]};
-type Preview={date:string;limit:number;groups:Group[];candidates:number;skipped:number};
+type Preview={date:string;limit:number;groups:Group[];candidates:number;skipped:number;incompatible:number};
 export function SmartPlanning({teams,onChanged}:{teams:string[];onChanged:()=>void}){
  const [date,setDate]=useState(todayISO);
  const [limit,setLimit]=useState(10);
@@ -114,17 +114,17 @@ export function SmartPlanning({teams,onChanged}:{teams:string[];onChanged:()=>vo
   finally{setSaving(null)}
  }
  return <div className="intelligence-page"><section className="panel">
-  <div className="panelhead"><div><h2><CalendarDays size={19}/> Sugestão de distribuição</h2><p>Escolha as equipes aptas ao tipo de serviço. A distribuição usa a carga existente, o limite diário e as indisponibilidades, com revisão manual antes de programar.</p></div></div>
+  <div className="panelhead"><div><h2><CalendarDays size={19}/> Sugestão de distribuição</h2><p>A sugestão respeita o tipo de cada ordem (EQUIPE PEP): TT só para equipes T, LV e PV só para equipes V e P, LM só para equipes O. A distribuição usa a carga existente, o limite diário e as indisponibilidades, com revisão manual antes de programar.</p></div></div>
   <div className="intelligence-controls"><label>Data<input type="date" min={todayISO()} value={date} disabled={loading||!!saving} onChange={event=>{setDate(event.target.value);reset()}}/></label><label>Limite de serviços por equipe<input type="number" min={1} max={100} value={limit} disabled={loading||!!saving} onChange={event=>{setLimit(Number(event.target.value));reset()}}/></label><button className="primary" disabled={loading||!!saving||!selectedTeams.length||!date||limit<1||limit>100} onClick={()=>void generate()}>{loading?'Calculando…':'Gerar sugestão'}</button></div>
   <fieldset className="intelligence-team-select"><legend>Equipes aptas e autorizadas</legend>{teams.map(team=><label key={team}><input type="checkbox" disabled={loading||!!saving} checked={selectedTeams.includes(team)} onChange={event=>{setSelectedTeams(previous=>event.target.checked?[...previous,team]:previous.filter(code=>code!==team));reset()}}/>{team}</label>)}</fieldset>
   {!teams.length&&<p className="warning">Nenhuma equipe primária está vinculada ao seu perfil.</p>}
   {error&&<p role="alert" className="warning">{error}</p>}{notice&&<p role="status" className="notice">{notice}</p>}
  </section>
- {preview&&<section className="panel"><div className="panelhead"><div><h2>Prévia para {br(preview.date)}</h2><p>{preview.candidates} registros da fila avaliados · {preview.skipped} registros sem condição de lançamento. Selecione as ordens que deseja confirmar.</p></div></div>
+ {preview&&<section className="panel"><div className="panelhead"><div><h2>Prévia para {br(preview.date)}</h2><p>{preview.candidates} registros da fila avaliados · {preview.skipped} registros sem condição de lançamento · {preview.incompatible} sem equipe compatível entre as selecionadas (TT só para equipes T; LV e PV só para V e P; LM só para O). Selecione as ordens que deseja confirmar.</p></div></div>
   <div className="intelligence-groups">{preview.groups.map(group=><article className="intelligence-group" key={group.team}><div className="intelligence-group-heading"><div><h3>{group.team}</h3><small>{group.unavailable?'Indisponível no dia':group.load+' serviços/demandas já programados · '+group.capacity+' vagas de referência'}</small></div>
    <button className="primary" disabled={!!saving||!group.items.some(item=>selected.includes(item.id))} onClick={()=>void apply(group)}>{saving===group.team?'Programando…':'Confirmar selecionadas'}</button></div>
    {group.items.length?<><label className="intelligence-select-all"><input type="checkbox" checked={group.items.every(item=>selected.includes(item.id))} disabled={!!saving} onChange={event=>setSelected(previous=>event.target.checked?[...new Set([...previous,...group.items.map(item=>item.id)])]:previous.filter(id=>!group.items.some(item=>item.id===id)))}/> Selecionar todas desta equipe</label>
-    {group.items.map(item=><label className="intelligence-order" key={item.id}><input type="checkbox" checked={selected.includes(item.id)} disabled={!!saving} onChange={event=>setSelected(previous=>event.target.checked?[...previous,item.id]:previous.filter(id=>id!==item.id))}/><span><b>{item.order}</b><small>{item.description||'Descrição indisponível'}{item.al?' · '+item.al:''}</small></span></label>)}</>:<p>Nenhuma sugestão para esta equipe.</p>}
+    {group.items.map(item=><label className="intelligence-order" key={item.id}><input type="checkbox" checked={selected.includes(item.id)} disabled={!!saving} onChange={event=>setSelected(previous=>event.target.checked?[...previous,item.id]:previous.filter(id=>id!==item.id))}/><span><b>{item.order}</b>{item.service_type&&<em className="service-type">{item.service_type}</em>}<small>{item.description||'Descrição indisponível'}{item.al?' · '+item.al:''}</small></span></label>)}</>:<p>Nenhuma sugestão para esta equipe.</p>}
   </article>)}</div>
  </section>}
  </div>;
