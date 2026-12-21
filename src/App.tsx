@@ -1443,7 +1443,7 @@ setProgramConflict(false);setModalDirty(false);setEditing(p);setOs(p.execution_o
   finally{setBusy(false);}
  }
  if(authMode!=='app'||!currentUser)return <><div className="auth-theme">{themeControl}</div><AuthScreen mode={authMode} setMode={setAuthMode} onAuthenticated={handleAuthenticated}/></>;
- if(currentUser.area==='works'||(currentUser.role==='admin'&&adminWorks))return <WorksWorkspace name={currentUser.display_name} isAdmin={currentUser.role==='admin'} themeControl={themeControl} onBack={()=>setAdminWorks(false)} onLogout={()=>void logout()}/>;
+ if(currentUser.area==='works'||(currentUser.role==='admin'&&adminWorks))return <WorksWorkspace name={currentUser.display_name} isAdmin={currentUser.role==='admin'} themeControl={themeControl} onBack={()=>setAdminWorks(false)} onLogout={()=>void logout()} accountSettings={<AccountSettings user={currentUser} onLogout={logout} onNotice={setNotice}/>}/>;
  return <div className="shell" data-sidebar={sidebar} data-density={density} data-expanded={workspaceExpanded}>
  <aside className="side" aria-label="Sistema de Planejamento">
   <div className="brand"><img className="brand-icon" src="/planejamento.ico" alt="" width={38} height={38}/><strong>Sistema de<br/>Planejamento</strong></div>

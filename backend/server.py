@@ -194,6 +194,14 @@ def init_db():
   c.execute('PRAGMA journal_mode=WAL')
   ensure_siga_tables(c)
   c.executescript('''
+  CREATE TABLE IF NOT EXISTS works_programs(
+   id TEXT PRIMARY KEY, source_key TEXT UNIQUE, cells TEXT NOT NULL,
+   revision INTEGER NOT NULL DEFAULT 1, updated_by TEXT NOT NULL, updated_at TEXT NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS works_program_history(
+   id INTEGER PRIMARY KEY, program_id TEXT NOT NULL, old_cells TEXT NOT NULL,
+   new_cells TEXT NOT NULL, user_id INTEGER NOT NULL, changed_at TEXT NOT NULL
+  );
   CREATE TABLE IF NOT EXISTS permission_audit(id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL, account TEXT NOT NULL, actor TEXT NOT NULL, changed_at TEXT NOT NULL, before_json TEXT NOT NULL, after_json TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS user_feedback(
    id INTEGER PRIMARY KEY, author TEXT NOT NULL, module TEXT NOT NULL,
@@ -1048,9 +1056,9 @@ WORKS_TABS={
 _works_lock=threading.Lock()
 _works_cache={}
 
-def works_page(section,page,limit,search):
- if section not in WORKS_TABS or page<1 or limit not in (10,25,50,100):
-  raise InvalidRequest('Aba ou paginação inválida.')
+def works_source(section):
+ if section not in WORKS_TABS:
+  raise InvalidRequest('Aba inválida.')
  gid,end_column,header_count=WORKS_TABS[section]
  with _works_lock:
   cached=_works_cache.get(section)
@@ -1064,12 +1072,128 @@ def works_page(section,page,limit,search):
     headers.append(' / '.join(dict.fromkeys(labels)) or f'Coluna {index+1}')
    cached=(time.monotonic()+90,title,headers,[(line,row) for line,row in rows if line>header_count],datetime.datetime.now().isoformat(timespec='seconds'))
    _works_cache[section]=cached
- _,title,headers,rows,updated=cached
+ return cached
+
+WORKS_PROGRAM_FIELDS=('DATA','EQUIPE','PEP/NOTA','DESC OBRA','SERVIÇO','INTERVENÇÃO','Nº SI',
+ 'POSTES LM A EXECUTAR','POSTES LV A EXECUTAR','TRAFO/EQUIP A EXECUTAR','CABO A EXECUTAR (m)',
+ 'BASE A EXECUTAR','EXECUÇÃO','OBRA CONCLUÍDA','MOTIVO Ñ EXEC.','OBSERVAÇÕES GERAIS')
+
+def works_program_source():
+ _,title,headers,rows,updated=works_source('program')
+ if tuple(headers[:16])!=WORKS_PROGRAM_FIELDS:
+  raise InvalidRequest('Os cabeçalhos da Programação_V2 mudaram. Confira a origem.')
+ seen={}
+ result=[]
+ for line,cells in rows:
+  cells=(cells+['']*16)[:16]
+  if not program_sheet_date(cells[0]) or not cells[1].strip(): continue
+  digest=hashlib.sha256(json.dumps(cells,ensure_ascii=False).encode()).hexdigest()
+  seen[digest]=seen.get(digest,0)+1
+  key=f'{digest}:{seen[digest]}'
+  result.append({'id':'source:'+key,'source_key':key,'line':line,'cells':cells,'revision':0,'origin':'Planilha'})
+ return result,updated
+
+def works_program_rows(c):
+ original,updated=works_program_source()
+ local=[dict(row) for row in c.execute('SELECT * FROM works_programs')]
+ overrides={r['source_key']:r for r in local if r['source_key']}
+ result=[]
+ for row in original:
+  edit=overrides.pop(row['source_key'],None)
+  result.append({**row,'id':edit['id'],'cells':json.loads(edit['cells']),'revision':edit['revision'],'origin':'Editado no sistema'} if edit else row)
+ for edit in local:
+  if edit['source_key'] and edit['source_key'] not in overrides: continue
+  result.append({'id':edit['id'],'source_key':edit['source_key'],'line':None,'cells':json.loads(edit['cells']),
+   'revision':edit['revision'],'origin':'Origem alterada — revisar' if edit['source_key'] else 'Sistema'})
+ return result,updated
+
+def works_page(section,page,limit,search,column=None,value=''):
+ if page<1 or limit not in (10,25,50,100): raise InvalidRequest('Paginação inválida.')
+ if section=='program':
+  with database() as c: rows,updated=works_program_rows(c)
+  title='Programação_V2'; headers=list(WORKS_PROGRAM_FIELDS)
+ else:
+  _,title,headers,source,updated=works_source(section)
+  rows=[{'line':line,'cells':cells} for line,cells in source]
+ if column is not None and not 0<=column<len(headers): raise InvalidRequest('Coluna inválida.')
  terms=search.casefold().split()
- matching=[(line,row) for line,row in rows if all(term in ' '.join(row).casefold() for term in terms)]
+ matching=[row for row in rows if all(term in ' '.join(row['cells']).casefold() for term in terms) and
+  (column is None or not value or value.casefold() in (row['cells'][column] if column<len(row['cells']) else '').casefold())]
  start=(page-1)*limit
- return {'title':title,'headers':headers,'rows':[{'line':line,'cells':row} for line,row in matching[start:start+limit]],
+ return {'title':title,'headers':headers,'rows':matching[start:start+limit],
   'total':len(matching),'page':page,'limit':limit,'updated_at':updated}
+
+def works_team_codes():
+ _,_,_,rows,_=works_source('teams')
+ return sorted({row[0].strip().upper() for _,row in rows if row and re.fullmatch(r'RS-OSO-[A-Z]\d+M',row[0].strip().upper())})
+
+def works_calendar(mode,start,end):
+ if mode not in ('program','schedule','executed') or not 0<=(datetime.date.fromisoformat(end)-datetime.date.fromisoformat(start)).days<=6:
+  raise InvalidRequest('Selecione uma semana válida.')
+ entries=[]; teams=[]
+ if mode=='program':
+  with database() as c: rows,updated=works_program_rows(c)
+  teams=works_team_codes()
+  for row in rows:
+   cells=row['cells']; day=program_sheet_date(cells[0]); team=cells[1].strip().upper()
+   if day and start<=day<=end:
+    entries.append({'date':day,'team':team,'title':cells[2] or cells[3],'description':cells[4] or cells[15],
+     'status':cells[12],'intervention':cells[5],'record':row})
+ else:
+  _,_,headers,rows,updated=works_source(mode)
+  first=3 if mode=='schedule' else 2
+  teams=[label for label in headers[first:] if label and not label.startswith('Coluna ')]
+  for line,cells in rows:
+   day=program_sheet_date(cells[0] if cells else '')
+   if not day or not start<=day<=end: continue
+   for pos,label in enumerate(headers[first:],first):
+    text=cells[pos].strip() if pos<len(cells) else ''
+    if text and label in teams:
+     entries.append({'date':day,'team':label,'title':text.split(' - ')[0][:100],'description':text,
+      'status':'Registro de execução' if mode=='executed' else '', 'intervention':'','record':None})
+ return {'teams':list(dict.fromkeys(teams+[item['team'] for item in entries])),'entries':entries,'updated_at':updated}
+
+def works_can_write(user):
+ return user['role']=='admin' or (user.get('area')=='works' and user.get('profile') not in ('viewer','finance') and
+  (not user.get('profile') or 'planning' in user['write_modules']))
+
+def save_works_program(c,user,p,original,teams):
+ if not works_can_write(user): raise PermissionError('Seu perfil não permite alterar a programação de Obras.')
+ cells=p.get('cells')
+ if not isinstance(cells,list) or len(cells)!=16 or any(not isinstance(v,str) or len(v)>5000 for v in cells):
+  raise InvalidRequest('Preencha os campos da programação.')
+ cells=[v.strip() for v in cells]
+ day=program_sheet_date(cells[0]); cells[1]=cells[1].upper()
+ if not day or cells[1] not in teams or not cells[2]: raise InvalidRequest('Informe data, equipe válida e PEP/Nota.')
+ cells[0]=datetime.date.fromisoformat(day).strftime('%d/%m/%Y')
+ for v in cells[7:12]:
+  if v and not re.fullmatch(r'\d+(?:[.,]\d+)?',v): raise InvalidRequest('Informe quantitativos não negativos.')
+ source_key=None; old=[]; revision=p.get('revision'); identifier=p.get('id')
+ if identifier:
+  if not isinstance(identifier,str) or type(revision) is not int: raise InvalidRequest('Registro inválido.')
+  if identifier.startswith('source:'):
+   source=next((r for r in original if r['id']==identifier),None)
+   if not source or revision!=0: raise InvalidRequest('A origem mudou. Atualize a programação.')
+   source_key=source['source_key']; old=source['cells']
+   if c.execute('SELECT 1 FROM works_programs WHERE source_key=?',(source_key,)).fetchone():
+    raise InvalidRequest('Registro já alterado. Atualize a programação.')
+   identifier=None
+  else:
+   row=c.execute('SELECT * FROM works_programs WHERE id=?',(identifier,)).fetchone()
+   if not row or row['revision']!=revision: raise InvalidRequest('Registro alterado por outro usuário. Atualize a programação.')
+   old=json.loads(row['cells'])
+ if user['role']!='admin' and user.get('profile') and 'returns' not in user['write_modules']:
+  if cells[12:15]!=(old[12:15] if old else ['','','']): raise PermissionError('Seu perfil não permite registrar retorno.')
+ now=datetime.datetime.now().isoformat(timespec='seconds')
+ if identifier:
+  c.execute('UPDATE works_programs SET cells=?,revision=revision+1,updated_by=?,updated_at=? WHERE id=?',(json.dumps(cells,ensure_ascii=False),user['display_name'],now,identifier))
+ else:
+  identifier=uuid.uuid4().hex
+  c.execute('INSERT INTO works_programs(id,source_key,cells,updated_by,updated_at) VALUES(?,?,?,?,?)',(identifier,source_key,json.dumps(cells,ensure_ascii=False),user['display_name'],now))
+ c.execute('INSERT INTO works_program_history(program_id,old_cells,new_cells,user_id,changed_at) VALUES(?,?,?,?,?)',
+  (identifier,json.dumps(old,ensure_ascii=False),json.dumps(cells,ensure_ascii=False),user['id'],now))
+ return identifier
+
 
 def google_sheet_rows(spreadsheet_id,gid):
  target,values,email=read_google_sheet_values(spreadsheet_id,gid)
@@ -1874,10 +1998,10 @@ class Handler(BaseHTTPRequestHandler):
  def _profile_access(self, method, path):
   if self.user['role']!='admin':
    if self.user.get('area')=='works':
-    allowed=(method=='GET' and path in ('/api/auth/me','/api/works','/api/feedback/mine')) or (method=='POST' and path in ('/api/auth/change-password','/api/feedback'))
+    allowed=(method=='GET' and path in ('/api/auth/me','/api/works','/api/works/calendar','/api/works/teams','/api/feedback/mine')) or (method=='POST' and path in ('/api/auth/change-password','/api/feedback','/api/works/program'))
     if not allowed: send(self,403,{'error':'Seu acesso é restrito ao módulo Obras.'})
     return allowed
-   if path=='/api/works':
+   if path.startswith('/api/works'):
     send(self,403,{'error':'Seu acesso é restrito à Manutenção.'}); return False
   profile=self.user.get('profile')
   if not profile or self.user['role']=='admin': return True
@@ -1945,12 +2069,20 @@ class Handler(BaseHTTPRequestHandler):
    with database() as c: count=c.execute('SELECT COUNT(*) n FROM app_users').fetchone()['n']
    return send(self,200,{'setup_required':count==0})
   if not self._authorize() or not self._profile_access('GET',path): return
+  if path=='/api/works/teams':
+   try: return send(self,200,{'teams':works_team_codes(),'can_write':works_can_write(self.user)})
+   except ValueError: return send(self,502,{'error':'Não foi possível carregar as equipes de Obras.'})
+  if path=='/api/works/calendar':
+   try:
+    result=works_calendar(q.get('mode',['program'])[0],q.get('start',[''])[0],q.get('end',[''])[0])
+    return send(self,200,result,compress=True)
+   except (InvalidRequest,ValueError) as error: return send(self,400,{'error':str(error)})
   if path=='/api/works':
    try:
     section=q.get('tab',['program'])[0]
     page=int(q.get('page',['1'])[0]); limit=int(q.get('limit',['25'])[0])
     search=q.get('search',[''])[0][:100]
-    return send(self,200,works_page(section,page,limit,search),compress=True)
+    return send(self,200,works_page(section,page,limit,search,int(q['column'][0]) if 'column' in q else None,q.get('value',[''])[0][:100]),compress=True)
    except InvalidRequest as error: return send(self,400,{'error':str(error)})
    except ValueError: return send(self,502,{'error':'Não foi possível consultar a planilha de Obras. Confira a conexão e o compartilhamento com a conta de serviço.'})
   if path=='/api/admin/operations':
@@ -2545,6 +2677,16 @@ class Handler(BaseHTTPRequestHandler):
     with database() as c: c.execute('DELETE FROM app_sessions WHERE token_hash=?',(token_hash,))
     self._clear_session_cookie(); return send(self,200,{'ok':True})
    if not self._authorize() or not self._profile_access('POST',path): return
+   if path=='/api/works/program':
+    try:
+     original,_=works_program_source(); teams=works_team_codes()
+     with database() as c:
+      c.execute('BEGIN IMMEDIATE')
+      identifier=save_works_program(c,self.user,p,original,teams)
+     return send(self,200,{'id':identifier})
+    except PermissionError as error: return send(self,403,{'error':str(error)})
+    except InvalidRequest as error: return send(self,400,{'error':str(error)})
+    except ValueError: return send(self,502,{'error':'Não foi possível consultar a origem de Obras.'})
    if path=='/api/admin/agent/run':
     if not self._require_admin(): return
     flag=DATA_DIR/'agent_request.flag'
