@@ -4,21 +4,59 @@
   <meta charset="utf-8">
   <title>Ponte SIGA</title>
   <style>
-    body { font: 13px system-ui, sans-serif; width: 340px; margin: 14px; color: #1e293b; }
-    h1 { font-size: 15px; margin: 0 0 10px; }
-    label { display: grid; gap: 4px; margin-bottom: 10px; font-weight: 600; }
+    body { font: 13px system-ui, sans-serif; width: 360px; margin: 0; color: #1e293b; background: #f8fafc; }
+    header { display: flex; align-items: center; gap: 10px; padding: 12px 14px; background: #17263a; color: #fff; }
+    header h1 { font-size: 14px; margin: 0; flex: 1; }
+    #geral { padding: 3px 9px; border-radius: 999px; font-size: 12px; font-weight: 700; background: #64748b; }
+    #geral.ok { background: #16a34a; } #geral.aviso { background: #f59e0b; } #geral.erro { background: #dc2626; }
+    main { padding: 10px 12px; display: grid; gap: 8px; }
+    section { background: #fff; border: 1px solid #e2e8f0; border-radius: 9px; padding: 9px 11px; }
+    section h2 { font-size: 12px; margin: 0 0 6px; color: #475569; text-transform: uppercase; letter-spacing: .03em; }
+    .linha { display: flex; justify-content: space-between; gap: 10px; padding: 2px 0; }
+    .linha span:first-child { color: #64748b; }
+    .ponto { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; background: #94a3b8; }
+    .ponto.ok { background: #16a34a; } .ponto.aviso { background: #f59e0b; } .ponto.erro { background: #dc2626; }
+    #dica { color: #92400e; background: #fffbeb; border-color: #fde68a; display: none; }
+    #erros { color: #b91c1c; font-size: 12px; white-space: pre-line; }
+    button { padding: 7px 12px; border: 0; border-radius: 7px; background: #1d4ed8; color: #fff; font-weight: 600; cursor: pointer; }
+    button.secundario { background: #e2e8f0; color: #1e293b; }
+    .acoes { display: flex; gap: 8px; }
+    details summary { cursor: pointer; color: #475569; font-weight: 600; }
+    label { display: grid; gap: 4px; margin: 8px 0; font-weight: 600; }
     input { padding: 7px; border: 1px solid #cbd5e1; border-radius: 6px; font: inherit; }
-    button { padding: 7px 12px; border: 0; border-radius: 6px; background: #1d4ed8; color: #fff; font-weight: 600; cursor: pointer; }
-    #status { margin-top: 12px; padding: 9px; border-radius: 6px; background: #f1f5f9; white-space: pre-line; }
-    .ok { border-left: 4px solid #16a34a; } .erro { border-left: 4px solid #dc2626; }
   </style>
 </head>
 <body>
-  <h1>Ponte SIGA → Sistema de Planejamento</h1>
-  <label>Endereço do sistema<input id="server" placeholder="http://192.168.45.152:8766"></label>
-  <label>Chave de integração<input id="key" type="password" autocomplete="off"></label>
-  <button id="save">Salvar</button>
-  <div id="status">Nenhum envio ainda. Deixe o Console Alocação do SIGA aberto em visão de lista.</div>
+  <header><h1>Ponte SIGA → Sistema</h1><span id="geral">…</span></header>
+  <main>
+    <section id="dica"></section>
+    <section>
+      <h2>Conexão</h2>
+      <div class="linha"><span><i class="ponto" id="p-servidor"></i>Sistema de Planejamento</span><b id="servidor">—</b></div>
+      <div class="linha"><span><i class="ponto" id="p-siga"></i>Aba do SIGA</span><b id="siga">—</b></div>
+      <div class="linha"><span><i class="ponto" id="p-lista"></i>Lista de atividades</span><b id="lista">—</b></div>
+    </section>
+    <section>
+      <h2>Fotos</h2>
+      <div class="linha"><span><i class="ponto" id="p-busca"></i>Busca automática</span><b id="busca">—</b></div>
+      <div class="linha"><span>Baixando agora</span><b id="agora">—</b></div>
+      <div class="linha"><span>Na fila desta aba</span><b id="fila">—</b></div>
+      <div class="linha"><span>Atividades concluídas pendentes</span><b id="pendentes">—</b></div>
+      <div class="linha"><span>Fotos no sistema</span><b id="total">—</b></div>
+      <div class="linha"><span>Enviadas hoje</span><b id="hoje">—</b></div>
+      <div class="linha"><span>Última foto</span><b id="ultima">—</b></div>
+    </section>
+    <section id="secao-erros" style="display:none"><h2>Últimos erros</h2><div id="erros"></div></section>
+    <div class="acoes"><button id="verificar">Verificar agora</button></div>
+    <section>
+      <details id="config">
+        <summary>Configuração</summary>
+        <label>Endereço do sistema<input id="server" placeholder="http://192.168.45.152:8766"></label>
+        <label>Chave de integração<input id="key" type="password" autocomplete="off"></label>
+        <button id="save" class="secundario">Salvar</button>
+      </details>
+    </section>
+  </main>
   <script src="options.js"></script>
 </body>
 </html>

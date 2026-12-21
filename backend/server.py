@@ -1478,18 +1478,48 @@ def ensure_siga_tables(c):
  c.execute('''CREATE TABLE IF NOT EXISTS siga_photos(file_id TEXT PRIMARY KEY,aid TEXT NOT NULL,form_label TEXT NOT NULL DEFAULT '',
   name TEXT NOT NULL DEFAULT '',size INTEGER NOT NULL,created_at TEXT NOT NULL)''')
  c.execute('CREATE INDEX IF NOT EXISTS idx_siga_photos_aid ON siga_photos(aid)')
+ c.execute('CREATE TABLE IF NOT EXISTS siga_photo_checks(aid TEXT PRIMARY KEY,checked_at TEXT NOT NULL,found INTEGER NOT NULL)')
 
 SIGA_PHOTO_DIR=DATA_DIR/'fotos_siga'
+SIGA_PHOTO_MAX=10*1024*1024
+
+def siga_pending(c,limit=20):
+ """Atividades concluídas no SIGA cujas fotos ainda não foram buscadas (ou sem fotos há mais de 2 h, nos últimos 2 dias)."""
+ today=datetime.date.today()
+ recheck=(datetime.datetime.now()-datetime.timedelta(hours=2)).isoformat(timespec='seconds')
+ rows=c.execute('''SELECT a.aid,a.activity_date,a.execution_order FROM siga_activities a LEFT JOIN siga_photo_checks k ON k.aid=a.aid
+  WHERE a.status='concluído' AND a.activity_date>=? AND (k.aid IS NULL OR (k.found=0 AND k.checked_at<? AND a.activity_date>=?))
+  ORDER BY k.aid IS NOT NULL,a.activity_date DESC,a.aid LIMIT ?''',
+  ((today-datetime.timedelta(days=30)).isoformat(),recheck,(today-datetime.timedelta(days=2)).isoformat(),limit)).fetchall()
+ return [{'aid':r['aid'],'date':r['activity_date'],'order':r['execution_order']} for r in rows]
+
+def siga_photo_status(c):
+ today=datetime.date.today().isoformat()
+ sync=c.execute('SELECT synced_at,received FROM siga_sync WHERE id=1').fetchone()
+ photos=c.execute("SELECT COUNT(*) n,COALESCE(SUM(size),0) bytes,MAX(created_at) last,SUM(created_at>=?) today FROM siga_photos",(today,)).fetchone()
+ return {'list_synced_at':sync['synced_at'] if sync else None,'list_received':sync['received'] if sync else 0,
+  'photos':photos['n'],'photos_today':photos['today'] or 0,'photos_mb':round(photos['bytes']/1048576,1),'last_photo_at':photos['last'],
+  'pending':len(siga_pending(c,1000)),'checked':c.execute('SELECT COUNT(*) FROM siga_photo_checks').fetchone()[0]}
+
+def mark_siga_checked(c,p):
+ aid=str(p.get('aid') or '').strip(); found=p.get('found')
+ if not re.fullmatch(r'\d{1,15}',aid) or type(found) is not int or not 0<=found<=100: raise InvalidRequest('Verificação inválida.')
+ c.execute('''INSERT INTO siga_photo_checks(aid,checked_at,found) VALUES(?,?,?) ON CONFLICT(aid) DO UPDATE SET
+  checked_at=excluded.checked_at,found=MAX(siga_photo_checks.found,excluded.found)''',(aid,datetime.datetime.now().isoformat(timespec='seconds'),found))
 
 def save_siga_photo(c,p):
  aid=str(p.get('aid') or '').strip(); file_id=str(p.get('file_id') or '').strip()
  if not re.fullmatch(r'\d{1,15}',aid) or not re.fullmatch(r'\d{1,20}',file_id): raise InvalidRequest('Foto inválida.')
  if c.execute('SELECT 1 FROM siga_photos WHERE file_id=?',(file_id,)).fetchone(): return False
- try: image=base64.b64decode(str(p.get('image') or ''),validate=True)
+ try:
+  image=base64.b64decode(str(p.get('image') or ''),validate=True)
+  thumb=base64.b64decode(str(p.get('thumb') or ''),validate=True)
  except ValueError: raise InvalidRequest('Imagem inválida.') from None
- if not image.startswith(b'\xff\xd8') or len(image)>1500000: raise InvalidRequest('A foto deve ser JPEG de até 1,5 MB.')
+ if not image.startswith(b'\xff\xd8') or len(image)>SIGA_PHOTO_MAX: raise InvalidRequest('A foto deve ser JPEG de até 10 MB.')
+ if thumb and (not thumb.startswith(b'\xff\xd8') or len(thumb)>400000): raise InvalidRequest('Miniatura inválida.')
  SIGA_PHOTO_DIR.mkdir(exist_ok=True)
  (SIGA_PHOTO_DIR/f'{file_id}.jpg').write_bytes(image)
+ if thumb: (SIGA_PHOTO_DIR/f'{file_id}_mini.jpg').write_bytes(thumb)
  c.execute('INSERT INTO siga_photos(file_id,aid,form_label,name,size,created_at) VALUES(?,?,?,?,?,?)',
   (file_id,aid,str(p.get('form') or '')[:60],str(p.get('name') or '')[:120],len(image),datetime.datetime.now().isoformat(timespec='seconds')))
  return True
@@ -1853,6 +1883,11 @@ class Handler(BaseHTTPRequestHandler):
  def _get(self):
   path=urlparse(self.path).path; q=parse_qs(urlparse(self.path).query)
   if not path.startswith('/api/'): return self._static()
+  if path in ('/api/integrations/siga/pending','/api/integrations/siga/status'):
+   if not hmac.compare_digest(self.headers.get('X-Integracao-Chave',''),siga_key()):
+    return send(self,401,{'error':'Chave de integração inválida.'})
+   with database() as c:
+    return send(self,200,{'items':siga_pending(c)} if path.endswith('/pending') else siga_photo_status(c))
   if path=='/api/health': return send(self,200,{'ok':True,'storage':'local','database':DB.name})
   if path=='/api/auth/status':
    with database() as c: count=c.execute('SELECT COUNT(*) n FROM app_users').fetchone()['n']
@@ -1866,6 +1901,8 @@ class Handler(BaseHTTPRequestHandler):
    return send(self,200,agent_status())
   if re.fullmatch(r'/api/siga/photos/[0-9]+',path):
    photo=SIGA_PHOTO_DIR/(path.rsplit('/',1)[1]+'.jpg')
+   mini=SIGA_PHOTO_DIR/(path.rsplit('/',1)[1]+'_mini.jpg')
+   if q.get('mini',[''])[0]=='1' and mini.is_file(): photo=mini
    if not photo.is_file(): return send(self,404,{'error':'Foto não encontrada.'})
    image=photo.read_bytes()
    self.send_response(200)
@@ -2378,7 +2415,7 @@ class Handler(BaseHTTPRequestHandler):
 
  def do_POST(self):
   path=urlparse(self.path).path
-  if path in ('/api/integrations/siga','/api/integrations/siga/photos'):
+  if path in ('/api/integrations/siga','/api/integrations/siga/photos','/api/integrations/siga/checked'):
    if not hmac.compare_digest(self.headers.get('X-Integracao-Chave',''),siga_key()):
     return send(self,401,{'error':'Chave de integração inválida.'})
    try:
@@ -2386,6 +2423,8 @@ class Handler(BaseHTTPRequestHandler):
     with database() as c:
      c.execute('BEGIN IMMEDIATE')
      if path.endswith('/photos'): return send(self,200,{'ok':True,'saved':save_siga_photo(c,p)})
+     if path.endswith('/checked'):
+      mark_siga_checked(c,p); return send(self,200,{'ok':True})
      return send(self,200,{'ok':True,'saved':save_siga_activities(c,p.get('activities'))})
    except InvalidRequest as error: return send(self,400,{'error':str(error)})
    except Exception: return self._internal_error()

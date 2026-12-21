@@ -250,6 +250,23 @@ class GoogleImportTest(unittest.TestCase):
         with urlopen(Request(self.base_url+"/siga/photos/179494717168",headers={"Cookie":"sp_session="+self.tokens["usuario"]}),timeout=5) as response:
             self.assertEqual(response.read(),jpeg)
 
+        mini=b"\xff\xd8mini\xff\xd9"
+        big=dict(photo,file_id="5",image=base64.b64encode(b"\xff\xd8"+b"0"*(2*1024*1024)).decode(),thumb=base64.b64encode(mini).decode())
+        with urlopen(Request(url+"/photos",json.dumps(big).encode(),headers),timeout=10) as response:
+            self.assertTrue(json.load(response)["saved"])
+        with urlopen(Request(self.base_url+"/siga/photos/5?mini=1",headers={"Cookie":"sp_session="+self.tokens["usuario"]}),timeout=5) as response:
+            self.assertEqual(response.read(),mini)
+        get=lambda path: json.load(urlopen(Request(url+path,headers={"X-Integracao-Chave":self.app.siga_key()}),timeout=5))
+        self.assertEqual([item["aid"] for item in get("/pending")["items"]],["70359974"])
+        with urlopen(Request(url+"/checked",json.dumps({"aid":"70359974","found":2}).encode(),headers),timeout=5) as response:
+            self.assertTrue(json.load(response)["ok"])
+        self.assertEqual(get("/pending")["items"],[])
+        status=get("/status")
+        self.assertEqual((status["photos"],status["pending"],status["checked"]),(2,0,1))
+        with self.assertRaises(HTTPError) as denied:
+            urlopen(Request(url+"/pending",headers={"X-Integracao-Chave":"errada"}),timeout=5)
+        self.assertEqual(denied.exception.code,401)
+
     def test_concurrent_retry_and_persisted_receipt(self):
         self.preview("current")
         barrier = Barrier(2)
