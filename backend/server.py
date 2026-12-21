@@ -1504,9 +1504,11 @@ def map_services(c,start,end,team):
  sources=latest_service_payloads(c,(row['execution_order'] for row in rows))
  siga={(r['execution_order'],r['activity_date']):dict(r) for r in c.execute(
   'SELECT aid,execution_order,activity_date,status,start_time,end_time,team_code FROM siga_activities WHERE activity_date BETWEEN ? AND ? ORDER BY updated_at',(start,end))}
- photos={}
- for r in c.execute('''SELECT f.aid,f.file_id,f.form_label FROM siga_photos f JOIN siga_activities a ON a.aid=f.aid
+ photos={}; seen=set()
+ for r in c.execute('''SELECT f.aid,f.file_id,f.form_label,f.name,f.size FROM siga_photos f JOIN siga_activities a ON a.aid=f.aid
   WHERE a.activity_date BETWEEN ? AND ? ORDER BY f.form_label DESC,f.file_id''',(start,end)):
+  if (r['aid'],r['name'],r['size']) in seen: continue  # a mesma foto enviada em mais de um formulário
+  seen.add((r['aid'],r['name'],r['size']))
   photos.setdefault(r['aid'],[]).append({'id':r['file_id'],'form':'Inicial' if 'Inicial' in r['form_label'] else 'Final' if 'Final' in r['form_label'] else ''})
  sync=c.execute('SELECT synced_at FROM siga_sync WHERE id=1').fetchone()
  points=[]; missing=0

@@ -18,6 +18,8 @@ export default function MapView({teams}:{teams:string[]}){
  const [range,setRange]=useState(currentWeek);
  const [team,setTeam]=useState('');
  const [sigaFilter,setSigaFilter]=useState('');
+ const [viewer,setViewer]=useState<{photos:string[];index:number;title:string}|null>(null);
+ useEffect(()=>{if(!viewer)return;const close=(event:KeyboardEvent)=>{if(event.key==='Escape')setViewer(null)};window.addEventListener('keydown',close);return ()=>window.removeEventListener('keydown',close)},[viewer]);
  const [data,setData]=useState<MapData|null>(null);
  const [error,setError]=useState('');
  const [loading,setLoading]=useState(false);
@@ -30,7 +32,16 @@ export default function MapView({teams}:{teams:string[]}){
   map.current=L.map(element.current).setView([-29.8,-50.1],9);
   L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,referrerPolicy:'strict-origin-when-cross-origin',attribution:'&copy; OpenStreetMap'}).addTo(map.current);
   layer.current=L.layerGroup().addTo(map.current);
-  return ()=>{map.current?.remove();map.current=null};
+  const container=element.current;
+  const openPhoto=(event:MouseEvent)=>{
+   const link=(event.target as HTMLElement).closest('.map-photos a') as HTMLAnchorElement|null;
+   if(!link||!link.parentElement)return;
+   event.preventDefault();event.stopPropagation();
+   const links=[...link.parentElement.querySelectorAll('a')];
+   setViewer({photos:links.map(item=>item.getAttribute('href')||''),index:links.indexOf(link),title:link.dataset.title||''});
+  };
+  container.addEventListener('click',openPhoto,true);
+  return ()=>{container.removeEventListener('click',openPhoto,true);map.current?.remove();map.current=null};
  },[]);
  const fitNext=useRef(true);
  const filters=useRef({range,team});filters.current={range,team};
@@ -54,7 +65,7 @@ export default function MapView({teams}:{teams:string[]}){
    const html=`<b>${escape(point.order)}</b><br>Equipe: <b>${escape(point.team)}</b><br>Programado para: <b>${br(point.date)}</b>`+
     (point.siga_status?`<br>SIGA: <b>${escape(point.siga_status)}</b>${point.siga_start?' · '+escape(point.siga_start)+(point.siga_end?'–'+escape(point.siga_end):''):''}`:'<br>SIGA: sem atividade sincronizada')+(point.status?`<br>Retorno no sistema: ${escape(point.status)}`:'')+(point.description?`<br><small>${escape(point.description)}${point.al?' · '+escape(point.al):''}</small>`:'');
    const photoCount=point.photos?.length?`<br>📷 ${point.photos.length} foto(s) do SIGA — clique para ver`:'';
-   const gallery=point.photos?.length?'<div class="map-photos">'+point.photos.map(photo=>`<a href="/api/siga/photos/${encodeURIComponent(photo.id)}" target="_blank" rel="noopener"><img src="/api/siga/photos/${encodeURIComponent(photo.id)}" alt="Foto ${escape(photo.form)}" loading="lazy"><small>${escape(photo.form)}</small></a>`).join('')+'</div>':'';
+   const gallery=point.photos?.length?'<div class="map-photos">'+point.photos.map(photo=>`<a href="/api/siga/photos/${encodeURIComponent(photo.id)}" data-title="Ordem ${escape(point.order)} · ${escape(point.team)}" target="_blank" rel="noopener"><img src="/api/siga/photos/${encodeURIComponent(photo.id)}" alt="Foto ${escape(photo.form)}" loading="lazy"><small>${escape(photo.form)}</small></a>`).join('')+'</div>':'';
    L.circleMarker([point.lat,point.lng],{radius:point.siga_status?8:7,weight:point.siga_status?4:2,color:sigaRing(point.siga_status),fillColor:colors[point.team]||'#475569',fillOpacity:.9})
     .bindTooltip(html+photoCount).bindPopup(html+gallery,{maxWidth:360}).addTo(layer.current);
   }
@@ -72,10 +83,17 @@ export default function MapView({teams}:{teams:string[]}){
     <button className="primary" disabled={loading||!range.start||!range.end||range.end<range.start} onClick={()=>void load()}><RefreshCw size={15}/> {loading?'Carregando…':'Atualizar mapa'}</button>
    </div>
    {error&&<p role="alert" className="warning">{error}</p>}
-   {data&&<p className="muted">{sigaFilter?data.points.filter(point=>sigaGroup(point.siga_status)===sigaFilter).length+' de ':''}{data.points.length} serviço(s) no mapa{data.missing?` · ${data.missing} sem coordenadas na Base de dados`:''} · SIGA: {data.siga_synced_at?'última sincronização às '+new Date(data.siga_synced_at).toLocaleTimeString('pt-BR'):'ainda não sincronizado'} · atualiza a cada 1 minuto</p>}
-   <div className="map-legend"><span><i style={{background:'#fff',border:'3px solid #16a34a'}}/>Concluído no SIGA</span><span><i style={{background:'#fff',border:'3px solid #f59e0b'}}/>Iniciado ou em deslocamento</span><span><i style={{background:'#fff',border:'3px solid #dc2626'}}/>Cancelado ou não concluído</span><span><i style={{background:'#fff',border:'1px solid #94a3b8'}}/>Pendente ou sem dado</span></div>
-   {shownTeams.length>0&&<div className="map-legend">{shownTeams.map(code=><span key={code}><i style={{background:colors[code]||'#475569'}}/>{code}</span>)}</div>}
+   {data&&<div className="map-summary"><b>{sigaFilter?data.points.filter(point=>sigaGroup(point.siga_status)===sigaFilter).length+' de ':''}{data.points.length} serviço(s) no mapa</b>{data.missing?<span>{data.missing} sem coordenadas</span>:null}<span>{data.points.filter(point=>point.photos?.length).length} com fotos do SIGA</span><span>SIGA: {data.siga_synced_at?'sincronizado às '+new Date(data.siga_synced_at).toLocaleTimeString('pt-BR'):'ainda não sincronizado'} · atualiza a cada 1 minuto</span></div>}
+   <div className="map-legend"><b>Status no SIGA</b><span><i style={{background:'#fff',border:'3px solid #16a34a'}}/>Concluído</span><span><i style={{background:'#fff',border:'3px solid #f59e0b'}}/>Iniciado ou em deslocamento</span><span><i style={{background:'#fff',border:'3px solid #dc2626'}}/>Cancelado ou não concluído</span><span><i style={{background:'#fff',border:'1px solid #94a3b8'}}/>Pendente ou sem dado</span></div>
+   {shownTeams.length>0&&<div className="map-legend"><b>Equipes</b>{shownTeams.map(code=><span key={code}><i style={{background:colors[code]||'#475569'}}/>{code}</span>)}</div>}
   </section>
   <section className="panel map-panel"><div ref={element} className="services-map" role="region" aria-label="Mapa de serviços"/></section>
+  {viewer&&<div className="photo-viewer" role="dialog" aria-modal="true" aria-label="Foto do SIGA" onClick={()=>setViewer(null)}>
+   <div className="photo-viewer-box" onClick={event=>event.stopPropagation()}>
+    <div className="photo-viewer-head"><b>{viewer.title}</b><span>Foto {viewer.index+1} de {viewer.photos.length}</span><button type="button" onClick={()=>setViewer(null)} aria-label="Fechar">✕</button></div>
+    <img src={viewer.photos[viewer.index]} alt={`Foto ${viewer.index+1} do SIGA`}/>
+    {viewer.photos.length>1&&<div className="photo-viewer-nav"><button type="button" onClick={()=>setViewer(previous=>previous&&{...previous,index:(previous.index+previous.photos.length-1)%previous.photos.length})}>‹ Anterior</button><a href={viewer.photos[viewer.index]} target="_blank" rel="noopener">Abrir em tamanho original</a><button type="button" onClick={()=>setViewer(previous=>previous&&{...previous,index:(previous.index+1)%previous.photos.length})}>Próxima ›</button></div>}
+   </div>
+  </div>}
  </div>;
 }

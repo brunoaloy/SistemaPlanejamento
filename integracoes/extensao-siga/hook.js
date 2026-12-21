@@ -37,6 +37,7 @@
   // formulários enviados (delta.FormData). Para cada foto dos formulários de fotografia,
   // baixa o arquivo pelo mesmo link do botão de download, reduz e repassa à extensão.
   const sentPhotos = new Set();
+  const debug = (window.__sigaPonteDebug = { syncs: 0, forms: 0, files: 0, sent: 0, errors: [] });
   const shrink = async (blob) => {
     const bitmap = await createImageBitmap(blob);
     const scale = Math.min(1, 1600 / Math.max(bitmap.width, bitmap.height));
@@ -52,16 +53,28 @@
     let data;
     try { data = JSON.parse(text); } catch { return; }
     const forms = data?.delta?.FormData;
+    debug.syncs++;
     if (!forms || typeof forms !== "object") return;
     for (const form of Object.values(forms)) {
       if (!/foto/i.test(String(form?.form_label || "")) || !form.activity_id) continue;
       let values;
-      try { values = JSON.parse(form.form_data); } catch { continue; }
-      for (const [entity, props] of Object.entries(values || {})) {
-        if (!/^\d+$/.test(entity) || !props || typeof props !== "object") continue;
-        for (const [prop, cell] of Object.entries(props)) {
-          let file;
-          try { file = JSON.parse(cell?.v); } catch { continue; }
+      try { values = typeof form.form_data === "string" ? JSON.parse(form.form_data) : form.form_data; } catch { continue; }
+      // Procura em qualquer nível campos { "<entidade>": { "<campo>": { "v": "{...file_id...}" } } }.
+      const files = [];
+      const walk = (node, key, depth) => {
+        if (!node || typeof node !== "object" || depth > 12) return;
+        for (const [prop, cell] of Object.entries(node)) {
+          if (/^\d+$/.test(key) && /^\d+$/.test(prop) && typeof cell?.v === "string" && cell.v.includes("file_id")) {
+            try { files.push({ entity: key, prop, file: JSON.parse(cell.v) }); } catch { /* campo sem arquivo */ }
+          } else {
+            walk(cell, prop, depth + 1);
+          }
+        }
+      };
+      walk(values, "", 0);
+      debug.forms++; debug.files += files.length;
+      for (const { entity, prop, file } of files) {
+        {
           if (!file?.file_id || sentPhotos.has(file.file_id)) continue;
           sentPhotos.add(file.file_id);
           const url = `/index.php?m=attribute&a=download&sentity=11&eid=${encodeURIComponent(form.form_data_id)}` +
@@ -72,7 +85,8 @@
             const image = await shrink(await response.blob());
             window.postMessage({ __sigaFoto: true, aid: String(form.activity_id), file_id: String(file.file_id),
               form: String(form.form_label), name: String(file.name || "").replace(/,.*$/, ""), image }, window.location.origin);
-          } catch { sentPhotos.delete(file.file_id); }
+            debug.sent++;
+          } catch (error) { sentPhotos.delete(file.file_id); debug.errors.push(String(error).slice(0, 120)); }
         }
       }
     }
