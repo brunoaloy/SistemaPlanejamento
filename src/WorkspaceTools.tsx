@@ -12,13 +12,14 @@ export function WorkspaceTools({destinations,onNavigate,onOpenOrder,admin,feedba
 }){
  const searchDialog=useRef<HTMLDialogElement>(null);
  const notifications=useRef<HTMLDialogElement>(null);
+ const searchInput=useRef<HTMLInputElement>(null);
  const [query,setQuery]=useState('');
  const [results,setResults]=useState<SearchResult[]>([]);
  const [loading,setLoading]=useState(false);
  const [error,setError]=useState('');
  const [searchOpen,setSearchOpen]=useState(false);
  const [searched,setSearched]=useState('');
- function openSearch(){setSearchOpen(true);searchDialog.current?.showModal()}
+ function openSearch(){setSearchOpen(true);searchDialog.current?.showModal();searchInput.current?.focus()}
  useEffect(()=>{
   const listener=(event:KeyboardEvent)=>{
    if((event.ctrlKey||event.metaKey)&&event.key.toLowerCase()==='k'){
@@ -52,7 +53,7 @@ export function WorkspaceTools({destinations,onNavigate,onOpenOrder,admin,feedba
   <button type="button" className="workspace-icon-button" title={expanded?'Sair do modo ampliado':'Ampliar área de trabalho'} aria-label={expanded?'Sair do modo ampliado':'Ampliar área de trabalho'} aria-pressed={expanded} onClick={onExpand}>{expanded?<Minimize2 size={17}/>:<Maximize2 size={17}/>}</button>
   <dialog ref={searchDialog} className="workspace-dialog" onClose={()=>setSearchOpen(false)}>
    <div className="workspace-dialog-heading"><h2>Busca global</h2><button type="button" aria-label="Fechar pesquisa" onClick={closeSearch}><X size={18}/></button></div>
-   <label className="workspace-search-field"><Search size={20}/><input autoFocus placeholder="Buscar ordem, equipe ou módulo" value={query} onChange={e=>setQuery(e.target.value)} aria-label="Pesquisar no sistema"/></label>
+   <label className="workspace-search-field"><Search size={20}/><input ref={searchInput} autoFocus placeholder="Buscar ordem, equipe ou módulo" value={query} onChange={e=>setQuery(e.target.value)} aria-label="Pesquisar no sistema"/></label>
    <div className="workspace-results">
     {matched.length>0&&<><h3>Módulos</h3>{matched.map(item=><button key={item.section} type="button" onClick={()=>{closeSearch();onNavigate(item.section)}}><span>{item.label}</span><ArrowRight size={15}/></button>)}</>}
     {query.trim().length>=2&&<><h3>Ordens programadas</h3>{loading?<div className="workspace-skeleton" role="status" aria-label="Pesquisando"/>:error?<p role="alert">{error}</p>:searched===query.trim()&&(!results.length?<p>Nenhuma ordem encontrada.</p>:results.map(item=><button key={item.id} type="button" onClick={()=>{closeSearch();onOpenOrder(item.id)}}><span><b>{item.execution_order}</b><small>{item.team_code||'Sem equipe'} · {item.scheduled_date||'Sem data'}{item.lookup?.descricao?' · '+item.lookup.descricao:''}</small></span><ArrowRight size={15}/></button>))}</>}
