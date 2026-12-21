@@ -1414,8 +1414,11 @@ setProgramConflict(false);setModalDirty(false);setEditing(p);setOs(p.execution_o
  // Mantém a presença de todos os usuários atualizada enquanto a página estiver aberta.
  useEffect(()=>{
   if(!currentUser)return;
-  const timer=window.setInterval(()=>{void fetch('/api/auth/me').catch(()=>undefined)},60000);
-  return ()=>window.clearInterval(timer);
+  const timer=window.setInterval(()=>{void fetch('/api/auth/me').catch(()=>undefined)},20000);
+  // Ao fechar a aba, avisa o servidor para sair da lista de online na hora.
+  const leave=()=>{try{navigator.sendBeacon('/api/presence/offline')}catch{/* sem suporte */}};
+  window.addEventListener('pagehide',leave);
+  return ()=>{window.clearInterval(timer);window.removeEventListener('pagehide',leave)};
  },[currentUser?.id]);
  useEffect(()=>{
   if(currentUser?.role!=='admin'){setOpenReportsCount(0);return;}
@@ -1423,7 +1426,7 @@ setProgramConflict(false);setModalDirty(false);setEditing(p);setOs(p.execution_o
   const poll=async()=>{
    try{const response=await fetch('/api/admin/notifications',{signal:controller.signal});if(response.ok){const data=await response.json();setOpenReportsCount(data.feedback||0);announceOnline(data.online||[])}}catch{/* A próxima consulta tenta novamente. */}
   };
-  void poll();const timer=window.setInterval(poll,30000);
+  void poll();const timer=window.setInterval(poll,15000);
   return ()=>{controller.abort();window.clearInterval(timer)};
  },[currentUser?.id,currentUser?.role,section]);
  const activeNavigationSection=['Serviços Executados','Ordens excluídas'].includes(section)?'Base de dados':section;

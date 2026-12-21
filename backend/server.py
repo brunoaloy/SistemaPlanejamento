@@ -82,9 +82,10 @@ _auth_attempts={}
 _auth_attempts_lock=threading.Lock()
 PASSWORD_ITERATIONS=310000
 _request_context=threading.local()
-# Quem usou o sistema por último (memória do servidor): id do usuário -> horário. Online = ativo nos últimos 3 minutos.
+# Quem usou o sistema por último (memória do servidor): id do usuário -> horário.
+# Online = ativo no último minuto; a página confirma a presença a cada 20 s e avisa ao fechar.
 LAST_SEEN={}
-ONLINE_SECONDS=180
+ONLINE_SECONDS=60
 def online_users(c):
  limit=time.time()-ONLINE_SECONDS
  ids=[uid for uid,seen in list(LAST_SEEN.items()) if seen>=limit]
@@ -2168,7 +2169,7 @@ class Handler(BaseHTTPRequestHandler):
     or (profile=='supervisor' and self.user['can_export'] and self.user['can_view_values'] and path=='/api/services/export')
     or bool(re.fullmatch(r'/api/program-services/[0-9]+',path)) or bool(re.fullmatch(r'/api/siga/photos/[0-9]+',path)) or bool(re.fullmatch(r'/api/avatars/[0-9]{1,9}',path)))
   elif method=='POST':
-   allowed=(path in ('/api/feedback','/api/account/avatar','/api/auth/change-password','/api/program-services/selection')
+   allowed=(path in ('/api/feedback','/api/account/avatar','/api/presence/offline','/api/auth/change-password','/api/program-services/selection')
     or (profile in ('planner','supervisor') and path in PROFILE_PLANNING_WRITE)
     or (profile=='supervisor' and path in ('/api/services/return','/api/services/return-bulk'))
     or (profile=='supervisor' and self.user['can_export'] and path=='/api/elisandro/export'))
@@ -2257,7 +2258,7 @@ class Handler(BaseHTTPRequestHandler):
     changed=[dict(r) for r in c.execute("SELECT id,title,kind,status,COALESCE(assigned_to,'') assigned_to FROM user_feedback WHERE updated_at>?",(since,))] if since else []
     primary=[r[0] for r in c.execute('SELECT id FROM app_users WHERE is_primary=1')]
     admins=[{'id':r[0],'name':r[1]} for r in c.execute("SELECT id,display_name FROM app_users WHERE role='admin' AND status='active' ORDER BY is_primary DESC,display_name")]
-    return send(self,200,{'me':self.user['id'],'me_name':self.user['display_name'],'primary':primary,'admins':admins,'online':online_users(c),'avatars':avatar_versions(),'now':datetime.datetime.now(datetime.timezone.utc).isoformat(timespec='seconds'),
+    return send(self,200,{'me':self.user['id'],'me_name':self.user['display_name'],'primary':primary,'admins':admins,'online':online_users(c),'avatars':avatar_versions(),'epoch':app_setting(c,'admin_chat_epoch'),'now':datetime.datetime.now(datetime.timezone.utc).isoformat(timespec='seconds'),
      'messages':[dict(r,feedback=tickets.get(r['feedback_id'])) for r in rows],'tickets':changed})
   if path=='/api/admin/operations':
    if not self._require_admin(): return
@@ -2870,8 +2871,19 @@ class Handler(BaseHTTPRequestHandler):
      session=c.execute('SELECT user_id FROM app_sessions WHERE token_hash=?',(token_hash,)).fetchone()
      c.execute('DELETE FROM app_sessions WHERE token_hash=?',(token_hash,))
      if session: security_event(c,'logout',self.client_address[0],session['user_id'])
+    if session: LAST_SEEN.pop(session['user_id'],None)
     self._clear_session_cookie(); return send(self,200,{'ok':True})
    if not self._authorize() or not self._profile_access('POST',path): return
+   if path=='/api/presence/offline':
+    LAST_SEEN.pop(self.user['id'],None); return send(self,200,{'ok':True})
+   if path=='/api/admin/chat/clear':
+    if not self._require_admin(): return
+    with database() as c:
+     ensure_admin_chat(c)
+     removed=c.execute('DELETE FROM admin_chat').rowcount
+     set_app_setting(c,'admin_chat_epoch',datetime.datetime.now().isoformat(timespec='seconds'))
+     chat_notice(c,f"{self.user['display_name']} limpou o chat.")
+    return send(self,200,{'removed':removed})
    if path=='/api/admin/security/revoke':
     if not self._require_admin(): return
     uid=p.get('user_id')

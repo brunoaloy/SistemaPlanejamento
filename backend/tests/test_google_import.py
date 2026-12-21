@@ -374,6 +374,19 @@ class GoogleImportTest(unittest.TestCase):
         self.assertEqual(self.call("/account/avatar","admin-a",{"image":""})[0],200)
         self.assertNotIn(str(me["me"]),{str(k) for k in self.call("/admin/chat?after=0","admin-a")[1]["avatars"]})
 
+        # /limpar apaga tudo, deixa só o aviso do bot e muda a marca do chat
+        self.assertEqual(self.call("/admin/chat/clear","usuario",{})[0],403)
+        old_epoch=me["epoch"]
+        self.assertGreater(self.call("/admin/chat/clear","admin-a",{})[1]["removed"],0)
+        after=self.call("/admin/chat?after=0","admin-a")[1]
+        self.assertEqual([m["author"] for m in after["messages"]],["Bot do Sistema"])
+        self.assertIn("limpou o chat",after["messages"][0]["text"])
+        self.assertNotEqual(after["epoch"],old_epoch)
+
+        # sair da lista de online ao fechar a página
+        self.assertEqual(self.call("/presence/offline","usuario",{})[0],200)
+        self.assertNotIn("Usuário",[p["role"] for p in self.call("/admin/notifications","admin-a")[1]["online"]])
+
     def test_siga_sync_feeds_map(self):
         team=self.app.PRIMARY_TEAMS[0]
         self.preview("map",orders=("6001000001",))

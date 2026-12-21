@@ -51,12 +51,16 @@ export default function AdminChat({onOpenReports,online:appOnline}:{onOpenReport
  const list=useRef<HTMLDivElement>(null);
  const stick=useRef(true);
  const picker=useRef<HTMLInputElement>(null);
+ const epoch=useRef<string|null>(null);
 
  async function load(){
   try{
    const response=await fetch('/api/admin/chat?after='+last.current+(since.current?'&since='+encodeURIComponent(since.current):''));
    const result=await response.json();
    if(!response.ok)throw Error(result.error||'Falha ao carregar o chat.');
+   // Alguém limpou o chat: descarta as mensagens antigas e recarrega desde o início.
+   if(epoch.current!==null&&result.epoch!==epoch.current){epoch.current=result.epoch;last.current=0;setMessages([]);return load()}
+   epoch.current=result.epoch;
    setMe({id:result.me,name:result.me_name});setPrimary(result.primary||[]);setAdmins(result.admins||[]);setChatOnline(result.online||[]);setAvatars(result.avatars||{});
    since.current=result.now;
    const fresh:Record<number,Ticket>={};
@@ -77,12 +81,13 @@ export default function AdminChat({onOpenReports,online:appOnline}:{onOpenReport
    if(response.ok)setBoard(result.items||[]);
   }catch{/* tenta de novo na próxima atualização */}
  }
- useEffect(()=>{void load();void loadBoard();const timer=window.setInterval(()=>void load(),5000);const boardTimer=window.setInterval(()=>void loadBoard(),30000);return ()=>{window.clearInterval(timer);window.clearInterval(boardTimer)}},[]);
+ useEffect(()=>{void load();void loadBoard();const timer=window.setInterval(()=>void load(),3000);const boardTimer=window.setInterval(()=>void loadBoard(),30000);return ()=>{window.clearInterval(timer);window.clearInterval(boardTimer)}},[]);
  useEffect(()=>{if(stick.current&&list.current)list.current.scrollTop=list.current.scrollHeight},[messages]);
 
  async function send(){
   const value=text.trim();
   if(!value||sending)return;
+  if(value.toLowerCase()==='/limpar'){void clearChat();return}
   setSending(true);
   try{
    const response=await fetch('/api/admin/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text:value})});
@@ -91,6 +96,16 @@ export default function AdminChat({onOpenReports,online:appOnline}:{onOpenReport
    setText('');stick.current=true;await load();
   }catch(failure){setError(failure instanceof Error?failure.message:'Falha ao enviar.')}
   finally{setSending(false)}
+ }
+
+ async function clearChat(){
+  if(!window.confirm('Apagar todas as mensagens do chat para todos os administradores? Os chamados não são apagados.'))return;
+  try{
+   const response=await fetch('/api/admin/chat/clear',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
+   const result=await response.json().catch(()=>({}));
+   if(!response.ok)throw Error(result.error||'Falha ao limpar o chat.');
+   setText('');stick.current=true;await load();
+  }catch(failure){setError(failure instanceof Error?failure.message:'Falha ao limpar o chat.')}
  }
 
  async function act(ticket:Ticket,status:Status,claim:boolean,assignTo?:number){
@@ -161,7 +176,7 @@ export default function AdminChat({onOpenReports,online:appOnline}:{onOpenReport
   <input ref={picker} type="file" accept="image/*" hidden onChange={event=>void changePhoto(event.target.files?.[0])}/>
   <header className="admin-chat-head">
    <div><h2><MessageSquare size={19}/> Chat dos administradores</h2><p>Visível só para administradores. Clique na sua foto para trocá-la.</p></div>
-   <div className="chat-online" title="Ativos nos últimos 3 minutos">
+   <div className="chat-online" title="Ativos no último minuto">
     <span className="chat-online-label">Online agora · {online.length}</span>
     {online.map(person=><span key={person.id} className="chat-online-person">{avatar(person.id,person.name,22)}<span>{person.name}<small>{person.role}</small></span></span>)}
     {'Notification' in window&&Notification.permission==='default'&&<button type="button" className="link" onClick={()=>void Notification.requestPermission()}>Ativar avisos na área de trabalho</button>}
@@ -190,7 +205,7 @@ export default function AdminChat({onOpenReports,online:appOnline}:{onOpenReport
     {error&&<p role="alert" className="warning">{error}</p>}
     <form className="admin-chat-form" onSubmit={event=>{event.preventDefault();void send()}}>
      {me&&avatar(me.id,me.name,36)}
-     <textarea value={text} maxLength={2000} rows={2} placeholder="Escreva uma mensagem… (Enter envia, Shift+Enter quebra linha)"
+     <textarea value={text} maxLength={2000} rows={2} placeholder="Escreva uma mensagem… (Enter envia, Shift+Enter quebra linha, /limpar apaga o chat)"
       onChange={event=>setText(event.target.value)}
       onKeyDown={event=>{if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();void send()}}}/>
      <button className="primary" type="submit" disabled={sending||!text.trim()}><Send size={15}/> Enviar</button>
