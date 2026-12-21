@@ -106,7 +106,7 @@ def database():
 
 SPECIAL_PROFILES=('planner','supervisor','viewer','finance')
 PROFILE_READ={
- '/api/auth/me','/api/settings','/api/teams','/api/calendar','/api/unavailabilities',
+ '/api/auth/me','/api/feedback/mine','/api/settings','/api/teams','/api/calendar','/api/unavailabilities',
  '/api/program-services/page','/api/program-services','/api/program-services/lookup',
  '/api/program-services/bulk-preview','/api/extra-demands','/api/extra-demands/cities',
  '/api/emergency-calendar','/api/services/return-history'
@@ -274,6 +274,9 @@ def init_db():
    );
    CREATE INDEX IF NOT EXISTS idx_app_sessions_user ON app_sessions(user_id);
   ''')
+  feedback_cols={r['name'] for r in c.execute('PRAGMA table_info(user_feedback)')}
+  for col,decl in [('author_user_id','INTEGER'),('assigned_to',"TEXT NOT NULL DEFAULT ''"),('resolution',"TEXT NOT NULL DEFAULT ''"),('updated_at',"TEXT NOT NULL DEFAULT ''")]:
+   if col not in feedback_cols: c.execute(f'ALTER TABLE user_feedback ADD COLUMN {col} {decl}')
   user_cols={r['name'] for r in c.execute('PRAGMA table_info(app_users)').fetchall()}
   if 'profile' not in user_cols:
    c.execute("ALTER TABLE app_users ADD COLUMN profile TEXT CHECK(profile IN ('planner','supervisor','viewer','finance'))")
@@ -1675,6 +1678,10 @@ class Handler(BaseHTTPRequestHandler):
    with database() as c:
     count=c.execute("SELECT COUNT(*) FROM user_feedback WHERE status<>'resolved'").fetchone()[0]
    return send(self,200,{'feedback':count})
+  if path=='/api/feedback/mine':
+   with database() as c:
+    rows=c.execute('SELECT id,module,kind,title,description,status,created_at,assigned_to,resolution,updated_at FROM user_feedback WHERE author_user_id=? ORDER BY id DESC LIMIT 100',(self.user['id'],)).fetchall()
+   return send(self,200,{'items':[dict(row) for row in rows]})
   if path=='/api/feedback':
    if not self._require_admin(): return
    try: before=int(q.get('before',['0'])[0])
@@ -2199,9 +2206,9 @@ class Handler(BaseHTTPRequestHandler):
      or not 1<=len(description.strip())<=4000 or not isinstance(module,str) or len(module)>80):
      return send(self,400,{'error':'Confira o tipo, o título e a descrição do relato.'})
     with database() as c:
-     c.execute('INSERT INTO user_feedback(author,module,kind,title,description,created_at) VALUES(?,?,?,?,?,?)',
+     c.execute('INSERT INTO user_feedback(author,module,kind,title,description,created_at,author_user_id) VALUES(?,?,?,?,?,?,?)',
       (self.user['display_name'],module.strip(),kind,title.strip(),description.strip(),
-       datetime.datetime.now(datetime.timezone.utc).isoformat(timespec='seconds')))
+       datetime.datetime.now(datetime.timezone.utc).isoformat(timespec='seconds'),self.user['id']))
     return send(self,201,{'ok':True})
 
    if path in ('/api/services/exclude','/api/services/restore') and not self._require_admin(): return
@@ -2836,11 +2843,16 @@ class Handler(BaseHTTPRequestHandler):
   feedback=re.fullmatch(r'/api/feedback/([0-9]{1,18})',urlparse(self.path).path)
   if feedback:
    if not self._require_admin(): return
-   try: status=self._json().get('status')
+   try: payload=self._json(); status=payload.get('status')
    except InvalidRequest as error: return send(self,400,{'error':str(error)})
    if status not in ('open','in_progress','resolved'): return send(self,400,{'error':'Status inválido.'})
+   resolution=payload.get('resolution')
+   claim=payload.get('claim',False)
+   if (resolution is not None and (not isinstance(resolution,str) or len(resolution)>4000)) or type(claim) is not bool:
+    return send(self,400,{'error':'Informe uma resposta válida.'})
    with database() as c:
-    updated=c.execute('UPDATE user_feedback SET status=? WHERE id=?',(status,int(feedback[1]))).rowcount
+    updated=c.execute("UPDATE user_feedback SET status=?,assigned_to=CASE WHEN ? THEN ? ELSE assigned_to END,resolution=COALESCE(?,resolution),updated_at=? WHERE id=?",
+     (status,claim,self.user['display_name'],resolution,datetime.datetime.now(datetime.timezone.utc).isoformat(timespec='seconds'),int(feedback[1]))).rowcount
    return send(self,200,{'ok':True}) if updated else send(self,404,{'error':'Relato não encontrado.'})
   em=re.match(r'^/api/extra-demands/(\d+)$',urlparse(self.path).path)
   if em:

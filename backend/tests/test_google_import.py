@@ -126,6 +126,13 @@ class GoogleImportTest(unittest.TestCase):
             self.assertEqual(self.call("/auth/login", data={"username":"missing","password":"invalid"})[0], 401)
         self.assertEqual(self.call("/auth/login", data={"username":"missing","password":"invalid"})[0], 429)
 
+    def test_feedback_owner_visibility(self):
+        message={"kind":"improvement","title":"Example","description":"Details","module":"Calendar"}
+        self.assertEqual(self.call("/feedback","usuario",message)[0],201)
+        self.assertEqual(len(self.call("/feedback/mine","usuario")[1]["items"]),1)
+        self.assertEqual(self.call("/feedback/mine","admin-a")[1]["items"],[])
+        self.assertEqual(self.call("/feedback","usuario")[0],403)
+
     def test_concurrent_retry_and_persisted_receipt(self):
         self.preview("current")
         barrier = Barrier(2)

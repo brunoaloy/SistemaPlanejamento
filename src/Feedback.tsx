@@ -7,7 +7,7 @@ const statuses = {open:'Aberto', in_progress:'Em andamento', resolved:'Resolvido
 type Status = keyof typeof statuses;
 type Feedback = {
   id:number; author:string; module:string; kind:'problem'|'improvement';
-  title:string; description:string; status:Status; created_at:string;
+  title:string; description:string; status:Status; created_at:string; assigned_to?:string; resolution?:string; updated_at?:string;
 };
 
 async function request<T>(url:string, method='GET', body?:object):Promise<T> {
@@ -115,12 +115,12 @@ export function FeedbackAdmin() {
   }
   useEffect(()=>{void load();},[]);
 
-  async function update(id:number,status:Status) {
+  async function update(id:number,status:Status,details?:{claim?:boolean;resolution?:string}) {
     setSaving(id);
     setError('');
     try {
-      await request('/api/feedback/'+id,'PUT',{status});
-      setItems(previous=>previous.map(item=>item.id===id?{...item,status}:item));
+      await request('/api/feedback/'+id,'PUT',{status,...details});
+      await load();
     } catch (error) {
       setError((error as Error).message);
     } finally {
@@ -143,8 +143,31 @@ export function FeedbackAdmin() {
       </div>
       <small className="feedback-meta">{item.author} · {item.module} · {new Date(item.created_at).toLocaleString('pt-BR')}</small>
       <p>{item.description}</p>
+      <p className="feedback-meta">Responsável: {item.assigned_to||'Aguardando atribuição'}</p>
+      {item.resolution&&<p>Resposta: {item.resolution}</p>}
+      <div className="user-actions">
+        <button disabled={saving!==null} onClick={()=>void update(item.id,item.status,{claim:true})}>Assumir relato</button>
+        <button disabled={saving!==null} onClick={()=>{const resolution=window.prompt('Resposta ao autor',item.resolution||'');if(resolution!==null)void update(item.id,item.status,{resolution})}}>Responder</button>
+      </div>
     </article>)}
     {next!==null&&<button type="button" onClick={()=>void load(next)} disabled={loading||saving!==null}>Carregar mais</button>}
   </section>;
 }
 
+
+export function MyFeedback(){
+  const [items,setItems]=useState<Feedback[]>([]);
+  const [error,setError]=useState('');
+  const [loading,setLoading]=useState(true);
+  useEffect(()=>{
+    request<{items:Feedback[]}>('/api/feedback/mine').then(result=>setItems(result.items)).catch(error=>setError(error.message)).finally(()=>setLoading(false));
+  },[]);
+  return <section className="panel feedback-list"><h2>Meus relatos</h2>
+    {error&&<p role="alert">{error}</p>}{loading&&<p>Carregando…</p>}
+    {!loading&&!error&&!items.length&&<p>Nenhum relato vinculado à sua conta.</p>}
+    {items.map(item=><article key={item.id} className="feedback-item"><div className="feedback-item-heading"><h2>{item.title}</h2><b>{statuses[item.status]}</b></div>
+      <small>{item.module} · {new Date(item.created_at).toLocaleString('pt-BR')}</small><p>{item.description}</p>
+      <p>Responsável: {item.assigned_to||'Aguardando atribuição'}</p>{item.resolution&&<p>Resposta: {item.resolution}</p>}
+    </article>)}
+  </section>;
+}
