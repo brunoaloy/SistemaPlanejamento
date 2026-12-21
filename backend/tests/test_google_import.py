@@ -58,7 +58,7 @@ class GoogleImportTest(unittest.TestCase):
             "sheet_title": "Teste",
             "spreadsheet_id": "planilha-teste",
             "items": [
-                {"kind": "new", "execution_order": order, "data": {"Pacote_Mês": "Janeiro"}}
+                {"kind": "new", "execution_order": order, "data": {"Pacote_Mês": "Janeiro", "EQUIPE PEP": "PO"}}
                 for order in orders
             ],
             "counts": {"same_count": 0, "invalid_count": 0, "duplicate_count": 0, "changed_count": 0},
@@ -170,6 +170,8 @@ class GoogleImportTest(unittest.TestCase):
         team=self.app.PRIMARY_TEAMS[0]
         tomorrow=(datetime.now()+timedelta(days=1)).date().isoformat()
         self.preview("queue",orders=("501","502","503"))
+        for item in self.app._google_previews["queue"]["items"]:
+            item["data"]["EQUIPE PEP"]={"P":"PO","V":"LV","T":"TT","O":"LM"}[team.split("-")[-1][0]]
         self.assertEqual(self.commit("queue")[0],200)
         with closing(self.app.connect()) as db,db:
             for order in ("501","502","503"):
@@ -213,6 +215,26 @@ class GoogleImportTest(unittest.TestCase):
         self.assertTrue(accepts("RS-OSO-O001M","LM"))
         self.assertFalse(accepts("RS-OSO-P002M","LM"))
         self.assertTrue(accepts("RS-OSO-P002M","PO"))
+        self.assertFalse(accepts("RS-OSO-O002M","PO"))
+        self.assertFalse(accepts("RS-OSO-P002M","CAPEX"))
+        self.assertFalse(accepts("RS-OSO-P002M",""))
+
+    def test_works_area_access_and_sheet_allowlist(self):
+        self.app.read_google_sheet_values=lambda sid,gid,end: ("Programação_V2", [["DATA","EQUIPE"],["21/12/2026","Equipe A"],["22/12/2026","Equipe B"]], "")
+        self.assertEqual(self.call("/works?tab=program","usuario")[0],403)
+        self.assertEqual(self.call("/works?tab=invalid","admin-a")[0],400)
+        status,result=self.call("/works?tab=program&search=Equipe+A","admin-a")
+        self.assertEqual((status,result["total"]),(200,1))
+        uid=self.user_ids["usuario"]
+        self.assertEqual(self.call(f"/admin/users/{uid}/area","admin-a",{"area":"works"})[0],200)
+        self.assertEqual(self.call("/auth/me","usuario")[0],401)
+        with closing(self.app.connect()) as db,db:
+            self.tokens["usuario"]=self.app.create_session(db,uid)[0]
+        self.assertEqual(self.call("/auth/me","usuario")[1]["user"]["area"],"works")
+        self.assertEqual(self.call("/works?tab=program","usuario")[0],200)
+        self.assertEqual(self.call("/teams","usuario")[0],403)
+        self.assertEqual(self.call("/program-services","usuario",{})[0],403)
+        self.assertEqual(self.call("/works?tab=unknown","usuario")[0],400)
 
     def test_siga_sync_feeds_map(self):
         team=self.app.PRIMARY_TEAMS[0]

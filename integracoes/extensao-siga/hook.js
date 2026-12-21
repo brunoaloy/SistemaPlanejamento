@@ -132,6 +132,7 @@
     if (!isPullOnly(body)) return resolve(null); // nunca envia fila de ações
     const request = new XMLHttpRequest();
     request.__sigaReplay = true;
+    request.addEventListener("load", () => { if (request.status === 401 || request.status === 403 || /SESSION_DESTROYED/i.test(request.responseText || "")) lastList = null; });
     request.open("POST", pullTemplate.url, true);
     for (const [name, value] of pullTemplate.headers) request.setRequestHeader(name, value);
     request.onload = () => resolve(request.status === 200 ? request.responseText : null);
@@ -200,9 +201,10 @@
   };
 
   setInterval(() => {
-    if (!lastList) return;
+    if (!lastList || document.hidden) return;
     const request = new XMLHttpRequest();
     request.__sigaReplay = true;
+    request.addEventListener("load", () => { if (request.status === 401 || request.status === 403 || /SESSION_DESTROYED/i.test(request.responseText || "")) lastList = null; });
     request.open(lastList.method, lastList.url, true);
     for (const [name, value] of lastList.headers) request.setRequestHeader(name, value);
     request.send(lastList.body);

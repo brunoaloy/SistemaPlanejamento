@@ -21,7 +21,7 @@ async function render() {
   $("busca").textContent = buscaAtiva ? "ao abrir a atividade" : "aguardando o SIGA";
   $("agora").textContent = page.current ? `atividade ${page.current}` : "—";
   $("fila").textContent = sigaAberto ? String(page.queue ?? 0) : "—";
-  $("pendentes").textContent = server.pending ?? "—";
+  $("pendentes").textContent = server.auto_fetch === false ? "Busca automática desativada" : (server.pending ?? "—");
   $("total").textContent = server.photos !== undefined ? `${server.photos} (${server.photos_mb} MB)` : "—";
   $("hoje").textContent = server.photos_today ?? "—";
   $("ultima").textContent = server.last_photo_at ? new Date(server.last_photo_at).toLocaleString("pt-BR") : "—";

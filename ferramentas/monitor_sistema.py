@@ -96,7 +96,22 @@ def operational_snapshot(path):
     )
     with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=4)) as db:
         db.execute("BEGIN")
-        return {key: db.execute(sql, params).fetchone()[0] for key, sql, params in queries}
+        counts = {key: db.execute(sql, params).fetchone()[0] for key, sql, params in queries}
+        tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        if {"siga_activities", "siga_photos"} <= tables:
+            counts["siga_concluidas_sem_foto"] = db.execute("""
+                SELECT COUNT(*) FROM siga_activities a WHERE a.status='concluído'
+                AND NOT EXISTS (SELECT 1 FROM siga_photos f WHERE f.aid=a.aid)
+            """).fetchone()[0]
+            counts["siga_ordens_com_varias_atividades"] = db.execute("""
+                SELECT COUNT(*) FROM (SELECT 1 FROM siga_activities
+                GROUP BY execution_order,activity_date,team_code HAVING COUNT(*)>1)
+            """).fetchone()[0]
+            counts["siga_fotos_sem_arquivo"] = sum(
+                not (path.parent / "fotos_siga" / f"{file_id}.jpg").is_file()
+                for (file_id,) in db.execute("SELECT file_id FROM siga_photos")
+            )
+        return counts
 
 
 def record_operational_snapshot(db, path):
@@ -104,6 +119,9 @@ def record_operational_snapshot(db, path):
     try:
         counts = operational_snapshot(path)
         checks = {
+            "siga_concluidas_sem_foto": "Conferir a captura das fotos na interface do SIGA.",
+            "siga_ordens_com_varias_atividades": "Revisar as atividades da mesma ordem, equipe e dia.",
+            "siga_fotos_sem_arquivo": "Conferir os arquivos da pasta de fotografias e o backup.",
             "programacoes_sem_ordem_na_base": "Conferir se as ordens existem na Base de Dados.",
             "programacoes_com_equipe_desconhecida": "Conferir o cadastro da equipe.",
             "grupos_de_programacoes_repetidas": "Verificar se os lançamentos repetidos são intencionais.",
@@ -112,7 +130,7 @@ def record_operational_snapshot(db, path):
         result = {
             "contagens": counts,
             "revisoes": [{"indicador": key, "ocorrencias": counts[key], "sugestao": message}
-                         for key, message in checks.items() if counts[key]],
+                         for key, message in checks.items() if counts.get(key,0)],
         }
         status = "ok"
     except sqlite3.Error as error:
@@ -127,6 +145,10 @@ def record_operational_snapshot(db, path):
 
 
 AGENT_INDICATORS = {
+    "siga_concluidas_sem_foto": ("atividades concluídas no SIGA sem foto importada", "conferir as fotografias na interface do SIGA"),
+    "siga_ordens_com_varias_atividades": ("grupos de atividades SIGA da mesma ordem, equipe e dia", "conferir a correspondência das atividades"),
+    "siga_fotos_sem_arquivo": ("fotografias SIGA registradas sem o arquivo local", "conferir o armazenamento e o backup"),
+
     "programacoes_passadas_sem_retorno": (
         "programações de serviço com data já passada que ainda não têm retorno de campo registrado",
         "cobrar das equipes ou dos planejadores o retorno (executado, não executado ou reprogramar)",

@@ -19,7 +19,8 @@ DATA_DIR=BASE.parent/'dados'; DATA_DIR.mkdir(exist_ok=True)
 ADMIN_ONLY_FLAG=DATA_DIR/'somente_administradores.flag'
 MAINTENANCE_FLAG=DATA_DIR/'manutencao.flag'
 ADMIN_ONLY_MESSAGE='Acesso temporariamente restrito aos administradores.'
-DB=DATA_DIR/'planejamento.db'; HOST,PORT='0.0.0.0',8766
+DB=DATA_DIR/'planejamento.db'; HOST,PORT=os.environ.get('PLANEJAMENTO_BIND_HOST','0.0.0.0'),8766
+SECURE_COOKIES=os.environ.get('PLANEJAMENTO_SECURE_COOKIES','0')=='1'
 WEB_DIR=BASE/'dist'
 GOOGLE_SERVICE_ACCOUNT_FILE=BASE.parent/'secrets'/'google_sheets_service_account.json'
 DEFAULT_GOOGLE_SHEET_ID=''  # Configure a planilha pelo painel administrativo
@@ -134,7 +135,7 @@ def auth_attempt(key,limit):
 
 def account_profile(row):
  return {'id':row['id'],'display_name':row['display_name'],'username':row['username'],
-  'role':row['role'],'profile':row['profile'],'team_codes':json.loads(row['profile_teams']),
+  'role':row['role'],'area':'all' if row['role']=='admin' else row['area'],'profile':row['profile'],'team_codes':json.loads(row['profile_teams']),
   'can_view_values':bool(row['can_view_values']),'can_export':bool(row['can_export']),
   'write_modules':json.loads(row['write_modules'])}
 
@@ -285,6 +286,8 @@ def init_db():
   for col,decl in [('author_user_id','INTEGER'),('assigned_to',"TEXT NOT NULL DEFAULT ''"),('resolution',"TEXT NOT NULL DEFAULT ''"),('updated_at',"TEXT NOT NULL DEFAULT ''")]:
    if col not in feedback_cols: c.execute(f'ALTER TABLE user_feedback ADD COLUMN {col} {decl}')
   user_cols={r['name'] for r in c.execute('PRAGMA table_info(app_users)').fetchall()}
+  if 'area' not in user_cols:
+   c.execute("ALTER TABLE app_users ADD COLUMN area TEXT NOT NULL DEFAULT 'maintenance' CHECK(area IN ('maintenance','works'))")
   if 'profile' not in user_cols:
    c.execute("ALTER TABLE app_users ADD COLUMN profile TEXT CHECK(profile IN ('planner','supervisor','viewer','finance'))")
   if 'write_modules' not in user_cols:
@@ -676,7 +679,7 @@ def verify_password(password, encoded):
  except Exception: return False
 
 def public_user(row):
- return {'id':row['id'],'display_name':row['display_name'],'username':row['username'],'role':row['role'],'status':row['status'],'created_at':row['created_at'],'approved_at':row['approved_at'],'is_primary':bool(row['is_primary']) if 'is_primary' in row.keys() else False}
+ return {**account_profile(row),'status':row['status'],'created_at':row['created_at'],'approved_at':row['approved_at'],'is_primary':bool(row['is_primary']) if 'is_primary' in row.keys() else False}
 
 def valid_credentials(display_name,username,password):
  if not display_name or len(display_name)>100: raise ValueError('Informe um nome válido (até 100 caracteres).')
@@ -958,7 +961,7 @@ def map_google_sheet_values(values):
   raise ValueError('A aba não possui linhas preenchidas nas colunas mapeadas A:Z.')
  return GOOGLE_SHEET_PUBLIC_HEADERS, rows
 
-def read_google_sheet_values(spreadsheet_id, gid):
+def read_google_sheet_values(spreadsheet_id, gid, end_column='Z'):
  if not GOOGLE_SERVICE_ACCOUNT_FILE.is_file():
   raise ValueError('Credencial não encontrada. Coloque o JSON da Conta de Serviço em secrets\\google_sheets_service_account.json no computador servidor.')
  try:
@@ -1004,7 +1007,7 @@ def read_google_sheet_values(spreadsheet_id, gid):
    values=[]; start_row=1; page_size=1000
    while start_row<=max(1,row_count):
     end_row=min(start_row+page_size-1,max(1,row_count))
-    range_name=f"'{escaped_title}'!A{start_row}:Z{end_row}"
+    range_name=f"'{escaped_title}'!A{start_row}:{end_column}{end_row}"
     # FORMATTED_VALUE retorna o resultado calculado/exibido das fórmulas,
     # não o texto das fórmulas. Assim preservamos datas e códigos formatados.
     params={'valueRenderOption':'FORMATTED_VALUE','majorDimension':'ROWS'}
@@ -1033,6 +1036,40 @@ def read_google_sheet_values(spreadsheet_id, gid):
   raise
  except Exception as exc:
   raise ValueError(f'Não foi possível conectar ao Google Sheets: {exc}') from exc
+
+# Allowlist fixa: nenhuma outra aba da planilha é disponibilizada no módulo Obras.
+WORKS_SPREADSHEET_ID='1QWdVWbsQAYShuAL-Tb9uwNS_IuTprG9MXKMrS-ktQsI'
+WORKS_TABS={
+ 'works':('498927442','BM',2), 'study':('1759915043','X',1),
+ 'schedule':('0','O',1), 'executed':('1057531315','N',1),
+ 'calendar':('467706958','GR',5), 'program':('640516058','AF',1),
+ 'warehouse':('150134289','AD',1), 'teams':('1897363318','U',1),
+}
+_works_lock=threading.Lock()
+_works_cache={}
+
+def works_page(section,page,limit,search):
+ if section not in WORKS_TABS or page<1 or limit not in (10,25,50,100):
+  raise InvalidRequest('Aba ou paginação inválida.')
+ gid,end_column,header_count=WORKS_TABS[section]
+ with _works_lock:
+  cached=_works_cache.get(section)
+  if cached is None or cached[0]<=time.monotonic():
+   title,values,_=read_google_sheet_values(WORKS_SPREADSHEET_ID,gid,end_column)
+   rows=[(index+1,[str(value) if value is not None else '' for value in row]) for index,row in enumerate(values) if any(value is not None and str(value).strip() for value in row)]
+   width=max((len(row) for _,row in rows),default=0)
+   headers=[]
+   for index in range(width):
+    labels=[str(row[index] or '').strip() for row in values[:header_count] if index<len(row) and str(row[index] or '').strip()]
+    headers.append(' / '.join(dict.fromkeys(labels)) or f'Coluna {index+1}')
+   cached=(time.monotonic()+90,title,headers,[(line,row) for line,row in rows if line>header_count],datetime.datetime.now().isoformat(timespec='seconds'))
+   _works_cache[section]=cached
+ _,title,headers,rows,updated=cached
+ terms=search.casefold().split()
+ matching=[(line,row) for line,row in rows if all(term in ' '.join(row).casefold() for term in terms)]
+ start=(page-1)*limit
+ return {'title':title,'headers':headers,'rows':[{'line':line,'cells':row} for line,row in matching[start:start+limit]],
+  'total':len(matching),'page':page,'limit':limit,'updated_at':updated}
 
 def google_sheet_rows(spreadsheet_id,gid):
  target,values,email=read_google_sheet_values(spreadsheet_id,gid)
@@ -1394,11 +1431,11 @@ def day_planning_load(c,team,date):
 
 # Tipo de serviço da ordem (campo EQUIPE PEP) e letras das equipes que podem executá-lo:
 # RS-OSO-T… = TAT, RS-OSO-V… = Linha Viva, RS-OSO-P… = PV, RS-OSO-O… = Linha Morta. Tipos fora da tabela não restringem.
-SERVICE_TYPE_TEAMS={'TT':{'T'},'LV':{'V','P'},'PV':{'V','P'},'LM':{'O'}}
+SERVICE_TYPE_TEAMS={'TT':{'T'},'LV':{'V','P'},'PV':{'V','P'},'PO':{'P'},'LM':{'O'}}
 
 def team_accepts_service(team,service_type):
  allowed=SERVICE_TYPE_TEAMS.get(service_type)
- if not allowed: return True
+ if not allowed: return False
  match=re.fullmatch(r'RS-OSO-([A-Z])\d+M',team or '')
  return bool(match) and match.group(1) in allowed
 
@@ -1797,9 +1834,9 @@ class Handler(BaseHTTPRequestHandler):
    return cookies['sp_session'].value if 'sp_session' in cookies else ''
   except Exception: return ''
  def _set_session_cookie(self,token,max_age=SESSION_HOURS*3600):
-  self._extra_headers=[('Set-Cookie',f'sp_session={token}; HttpOnly; SameSite=Strict; Path=/; Max-Age={max_age}')]
+  self._extra_headers=[('Set-Cookie',f'sp_session={token}; HttpOnly; SameSite=Strict; Path=/; Max-Age={max_age}'+('; Secure' if SECURE_COOKIES else ''))]
  def _clear_session_cookie(self):
-  self._extra_headers=[('Set-Cookie','sp_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0')]
+  self._extra_headers=[('Set-Cookie','sp_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0'+('; Secure' if SECURE_COOKIES else ''))]
  def _load_user(self):
   token=self._cookie_token()
   if not token: return None
@@ -1808,7 +1845,7 @@ class Handler(BaseHTTPRequestHandler):
   now=current.isoformat(timespec='seconds')
   cutoff=(current-datetime.timedelta(minutes=1)).isoformat(timespec='seconds')
   with database() as c:
-   row=c.execute('''SELECT u.id,u.display_name,u.username,u.role,u.profile,u.profile_teams,u.can_view_values,u.can_export,u.write_modules,u.status,s.expires_at,s.last_seen_at
+   row=c.execute('''SELECT u.id,u.display_name,u.username,u.role,u.area,u.profile,u.profile_teams,u.can_view_values,u.can_export,u.write_modules,u.status,s.expires_at,s.last_seen_at
     FROM app_sessions s JOIN app_users u ON u.id=s.user_id WHERE s.token_hash=?''',(token_hash,)).fetchone()
    if not row: return None
    if row['status']!='active' or row['expires_at']<now or row['last_seen_at']<(current-datetime.timedelta(minutes=SESSION_IDLE_MINUTES)).isoformat(timespec='seconds'):
@@ -1832,6 +1869,13 @@ class Handler(BaseHTTPRequestHandler):
   send(self,401,{'error':'Sessão não autenticada ou expirada. Entre novamente.'})
   return False
  def _profile_access(self, method, path):
+  if self.user['role']!='admin':
+   if self.user.get('area')=='works':
+    allowed=(method=='GET' and path in ('/api/auth/me','/api/works','/api/feedback/mine')) or (method=='POST' and path in ('/api/auth/change-password','/api/feedback'))
+    if not allowed: send(self,403,{'error':'Seu acesso é restrito ao módulo Obras.'})
+    return allowed
+   if path=='/api/works':
+    send(self,403,{'error':'Seu acesso é restrito à Manutenção.'}); return False
   profile=self.user.get('profile')
   if not profile or self.user['role']=='admin': return True
   allowed=False
@@ -1898,6 +1942,14 @@ class Handler(BaseHTTPRequestHandler):
    with database() as c: count=c.execute('SELECT COUNT(*) n FROM app_users').fetchone()['n']
    return send(self,200,{'setup_required':count==0})
   if not self._authorize() or not self._profile_access('GET',path): return
+  if path=='/api/works':
+   try:
+    section=q.get('tab',['program'])[0]
+    page=int(q.get('page',['1'])[0]); limit=int(q.get('limit',['25'])[0])
+    search=q.get('search',[''])[0][:100]
+    return send(self,200,works_page(section,page,limit,search),compress=True)
+   except InvalidRequest as error: return send(self,400,{'error':str(error)})
+   except ValueError: return send(self,502,{'error':'Não foi possível consultar a planilha de Obras. Confira a conexão e o compartilhamento com a conta de serviço.'})
   if path=='/api/admin/operations':
    if not self._require_admin(): return
    with database() as c: return send(self,200,operational_dashboard(c))
@@ -1995,7 +2047,7 @@ class Handler(BaseHTTPRequestHandler):
     return send(self,502,{'error':'Não foi possível consultar a aba de acionamentos no Google Sheets. Tente novamente.'})
   if path=='/api/admin/users':
    if not self._require_admin(): return
-   with database() as c: rows=c.execute("SELECT id,display_name,username,role,profile,profile_teams,can_view_values,can_export,write_modules,status,created_at,approved_at,is_primary FROM app_users ORDER BY CASE status WHEN 'pending' THEN 0 WHEN 'active' THEN 1 ELSE 2 END,display_name COLLATE NOCASE").fetchall()
+   with database() as c: rows=c.execute("SELECT id,display_name,username,role,area,profile,profile_teams,can_view_values,can_export,write_modules,status,created_at,approved_at,is_primary FROM app_users ORDER BY CASE status WHEN 'pending' THEN 0 WHEN 'active' THEN 1 ELSE 2 END,display_name COLLATE NOCASE").fetchall()
    return send(self,200,{'users':[public_user(x) for x in rows],'limits':{'admins':2,'users':5},'active_admins':sum(1 for x in rows if x['status']=='active' and x['role']=='admin'),'active_users':sum(1 for x in rows if x['status']=='active' and x['role']=='user')})
   if path=='/api/google-sheets/status':
    if not self._require_admin(): return
@@ -2649,7 +2701,7 @@ class Handler(BaseHTTPRequestHandler):
     public_items=[{k:v for k,v in item.items() if not k.startswith('_')} for item in items]
     return send(self,200,{'ok':True,'preview_id':token,'sheet_title':title,'headers':headers,'total_rows':len(source_rows),'counts':counts,'items':public_items,'expires_in_minutes':45})
    if path=='/api/google-sheets/commit': return self._commit_google_import(p)
-   admin_match=re.match(r'^/api/admin/users/(\d+)/(approve|reject|status|role|reset-password)$',path)
+   admin_match=re.match(r'^/api/admin/users/(\d+)/(approve|reject|status|role|reset-password|area)$',path)
    if admin_match:
     uid=int(admin_match.group(1)); action=admin_match.group(2)
     with database() as c:
@@ -2660,6 +2712,13 @@ class Handler(BaseHTTPRequestHandler):
       if action=='role' and str(p.get('role',''))=='admin':
        return send(self,200,{'ok':True,'message':'A conta principal já possui perfil de administrador.'})
       return send(self,409,{'error':'Esta é a conta principal do sistema. Ela não pode ser desativada, recusada ou rebaixada de perfil.'})
+     if action=='area':
+      area=p.get('area')
+      if area not in ('maintenance','works') or row['role']!='user' or row['status']!='active':
+       return send(self,400,{'error':'Selecione uma área válida para uma conta comum ativa.'})
+      c.execute('UPDATE app_users SET area=? WHERE id=?',(area,uid))
+      c.execute('DELETE FROM app_sessions WHERE user_id=?',(uid,))
+      return send(self,200,{'ok':True})
      if action=='approve':
       requested=str(p.get('role','user'))
       role='user' if requested in SPECIAL_PROFILES else requested
@@ -2719,13 +2778,15 @@ class Handler(BaseHTTPRequestHandler):
     name=str(p.get('display_name','')).strip(); username=str(p.get('username','')).strip(); password=str(p.get('password','')); requested=str(p.get('role','user'))
     role='user' if requested in SPECIAL_PROFILES else requested
     profile=requested if requested in SPECIAL_PROFILES else None
+    area=p.get('area','maintenance')
+    if area not in ('maintenance','works'): return send(self,400,{'error':'Área inválida.'})
     try: valid_credentials(name,username,password)
     except ValueError as e: return send(self,400,{'error':str(e)})
     if role not in ('admin','user'): return send(self,400,{'error':'Perfil inválido.'})
     with database() as c:
      count=c.execute("SELECT COUNT(*) n FROM app_users WHERE status='active' AND role=?",(role,)).fetchone()['n']; limit=2 if role=='admin' else 5
      if count>=limit: return send(self,409,{'error':f'Limite de {limit} contas ativas para esse perfil atingido.'})
-     try: c.execute("INSERT INTO app_users(display_name,username,password_hash,role,profile,profile_teams,can_view_values,can_export,write_modules,status,created_at,approved_at,approved_by) VALUES(?,?,?,?,?,?,?,?,?,'active',?,?,?)",(name,username,password_hash(password),role,profile,*account_profile_options(c,p,profile),datetime.datetime.now(datetime.timezone.utc).isoformat(timespec='seconds'),datetime.datetime.now(datetime.timezone.utc).isoformat(timespec='seconds'),self.user['id']))
+     try: c.execute("INSERT INTO app_users(display_name,username,password_hash,role,profile,profile_teams,can_view_values,can_export,write_modules,area,status,created_at,approved_at,approved_by) VALUES(?,?,?,?,?,?,?,?,?,?,'active',?,?,?)",(name,username,password_hash(password),role,profile,*account_profile_options(c,p,profile),area,datetime.datetime.now(datetime.timezone.utc).isoformat(timespec='seconds'),datetime.datetime.now(datetime.timezone.utc).isoformat(timespec='seconds'),self.user['id']))
      except sqlite3.IntegrityError: return send(self,409,{'error':'Esse login já está cadastrado.'})
     return send(self,201,{'ok':True})
    if path=='/api/extra-demands/bulk':
