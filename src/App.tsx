@@ -428,8 +428,36 @@ function profileSectionAllowed(user:AuthUser|null,section:string){
  return false;
 }
 type AuthMode='loading'|'setup'|'login'|'register'|'pending'|'app';
+function AuthLayout({children}:{children:React.ReactNode}){
+ return <div className="auth-shell auth-redesign">
+  <aside className="auth-brand-panel" aria-label="Sistema de Planejamento">
+   <div className="auth-brand-content">
+    <div className="auth-brand-identity"><img src="/planejamento.ico" alt="" width={56} height={56}/><span>Gestão operacional</span></div>
+    <div className="auth-brand-message">
+     <div className="auth-brand-line" aria-hidden="true"/>
+     <h2>Sistema de<br/>Planejamento</h2>
+     <p>Programação de equipes, retornos de campo e acompanhamento da operação.</p>
+     <div className="auth-brand-features">
+      <span><CalendarDays size={19} aria-hidden="true"/> Programação</span>
+      <span><ClipboardList size={19} aria-hidden="true"/> Serviços</span>
+      <span><LayoutDashboard size={19} aria-hidden="true"/> Indicadores</span>
+     </div>
+    </div>
+    <small className="auth-brand-footer">Desenvolvido por Gilmar Armichi e Bruno Aloy</small>
+   </div>
+  </aside>
+  <main className="auth-main">
+   <div className="auth-main-inner">{children}</div>
+   <footer className="auth-version">Sistema de Planejamento · V1.2.0</footer>
+  </main>
+ </div>;
+}
+
 function AuthScreen({mode,setMode,onAuthenticated}:{mode:AuthMode;setMode:(v:AuthMode)=>void;onAuthenticated:(u:AuthUser)=>void}){
- const [name,setName]=useState('Administrador'),[username,setUsername]=useState('PlanejamentoSetup'),[password,setPassword]=useState(''),[confirm,setConfirm]=useState(''),[loading,setLoading]=useState(false),[error,setError]=useState('');
+ const [name,setName]=useState(''),[username,setUsername]=useState(''),[password,setPassword]=useState(''),[confirm,setConfirm]=useState(''),[loading,setLoading]=useState(false),[error,setError]=useState('');
+ useEffect(()=>{
+  if(mode==='setup'){setName('Administrador');setUsername('PlanejamentoSetup')}
+ },[mode]);
  async function submit(e:React.FormEvent){e.preventDefault();setError('');setLoading(true);try{
   const endpoint=mode==='setup'?'/api/auth/setup':mode==='register'?'/api/auth/register':'/api/auth/login';
   const body=mode==='login'?{username,password}:{display_name:name,username,password,confirm_password:confirm};
@@ -437,23 +465,31 @@ function AuthScreen({mode,setMode,onAuthenticated}:{mode:AuthMode;setMode:(v:Aut
   if(mode==='register'){setMode('pending');setPassword('');setConfirm('');return}
   onAuthenticated(d.user);
  }catch(err){setError(err instanceof Error?err.message:'Falha de comunicação com o servidor.')}finally{setLoading(false)}}
- if(mode==='loading')return <div className="auth-shell"><div className="auth-card"><img className="auth-mark" src="/planejamento.ico" alt="" width={48} height={48}/><h1>Sistema de Planejamento</h1><p>Verificando acesso seguro...</p></div></div>;
- if(mode==='pending')return <div className="auth-shell"><div className="auth-card"><img className="auth-mark" src="/planejamento.ico" alt="" width={48} height={48}/><h1>Solicitação enviada</h1><p>Seu cadastro está aguardando aprovação de um administrador. Depois da aprovação, entre com seu login e senha.</p><button className="primary auth-button" onClick={()=>setMode('login')}>Voltar para o login</button></div></div>;
+ if(mode==='loading')return <AuthLayout><div className="auth-card" role="status"><div className="auth-state-icon"><RefreshCw size={24}/></div><h1>Verificando acesso</h1><p>Aguarde a conexão com o servidor.</p></div></AuthLayout>;
+ if(mode==='pending')return <AuthLayout><div className="auth-card"><div className="auth-state-icon"><CheckCircle2 size={26}/></div><h1>Solicitação enviada</h1><p>Seu cadastro está aguardando aprovação de um administrador. Depois da aprovação, entre com seu login e senha.</p><button className="primary auth-button" onClick={()=>setMode('login')}>Voltar para o login</button></div></AuthLayout>;
  const setup=mode==='setup',register=mode==='register',login=mode==='login';
- return <div className="auth-shell"><form className="auth-card" onSubmit={submit}>
-  <img className="auth-mark" src="/planejamento.ico" alt="" width={48} height={48}/><p className="auth-eyebrow">GESTÃO OPERACIONAL</p>
-  <h1>{setup?'Configuração inicial':register?'Solicitar acesso':'Entrar no sistema'}</h1>
-  <p>{setup?'Crie a conta do primeiro administrador neste computador servidor.':'Acesse com sua conta individual do Sistema de Planejamento.'}</p>
+ function changeMode(next:AuthMode){
+  setError('');setPassword('');setConfirm('');
+  if(next==='register'){setName('');setUsername('')}
+  setMode(next);
+ }
+ return <AuthLayout><form className="auth-card" onSubmit={submit}>
+  <div className="auth-form-heading">
+   <h1>{setup?'Configuração inicial':register?'Solicitar acesso':'Bem-vindo'}</h1>
+   <p>{setup?'Crie a conta do primeiro administrador neste computador servidor.':register?'Preencha seus dados para solicitar a aprovação de acesso.':'Entre com sua conta para acessar o sistema.'}</p>
+  </div>
   {setup&&<div className="auth-local-warning">Esta etapa só funciona no computador servidor, acessando <b>http://localhost:8766</b>.</div>}
-  {(setup||register)&&<label>Nome completo<input required maxLength={100} value={name} onChange={e=>setName(e.target.value)} placeholder="Seu nome"/></label>}
-  <label>Login<input required minLength={3} maxLength={32} autoComplete="username" value={username} onChange={e=>setUsername(e.target.value)} placeholder="Seu usuário"/></label>
-  <PasswordField label="Senha" value={password} onChange={setPassword} autoComplete={login?'current-password':'new-password'} placeholder={login?'Digite sua senha':'Mínimo de 12 caracteres'}/>
-  {(setup||register)&&<PasswordField label="Confirmar senha" value={confirm} onChange={setConfirm} placeholder="Repita a senha"/>}
-  {error&&<div className="auth-error">{error}</div>}
-  <button className="primary auth-button" disabled={loading}>{loading?'Aguarde...':setup?'Criar primeiro administrador':register?'Enviar solicitação':'Entrar'}</button>
-  {!setup&&<div className="auth-links">{login?<button type="button" onClick={()=>{setError('');setName('');setUsername('');setPassword('');setConfirm('');setMode('register')}}>Solicitar novo cadastro</button>:<button type="button" onClick={()=>{setError('');setMode('login')}}>Já tenho uma conta · Voltar ao login</button>}</div>}
-  {setup&&<small className="auth-note">A senha não será exibida nem armazenada em texto aberto. Use uma senha exclusiva e guarde-a em local seguro.</small>}
- </form></div>;
+  <div className="auth-fields">
+   {(setup||register)&&<label>Nome completo<input required maxLength={100} value={name} onChange={e=>setName(e.target.value)} placeholder="Seu nome" autoComplete="name"/></label>}
+   <label>Login<input required minLength={3} maxLength={32} autoComplete="username" value={username} onChange={e=>setUsername(e.target.value)} placeholder="Digite seu usuário"/></label>
+   <PasswordField label="Senha" value={password} onChange={setPassword} autoComplete={login?'current-password':'new-password'} placeholder={login?'Digite sua senha':'Mínimo de 12 caracteres'}/>
+   {(setup||register)&&<PasswordField label="Confirmar senha" value={confirm} onChange={setConfirm} autoComplete="new-password" placeholder="Repita a senha"/>}
+  </div>
+  {error&&<div className="auth-error" role="alert"><AlertCircle size={17} aria-hidden="true"/><span>{error}</span></div>}
+  <button className="primary auth-button" disabled={loading}>{loading?'Aguarde…':setup?'Criar primeiro administrador':register?'Enviar solicitação':'Entrar no sistema'}</button>
+  {!setup&&<div className="auth-links">{login?<><span>Primeiro acesso?</span><button type="button" disabled={loading} onClick={()=>changeMode('register')}>Solicitar cadastro</button></>:<button type="button" disabled={loading} onClick={()=>changeMode('login')}>Voltar para o login</button>}</div>}
+  {setup&&<small className="auth-note">Use uma senha exclusiva e guarde-a em local seguro.</small>}
+ </form></AuthLayout>;
 }
 
 function UserAdminPanel({onNotice,teams}:{onNotice:(s:string)=>void;teams:Team[]}){
