@@ -1998,6 +1998,7 @@ class Handler(BaseHTTPRequestHandler):
     by_status={'Executado':0,'Não executado':0,'Reprogramar':0,'Sem retorno':0,'Outro':0}
     ups_by_team={team:{value:Decimal(0) for value in dates} for team in PRIMARY_TEAMS}
     cents_by_team={team:{value:0 for value in dates} for team in PRIMARY_TEAMS}
+    executed_by_team={team:{value:{'count':0,'scheduled':0,'cents':0,'excluded':0} for value in dates} for team in PRIMARY_TEAMS}
     prices=service_prices(c)
     excluded_values=0
     selected=[]; overdue=0
@@ -2016,13 +2017,19 @@ class Handler(BaseHTTPRequestHandler):
      status=normalize_return_status(entry['status'])
      label=status if status in by_status else ('Outro' if status else 'Sem retorno')
      by_status[label]+=1
+     progress=executed_by_team[entry['team_code']][scheduled]
+     progress['scheduled']+=1
+     if label=='Executado':
+      progress['count']+=1
+      if price and price['program_cents'] is not None: progress['cents']+=price['program_cents']
+      else: progress['excluded']+=1
      overdue+=not status and scheduled<today
      if scheduled==day.isoformat() and len(selected)<8:
       selected.append({'id':entry['id'],'order':entry['execution_order'],'team':entry['team_code'],'status':label})
     return send(self,200,{'today':today,'days':[{'date':value,'count':count} for value,count in days.items()],
      'scheduled':len(programs),'executed':by_status['Executado'],'overdue':overdue,'day_count':days[day.isoformat()],
      'status':by_status,'services':selected,
-     'price_cents_by_team':cents_by_team,'excluded_values':excluded_values,
+     'price_cents_by_team':cents_by_team,'excluded_values':excluded_values,'daily_goals':TEAM_DAILY_GOALS,'executed_by_team':executed_by_team,
      'ups_by_team':{team:{date:float(value) for date,value in totals.items()} for team,totals in ups_by_team.items()}})
    elif path=='/api/calendar':
     start=q.get('start',[''])[0]; end=q.get('end',['']); end=end[0] if end else ''

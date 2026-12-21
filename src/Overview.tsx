@@ -15,6 +15,8 @@ type OverviewData = {
   services: ServiceSummary[];
   price_cents_by_team?: Record<string,Record<string,number>>;
   excluded_values?: number;
+  daily_goals?: Record<string,number>;
+  executed_by_team?: Record<string,Record<string,{count:number;scheduled:number;cents:number;excluded:number}>>;
   ups_by_team: Record<string, Record<string, number>>;
 };
 
@@ -162,9 +164,10 @@ export default function Overview({ onOpenCalendar }: { onOpenCalendar: (date: st
   }
 
   if (!data) {
-    return <div className="overview overview-message panel" role="status">
-      {error || 'Carregando Visão Geral…'}
-      {error && <button type="button" onClick={() => setRetry(value => value + 1)}>Tentar novamente</button>}
+    if(error)return <div className="overview overview-message panel" role="alert">{error}<button type="button" onClick={()=>setRetry(value=>value+1)}>Tentar novamente</button></div>;
+    return <div className="overview" role="status" aria-label="Carregando Visão Geral">
+      <div className="overview-metrics">{[0,1,2,3].map(item=><div className="overview-card workspace-skeleton" style={{height:100}} key={item}/>)}</div>
+      <div className="overview-card workspace-skeleton" style={{height:230}}/>
     </div>;
   }
 
@@ -175,6 +178,9 @@ export default function Overview({ onOpenCalendar }: { onOpenCalendar: (date: st
     { label: 'Executadas na semana', value: data.executed, icon: CheckCircle2, tone: 'success' },
   ];
   const maximum = Math.max(1, ...Object.values(data.status));
+  const dailyMaximum=Math.max(1,...data.days.map(day=>day.count));
+  const teamProgress=Object.entries(data.executed_by_team||{}).map(([team,days])=>({team,...days[selectedDay]})).filter(item=>item.scheduled!==undefined);
+
   const first = data.days[0].date;
   const last = data.days[data.days.length - 1].date;
 
@@ -231,6 +237,24 @@ export default function Overview({ onOpenCalendar }: { onOpenCalendar: (date: st
         </li>)}
       </ul>
       </section>
+    </div>
+    <div className="overview-analytics">
+      <section className="overview-card"><div className="overview-section-head"><h2>Volume diário da programação</h2></div>
+       <div className="overview-volume-chart" aria-label="Serviços programados por dia">
+        {data.days.map(day=><button type="button" key={day.date} aria-pressed={day.date===selectedDay} onClick={()=>setSelectedDay(day.date)} title={longDay.format(dateOf(day.date))+' · '+number.format(day.count)+' serviços'}>
+         <strong>{number.format(day.count)}</strong><span className="overview-volume-track"><i style={{height:(day.count/dailyMaximum*100)+'%'}}/></span><small>{shortDay.format(dateOf(day.date))}</small>
+        </button>)}
+       </div>
+      </section>
+      {teamProgress.length>0&&<section className="overview-card"><div className="overview-section-head"><h2>Desempenho diário por equipe</h2></div><p className="overview-period">{longDay.format(dateOf(selectedDay))}</p>
+       <div className="team-performance-list">{teamProgress.map(team=>{
+        const target=data.daily_goals?.[team.team];
+        const percent=target?team.cents/target*100:0;
+        return <div className="team-performance-row" key={team.team}><div><b>{team.team}</b><small>{team.count} de {team.scheduled} executados</small></div>
+         <div className="team-performance-value"><strong>{brl.format(team.cents/100)}{team.excluded>0?'*':''}</strong>{target?<><small>{percent.toLocaleString('pt-BR',{maximumFractionDigits:1})}% da meta · {brl.format(target/100)}</small><span className="team-performance-track"><i data-achieved={percent>=100} style={{width:Math.min(percent,100)+'%'}}/></span></>:<small>Sem meta cadastrada</small>}</div>
+        </div>
+       })}</div><p className="overview-period">* Há serviços executados sem valor ou metragem para somar.</p>
+      </section>}
     </div>
     {data.ups_by_team && <section className="overview-card overview-ups">
       <div className="overview-section-head"><h2><CalendarDays size={18} aria-hidden="true"/> UPS e valor por equipe</h2></div>
