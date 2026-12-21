@@ -317,6 +317,17 @@ class GoogleImportTest(unittest.TestCase):
         self.assertEqual((status or "",history),("",0))
         with closing(self.app.connect()) as db:
             self.assertEqual(db.execute("SELECT status FROM siga_activities WHERE aid='901'").fetchone()[0],"concluído")
+    def test_admin_chat_is_admin_only(self):
+        self.assertEqual(self.call("/admin/chat","admin-a",{"text":"  Bom dia, equipe  "})[0],200)
+        self.assertEqual(self.call("/admin/chat","admin-a",{"text":""})[0],400)
+        self.assertEqual(self.call("/admin/chat","admin-a",{"text":"x"*2001})[0],400)
+        status,data=self.call("/admin/chat?after=0","admin-a")
+        self.assertEqual((status,[m["text"] for m in data["messages"]]),(200,["Bom dia, equipe"]))
+        last=data["messages"][-1]["id"]
+        self.assertEqual(self.call(f"/admin/chat?after={last}","admin-a")[1]["messages"],[])
+        self.assertEqual(self.call("/admin/chat","usuario")[0],403)
+        self.assertEqual(self.call("/admin/chat","usuario",{"text":"oi"})[0],403)
+
     def test_siga_sync_feeds_map(self):
         team=self.app.PRIMARY_TEAMS[0]
         self.preview("map",orders=("6001000001",))

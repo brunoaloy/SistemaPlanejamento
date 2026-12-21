@@ -1745,6 +1745,10 @@ def ensure_siga_tables(c):
  )''')
  c.execute('CREATE TABLE IF NOT EXISTS siga_photo_checks(aid TEXT PRIMARY KEY,checked_at TEXT NOT NULL,found INTEGER NOT NULL)')
 
+def ensure_admin_chat(c):
+ c.execute('''CREATE TABLE IF NOT EXISTS admin_chat(id INTEGER PRIMARY KEY AUTOINCREMENT,user_id INTEGER NOT NULL,
+  author TEXT NOT NULL,text TEXT NOT NULL,created_at TEXT NOT NULL)''')
+
 SIGA_PHOTO_DIR=DATA_DIR/'fotos_siga'
 SIGA_PHOTO_MAX=10*1024*1024
 # Desligado: o SIGA encerra a sessão (SESSION_DESTROYED) quando a sincronização é repetida pela extensão.
@@ -2214,6 +2218,14 @@ class Handler(BaseHTTPRequestHandler):
   if path=='/api/admin/siga/status':
    if not self._require_admin(): return
    with database() as c: return send(self,200,siga_photo_status(c))
+  if path=='/api/admin/chat':
+   if not self._require_admin(): return
+   try: after=max(0,int(q.get('after',['0'])[0] or 0))
+   except ValueError: after=0
+   with database() as c:
+    ensure_admin_chat(c)
+    rows=c.execute('SELECT * FROM (SELECT id,user_id,author,text,created_at FROM admin_chat WHERE id>? ORDER BY id DESC LIMIT 200) ORDER BY id',(after,)).fetchall()
+    return send(self,200,{'me':self.user['id'],'messages':[dict(r) for r in rows]})
   if path=='/api/admin/operations':
    if not self._require_admin(): return
    with database() as c: return send(self,200,operational_dashboard(c))
@@ -2826,6 +2838,15 @@ class Handler(BaseHTTPRequestHandler):
      ended=c.execute('DELETE FROM app_sessions WHERE user_id=?',(uid,)).rowcount
      security_event(c,'sessoes_encerradas',self.client_address[0],uid)
     return send(self,200,{'ended':ended})
+   if path=='/api/admin/chat':
+    if not self._require_admin(): return
+    text=str(p.get('text') or '').strip()
+    if not text or len(text)>2000: raise InvalidRequest('Escreva uma mensagem de até 2000 caracteres.')
+    with database() as c:
+     ensure_admin_chat(c)
+     mid=c.execute('INSERT INTO admin_chat(user_id,author,text,created_at) VALUES(?,?,?,?)',
+      (self.user['id'],self.user['display_name'],text,datetime.datetime.now().isoformat(timespec='seconds'))).lastrowid
+    return send(self,200,{'id':mid})
    if path=='/api/admin/agent/run':
     if not self._require_admin(): return
     flag=DATA_DIR/'agent_request.flag'
