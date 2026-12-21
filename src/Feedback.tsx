@@ -99,6 +99,10 @@ export function FeedbackAdmin({pendingCount,onChanged}:{pendingCount:number;onCh
   const [error,setError] = useState('');
   const [loading,setLoading] = useState(true);
   const [saving,setSaving] = useState<number|null>(null);
+  const [tab,setTab] = useState<'waiting'|'pending'|'resolved'>('waiting');
+  // Aguardando: ninguém assumiu. Pendentes: já tem responsável, falta resolver. Resolvidos: concluídos.
+  const tabOf = (item:Feedback) => item.status==='resolved'?'resolved':item.assigned_to?'pending':'waiting';
+  const shown = items.filter(item=>tabOf(item)===tab);
 
   async function load(before?:number) {
     setLoading(true);
@@ -133,8 +137,9 @@ export function FeedbackAdmin({pendingCount,onChanged}:{pendingCount:number;onCh
     <div className="feedback-list-tools"><div className="feedback-pending-count" role="status"><b>{pendingCount}</b> {pendingCount===1?'relato pendente':'relatos pendentes'}</div><button type="button" onClick={()=>void load()} disabled={loading||saving!==null}><RefreshCw size={15} aria-hidden="true"/> Atualizar relatos</button></div>
     {error&&<p role="alert">{error}</p>}
     {loading&&<p role="status">Carregando relatos…</p>}
-    {!loading&&!error&&!items.length&&<p>Nenhum relato recebido.</p>}
-    {items.map(item=><article key={item.id} className="feedback-item" data-status={item.status}>
+    <div className="feedback-tabs" role="tablist">{([['waiting','Aguardando'],['pending','Pendentes'],['resolved','Resolvidos']] as const).map(([value,label])=><button key={value} type="button" role="tab" aria-selected={tab===value} className={tab===value?'active':''} onClick={()=>setTab(value)}>{label} <small>{items.filter(item=>tabOf(item)===value).length}</small></button>)}</div>
+    {!loading&&!error&&!shown.length&&<p>{tab==='waiting'?'Nenhum relato aguardando responsável.':tab==='pending'?'Nenhum relato pendente.':'Nenhum relato resolvido.'}</p>}
+    {shown.map(item=><article key={item.id} className="feedback-item" data-status={item.status}>
       <div className="feedback-item-heading">
         <div><small className="feedback-meta">{item.kind==='problem'?'Problema':'Sugestão de melhoria'} · Nº {item.id}</small><h2>{item.title}</h2></div>
         <label>Status<select value={item.status} disabled={saving!==null||loading}
@@ -147,7 +152,7 @@ export function FeedbackAdmin({pendingCount,onChanged}:{pendingCount:number;onCh
       <p className="feedback-meta">Responsável: {item.assigned_to||'Aguardando atribuição'}</p>
       {item.resolution&&<p>Resposta: {item.resolution}</p>}
       <div className="user-actions">
-        <button disabled={saving!==null} onClick={()=>void update(item.id,item.status,{claim:true})}>Assumir relato</button>
+        <button disabled={saving!==null} onClick={()=>void update(item.id,item.status==='open'?'in_progress':item.status,{claim:true})}>Assumir relato</button>
         <button disabled={saving!==null} onClick={()=>{const resolution=window.prompt('Resposta ao autor',item.resolution||'');if(resolution!==null)void update(item.id,item.status,{resolution})}}>Responder</button>
       </div>
     </article>)}

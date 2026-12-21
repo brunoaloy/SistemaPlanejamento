@@ -106,3 +106,7 @@
 .feedback-item[data-status="open"] { border-inline-start:3px solid var(--warning-text); }
 .feedback-item[data-status="in_progress"] { border-inline-start:3px solid var(--accent-text); }
 .feedback-item[data-status="resolved"] { border-inline-start:3px solid var(--positive-text); }
+.feedback-tabs { display:flex; flex-wrap:wrap; gap:6px; margin:4px 0 14px; border-bottom:1px solid var(--border); padding-bottom:10px; }
+.feedback-tabs button { padding:6px 14px; border-radius:999px; border:1px solid var(--border); background:var(--surface); color:var(--text); cursor:pointer; font-weight:600; }
+.feedback-tabs button.active { background:#1d4ed8; border-color:#1d4ed8; color:#fff; }
+.feedback-tabs small { margin-left:4px; opacity:.75; }
