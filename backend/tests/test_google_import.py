@@ -107,6 +107,9 @@ class GoogleImportTest(unittest.TestCase):
         self.assertEqual(self.call("/unavailabilities", "usuario", unavailable)[0], 201)
         self.assertEqual(self.call("/unavailabilities", "usuario", dict(unavailable, teams=[team, other]))[0], 403)
         self.assertEqual(self.call("/unavailabilities", "usuario")[1]["items"][0]["team_code"], team)
+        self.assertEqual(self.call(profile,"admin-a",{"role":"planner","team_codes":[team],"write_modules":["planning"]})[0],200)
+        self.assertEqual(self.call("/unavailabilities","usuario",unavailable)[0],403)
+
         self.assertEqual(self.call(profile, "admin-a", {"role": "user"})[0], 200)
         self.assertIsNone(self.call("/auth/me", "usuario")[1]["user"]["profile"])
 

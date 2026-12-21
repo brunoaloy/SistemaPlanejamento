@@ -105,6 +105,7 @@ def database():
 
 
 SPECIAL_PROFILES=('planner','supervisor','viewer','finance')
+WRITE_MODULES=('planning','returns','unavailability','extra_demands')
 PROFILE_READ={
  '/api/auth/me','/api/feedback/mine','/api/settings','/api/teams','/api/calendar','/api/unavailabilities',
  '/api/program-services/page','/api/program-services','/api/program-services/lookup',
@@ -133,7 +134,8 @@ def auth_attempt(key,limit):
 def account_profile(row):
  return {'id':row['id'],'display_name':row['display_name'],'username':row['username'],
   'role':row['role'],'profile':row['profile'],'team_codes':json.loads(row['profile_teams']),
-  'can_view_values':bool(row['can_view_values']),'can_export':bool(row['can_export'])}
+  'can_view_values':bool(row['can_view_values']),'can_export':bool(row['can_export']),
+  'write_modules':json.loads(row['write_modules'])}
 
 def account_profile_options(c,p,profile):
  codes=p.get('team_codes',[])
@@ -143,7 +145,10 @@ def account_profile_options(c,p,profile):
  if profile not in ('planner','supervisor'): codes=[]
  for name in ('can_view_values','can_export'):
   if name in p and type(p[name]) is not bool: raise InvalidRequest('Permissão inválida.')
- return json.dumps(sorted(set(codes))),int(p.get('can_view_values',profile in ('finance','supervisor'))),int(p.get('can_export',False))
+ modules=p.get('write_modules',list(WRITE_MODULES))
+ if not isinstance(modules,list) or any(not isinstance(module,str) or module not in WRITE_MODULES for module in modules):
+  raise InvalidRequest('Módulos inválidos.')
+ return json.dumps(sorted(set(codes))),int(p.get('can_view_values',profile in ('finance','supervisor'))),int(p.get('can_export',False)),json.dumps(sorted(set(modules)))
 
 def operational_dashboard(c):
  today=datetime.date.today().isoformat()
@@ -280,6 +285,8 @@ def init_db():
   user_cols={r['name'] for r in c.execute('PRAGMA table_info(app_users)').fetchall()}
   if 'profile' not in user_cols:
    c.execute("ALTER TABLE app_users ADD COLUMN profile TEXT CHECK(profile IN ('planner','supervisor','viewer','finance'))")
+  if 'write_modules' not in user_cols:
+   c.execute("ALTER TABLE app_users ADD COLUMN write_modules TEXT NOT NULL DEFAULT '[\"planning\",\"returns\",\"unavailability\",\"extra_demands\"]'")
   if 'profile_teams' not in user_cols:
    c.execute("ALTER TABLE app_users ADD COLUMN profile_teams TEXT NOT NULL DEFAULT '[]'")
   if 'can_view_values' not in user_cols:
@@ -1597,7 +1604,7 @@ class Handler(BaseHTTPRequestHandler):
   now=current.isoformat(timespec='seconds')
   cutoff=(current-datetime.timedelta(minutes=1)).isoformat(timespec='seconds')
   with database() as c:
-   row=c.execute('''SELECT u.id,u.display_name,u.username,u.role,u.profile,u.profile_teams,u.can_view_values,u.can_export,u.status,s.expires_at,s.last_seen_at
+   row=c.execute('''SELECT u.id,u.display_name,u.username,u.role,u.profile,u.profile_teams,u.can_view_values,u.can_export,u.write_modules,u.status,s.expires_at,s.last_seen_at
     FROM app_sessions s JOIN app_users u ON u.id=s.user_id WHERE s.token_hash=?''',(token_hash,)).fetchone()
    if not row: return None
    if row['status']!='active' or row['expires_at']<now or row['last_seen_at']<(current-datetime.timedelta(minutes=SESSION_IDLE_MINUTES)).isoformat(timespec='seconds'):
@@ -1633,6 +1640,13 @@ class Handler(BaseHTTPRequestHandler):
     or (profile=='supervisor' and path in ('/api/services/return','/api/services/return-bulk')))
   elif method=='PUT':
    allowed=profile in ('planner','supervisor') and bool(re.fullmatch(r'/api/(program-services|extra-demands)/[0-9]+',path))
+  if allowed and method in ('POST','PUT','DELETE'):
+   module=None
+   if path in ('/api/services/return','/api/services/return-bulk'): module='returns'
+   elif path.startswith('/api/program-services') and path!='/api/program-services/selection' or path=='/api/calendar/reorder': module='planning'
+   elif path.startswith('/api/unavailabilities'): module='unavailability'
+   elif path.startswith('/api/extra-demands'): module='extra_demands'
+   if module and module not in self.user['write_modules']: allowed=False
   if not allowed: send(self,403,{'error':'Seu perfil não permite esta ação.'})
   return allowed
 
@@ -1721,7 +1735,7 @@ class Handler(BaseHTTPRequestHandler):
     return send(self,502,{'error':'Não foi possível consultar a aba de acionamentos no Google Sheets. Tente novamente.'})
   if path=='/api/admin/users':
    if not self._require_admin(): return
-   with database() as c: rows=c.execute("SELECT id,display_name,username,role,profile,profile_teams,can_view_values,can_export,status,created_at,approved_at,is_primary FROM app_users ORDER BY CASE status WHEN 'pending' THEN 0 WHEN 'active' THEN 1 ELSE 2 END,display_name COLLATE NOCASE").fetchall()
+   with database() as c: rows=c.execute("SELECT id,display_name,username,role,profile,profile_teams,can_view_values,can_export,write_modules,status,created_at,approved_at,is_primary FROM app_users ORDER BY CASE status WHEN 'pending' THEN 0 WHEN 'active' THEN 1 ELSE 2 END,display_name COLLATE NOCASE").fetchall()
    return send(self,200,{'users':[public_user(x) for x in rows],'limits':{'admins':2,'users':5},'active_admins':sum(1 for x in rows if x['status']=='active' and x['role']=='admin'),'active_users':sum(1 for x in rows if x['status']=='active' and x['role']=='user')})
   if path=='/api/google-sheets/status':
    if not self._require_admin(): return
@@ -2370,7 +2384,7 @@ class Handler(BaseHTTPRequestHandler):
       limit=2 if role=='admin' else 5
       if active>=limit: return send(self,409,{'error':f'Limite de {limit} contas ativas para esse perfil atingido.'})
       now=datetime.datetime.now(datetime.timezone.utc).isoformat(timespec='seconds')
-      c.execute("UPDATE app_users SET role=?,profile=?,profile_teams=?,can_view_values=?,can_export=?,status='active',approved_at=?,approved_by=? WHERE id=?",(role,profile,*account_profile_options(c,p,profile),now,self.user['id'],uid))
+      c.execute("UPDATE app_users SET role=?,profile=?,profile_teams=?,can_view_values=?,can_export=?,write_modules=?,status='active',approved_at=?,approved_by=? WHERE id=?",(role,profile,*account_profile_options(c,p,profile),now,self.user['id'],uid))
       c.commit()
       return send(self,200,{'ok':True,'message':'Usuário aprovado.'})
      if action=='reject':
@@ -2400,16 +2414,16 @@ class Handler(BaseHTTPRequestHandler):
        if n<=1: return send(self,409,{'error':'O sistema precisa manter ao menos um administrador ativo.'})
       n=c.execute("SELECT COUNT(*) n FROM app_users WHERE status='active' AND role=? AND id<>?",(role,uid)).fetchone()['n']; limit=2 if role=='admin' else 5
       if role!=row['role'] and n>=limit: return send(self,409,{'error':f'Limite de {limit} contas ativas para esse perfil atingido.'})
-      options=account_profile_options(c,p,profile) if row['profile']!=profile or 'team_codes' in p else (row['profile_teams'],row['can_view_values'],row['can_export'])
-      c.execute('UPDATE app_users SET role=?,profile=?,profile_teams=?,can_view_values=?,can_export=? WHERE id=?',(role,profile,*options,uid))
-      before={key:row[key] for key in ('role','profile','profile_teams','can_view_values','can_export')}
+      options=account_profile_options(c,p,profile) if row['profile']!=profile or 'team_codes' in p or 'write_modules' in p else (row['profile_teams'],row['can_view_values'],row['can_export'],row['write_modules'])
+      c.execute('UPDATE app_users SET role=?,profile=?,profile_teams=?,can_view_values=?,can_export=?,write_modules=? WHERE id=?',(role,profile,*options,uid))
+      before={key:row[key] for key in ('role','profile','profile_teams','can_view_values','can_export','write_modules')}
       after=dict(zip(before,(role,profile,*options)))
       if before!=after:
        c.execute('INSERT INTO permission_audit(user_id,account,actor,changed_at,before_json,after_json) VALUES(?,?,?,?,?,?)',
         (uid,row['display_name'],self.user['display_name'],datetime.datetime.now(datetime.timezone.utc).isoformat(timespec='seconds'),json.dumps(before),json.dumps(after)))
       c.commit()
       return send(self,200,{'ok':True,'user':{'id':uid,'role':role,'profile':profile,
-       'profile_teams':options[0],'can_view_values':options[1],'can_export':options[2]}})
+       'profile_teams':options[0],'can_view_values':options[1],'can_export':options[2],'write_modules':options[3]}})
      if action=='reset-password':
       new=str(p.get('new_password',''))
       if len(new)<12: return send(self,400,{'error':'A nova senha deve ter pelo menos 12 caracteres.'})
@@ -2425,7 +2439,7 @@ class Handler(BaseHTTPRequestHandler):
     with database() as c:
      count=c.execute("SELECT COUNT(*) n FROM app_users WHERE status='active' AND role=?",(role,)).fetchone()['n']; limit=2 if role=='admin' else 5
      if count>=limit: return send(self,409,{'error':f'Limite de {limit} contas ativas para esse perfil atingido.'})
-     try: c.execute("INSERT INTO app_users(display_name,username,password_hash,role,profile,profile_teams,can_view_values,can_export,status,created_at,approved_at,approved_by) VALUES(?,?,?,?,?,?,?,?,'active',?,?,?)",(name,username,password_hash(password),role,profile,*account_profile_options(c,p,profile),datetime.datetime.now(datetime.timezone.utc).isoformat(timespec='seconds'),datetime.datetime.now(datetime.timezone.utc).isoformat(timespec='seconds'),self.user['id']))
+     try: c.execute("INSERT INTO app_users(display_name,username,password_hash,role,profile,profile_teams,can_view_values,can_export,write_modules,status,created_at,approved_at,approved_by) VALUES(?,?,?,?,?,?,?,?,?,'active',?,?,?)",(name,username,password_hash(password),role,profile,*account_profile_options(c,p,profile),datetime.datetime.now(datetime.timezone.utc).isoformat(timespec='seconds'),datetime.datetime.now(datetime.timezone.utc).isoformat(timespec='seconds'),self.user['id']))
      except sqlite3.IntegrityError: return send(self,409,{'error':'Esse login já está cadastrado.'})
     return send(self,201,{'ok':True})
    if path=='/api/extra-demands/bulk':
@@ -2794,7 +2808,7 @@ class Handler(BaseHTTPRequestHandler):
       conflict=scheduling_conflict(c,team,date,p.get('unavailability_ack'))
       if conflict: return send(self,409,conflict)
       for idx,item in enumerate(items,1):
-       if self.user.get('profile')=='planner': item={**item,'status':'','reason':'','observation':''}
+       if self.user.get('profile')=='planner' or self.user.get('profile')=='supervisor' and 'returns' not in self.user['write_modules']: item={**item,'status':'','reason':'','observation':''}
        os=order_text(item.get('execution_order','')); found=service_lookup(c,os)
        if not found: raise ValueError(f'Ordem {os}: não encontrada na Base de dados.')
        state=programming_state(c,os)
@@ -2811,7 +2825,7 @@ class Handler(BaseHTTPRequestHandler):
      except (ValueError,sqlite3.IntegrityError) as e:
       c.rollback(); return send(self,409,{'error':str(e),'created':0})
    if path=='/api/program-services':
-    if self.user.get('profile')=='planner': p.update(status='',reason='',observation='')
+    if self.user.get('profile')=='planner' or self.user.get('profile')=='supervisor' and 'returns' not in self.user['write_modules']: p.update(status='',reason='',observation='')
     os=order_text(p.get('execution_order',''))
     if not os: return send(self,400,{'error':'Informe a Ordem de Serviço.'})
     now=datetime.datetime.now().isoformat(timespec='seconds')
@@ -2891,7 +2905,7 @@ class Handler(BaseHTTPRequestHandler):
      return send(self,409,{'code':'program_version_conflict','error':'Esta programação mudou ou foi aberta em uma versão anterior do sistema. Recarregue o cadastro e revise antes de salvar.'})
     team=str(p.get('team_code',old['team_code'])); date=str(p.get('scheduled_date',old['scheduled_date']))
     if not self._teams_allowed(old['team_code'],team): return
-    if self.user.get('profile')=='planner':
+    if self.user.get('profile')=='planner' or self.user.get('profile')=='supervisor' and 'returns' not in self.user['write_modules']:
      p.update({field:old[field] for field in ('status','reason','observation')})
     ret=current_program_return(c,old['execution_order'])
     if ret and ret['status']=='Executado' and (date!=old['scheduled_date'] or team!=old['team_code']):

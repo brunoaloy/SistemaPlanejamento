@@ -41,7 +41,7 @@ export function budgetTotals(lines:BudgetLine[], teams:string[], override:string
   return {values,theoretical,cents,valid,parts,assigned};
 }
 
-export default function ServiceBudget({teamCodes}:{teamCodes:string[]}){
+export default function ServiceBudget({teamCodes,allowExport=true}:{teamCodes:string[];allowExport?:boolean}){
   const [catalog,setCatalog]=useState<CatalogItem[]|null>(null);
   const [error,setError]=useState('');
   const [exportError,setExportError]=useState('');
@@ -100,6 +100,7 @@ export default function ServiceBudget({teamCodes}:{teamCodes:string[]}){
   }
 
   function exportBudget(){
+    if(!allowExport)return;
     if(!totals.valid)return;
     setExportError('');
     try{
@@ -171,6 +172,6 @@ export default function ServiceBudget({teamCodes}:{teamCodes:string[]}){
     </div>}
     {lines.length>0&&!totals.valid&&<p className="measurement-note">Preencha quantidades positivas e vincule cada item a pelo menos uma equipe para calcular o rateio.</p>}
     {exportError&&<p className="notice" role="alert">{exportError}</p>}
-    <div className="confirmrow"><button type="button" className="primary" disabled={!totals.valid} onClick={exportBudget}><Download size={16}/> Exportar orçamento</button></div>
+    {allowExport&&<div className="confirmrow"><button type="button" className="primary" disabled={!totals.valid} onClick={exportBudget}><Download size={16}/> Exportar orçamento</button></div>}
   </section>;
 }
