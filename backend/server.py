@@ -1482,9 +1482,12 @@ def ensure_siga_tables(c):
 
 SIGA_PHOTO_DIR=DATA_DIR/'fotos_siga'
 SIGA_PHOTO_MAX=10*1024*1024
+# Desligado: o SIGA encerra a sessão (SESSION_DESTROYED) quando a sincronização é repetida pela extensão.
+SIGA_AUTO_FETCH=False
 
 def siga_pending(c,limit=20):
  """Atividades concluídas no SIGA cujas fotos ainda não foram buscadas (ou sem fotos há mais de 2 h, nos últimos 2 dias)."""
+ if not SIGA_AUTO_FETCH: return []
  today=datetime.date.today()
  recheck=(datetime.datetime.now()-datetime.timedelta(hours=2)).isoformat(timespec='seconds')
  rows=c.execute('''SELECT a.aid,a.activity_date,a.execution_order FROM siga_activities a LEFT JOIN siga_photo_checks k ON k.aid=a.aid

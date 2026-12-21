@@ -6,6 +6,8 @@
 (() => {
   const LIST_REFRESH_MS = 60000;
   const FETCH_GAP_MS = 8000;
+  // Desligado: o SIGA encerra a sessão (SESSION_DESTROYED) quando a sincronização é repetida.
+  const AUTO_FETCH = false;
   const MAX_ORIGINAL = 10 * 1024 * 1024;
   let lastList = null;     // último pedido da lista: url, método, corpo e cabeçalhos
   let pullTemplate = null; // último pedido de sincronização só de leitura feito pela página
@@ -138,7 +140,7 @@
   });
   let working = false;
   const work = async () => {
-    if (working || !pullTemplate) return;
+    if (!AUTO_FETCH || working || !pullTemplate) return;
     working = true;
     try {
       while (queue.length && pullTemplate) {

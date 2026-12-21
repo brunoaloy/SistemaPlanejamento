@@ -257,6 +257,8 @@ class GoogleImportTest(unittest.TestCase):
         with urlopen(Request(self.base_url+"/siga/photos/5?mini=1",headers={"Cookie":"sp_session="+self.tokens["usuario"]}),timeout=5) as response:
             self.assertEqual(response.read(),mini)
         get=lambda path: json.load(urlopen(Request(url+path,headers={"X-Integracao-Chave":self.app.siga_key()}),timeout=5))
+        self.assertEqual(get("/pending")["items"],[])  # busca automática desligada por padrão
+        self.app.SIGA_AUTO_FETCH=True
         self.assertEqual([item["aid"] for item in get("/pending")["items"]],["70359974"])
         with urlopen(Request(url+"/checked",json.dumps({"aid":"70359974","found":2}).encode(),headers),timeout=5) as response:
             self.assertTrue(json.load(response)["ok"])

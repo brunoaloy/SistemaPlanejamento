@@ -16,9 +16,9 @@ async function render() {
   ponto("p-lista", listaOk ? "ok" : "aviso");
   $("lista").textContent = stats.listAt ? `${stats.listRead ?? 0} atividades às ${hora(stats.listAt)}` : "ainda não leu";
 
-  const buscaAtiva = sigaAberto && page.templateReady;
+  const buscaAtiva = sigaAberto; // captura ao abrir a atividade no SIGA
   ponto("p-busca", buscaAtiva ? "ok" : "aviso");
-  $("busca").textContent = buscaAtiva ? "ativa" : "aguardando";
+  $("busca").textContent = buscaAtiva ? "ao abrir a atividade" : "aguardando o SIGA";
   $("agora").textContent = page.current ? `atividade ${page.current}` : "—";
   $("fila").textContent = sigaAberto ? String(page.queue ?? 0) : "—";
   $("pendentes").textContent = server.pending ?? "—";
@@ -30,7 +30,7 @@ async function render() {
   if (!key) dicas.push("Abra Configuração e informe a chave de integração.");
   else if (!stats.serverOk) dicas.push("O Sistema de Planejamento não respondeu. Confira se o servidor está ligado e na mesma rede.");
   if (!sigaAberto) dicas.push("Abra o SIGA (Console Alocação) neste Chrome e faça login.");
-  else if (!page.templateReady) dicas.push("Para ativar a busca automática de fotos, abra os detalhes de qualquer atividade no SIGA uma vez.");
+  else dicas.push("As fotos são baixadas quando os detalhes de uma atividade concluída são abertos no SIGA.");
   if (sigaAberto && !listaOk) dicas.push("Para atualizar a lista, deixe uma aba do SIGA na visão em lista do grupo \"setup manutenção\".");
   $("dica").style.display = dicas.length ? "block" : "none";
   $("dica").textContent = dicas.join(" ");
