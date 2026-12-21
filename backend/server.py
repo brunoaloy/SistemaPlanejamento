@@ -1502,7 +1502,7 @@ def siga_photo_status(c):
  photos=c.execute("SELECT COUNT(*) n,COALESCE(SUM(size),0) bytes,MAX(created_at) last,SUM(created_at>=?) today FROM siga_photos",(today,)).fetchone()
  return {'list_synced_at':sync['synced_at'] if sync else None,'list_received':sync['received'] if sync else 0,
   'photos':photos['n'],'photos_today':photos['today'] or 0,'photos_mb':round(photos['bytes']/1048576,1),'last_photo_at':photos['last'],
-  'pending':len(siga_pending(c,1000)),'checked':c.execute('SELECT COUNT(*) FROM siga_photo_checks').fetchone()[0]}
+  'auto_fetch':SIGA_AUTO_FETCH,'pending':len(siga_pending(c,1000)),'checked':c.execute('SELECT COUNT(*) FROM siga_photo_checks').fetchone()[0]}
 
 def mark_siga_checked(c,p):
  aid=str(p.get('aid') or '').strip(); found=p.get('found')
@@ -1545,16 +1545,18 @@ def save_siga_activities(c,items):
  c.execute('INSERT INTO siga_sync(id,synced_at,received) VALUES(1,?,?) ON CONFLICT(id) DO UPDATE SET synced_at=excluded.synced_at,received=excluded.received',(now,saved))
  return saved
 
-def map_services(c,start,end,team):
+def map_services(c,start,end,team,user=None):
  first=datetime.date.fromisoformat(start); last=datetime.date.fromisoformat(end)
  if not 0<=(last-first).days<=31: raise InvalidRequest('Selecione um período de até 31 dias.')
  sql="SELECT id,execution_order,team_code,scheduled_date,status FROM program_services WHERE scheduled_date BETWEEN ? AND ? AND TRIM(team_code)<>''"
  params=[start,end]
  if team: sql+=' AND team_code=?'; params.append(team)
+ if user and user.get('profile') in ('planner','supervisor'):
+  sql+=' AND team_code IN (SELECT value FROM json_each(?))'; params.append(json.dumps(user['team_codes']))
  rows=c.execute(sql+' ORDER BY scheduled_date,team_code,sequence_no',params).fetchall()
  sources=latest_service_payloads(c,(row['execution_order'] for row in rows))
- siga={(r['execution_order'],r['activity_date']):dict(r) for r in c.execute(
-  'SELECT aid,execution_order,activity_date,status,start_time,end_time,team_code FROM siga_activities WHERE activity_date BETWEEN ? AND ? ORDER BY updated_at',(start,end))}
+ siga={(r['execution_order'],r['activity_date'],r['team_code'].strip().upper()):dict(r) for r in c.execute(
+  'SELECT aid,execution_order,activity_date,status,start_time,end_time,team_code FROM siga_activities WHERE activity_date BETWEEN ? AND ? ORDER BY updated_at,aid',(start,end))}
  photos={}; seen=set()
  for r in c.execute('''SELECT f.aid,f.file_id,f.form_label,f.name,f.size FROM siga_photos f JOIN siga_activities a ON a.aid=f.aid
   WHERE a.activity_date BETWEEN ? AND ? ORDER BY f.form_label DESC,f.file_id''',(start,end)):
@@ -1567,7 +1569,7 @@ def map_services(c,start,end,team):
   source=sources.get(row['execution_order']) or {}
   lat=parse_coordinate(source.get('LATITUDE DEFEITO'),90); lng=parse_coordinate(source.get('LONGITUDE DEFEITO'),180)
   if lat is None or lng is None: missing+=1; continue
-  activity=siga.get((row['execution_order'],row['scheduled_date'])) or {}
+  activity=siga.get((row['execution_order'],row['scheduled_date'],row['team_code'].strip().upper())) or {}
   points.append({'id':row['id'],'order':row['execution_order'],'team':row['team_code'],'date':row['scheduled_date'],'status':row['status'] or '',
    'description':source.get('DESCRIÇÃO DA AÇÃO P/ DEF') or '','al':source.get('AL') or '','lat':lat,'lng':lng,
    'siga_status':activity.get('status') or '','siga_start':activity.get('start_time') or '','siga_end':activity.get('end_time') or '','siga_team':activity.get('team_code') or '','photos':photos.get(activity.get('aid'),[])})
@@ -1903,7 +1905,13 @@ class Handler(BaseHTTPRequestHandler):
    if not self._require_admin(): return
    return send(self,200,agent_status())
   if re.fullmatch(r'/api/siga/photos/[0-9]+',path):
-   photo=SIGA_PHOTO_DIR/(path.rsplit('/',1)[1]+'.jpg')
+   file_id=path.rsplit('/',1)[1]
+   with database() as c:
+    associated=c.execute('SELECT a.team_code FROM siga_photos f JOIN siga_activities a ON a.aid=f.aid WHERE f.file_id=?',(file_id,)).fetchone()
+   if not associated: return send(self,404,{'error':'Foto não encontrada.'})
+   if self.user.get('profile') in ('planner','supervisor') and associated['team_code'] not in self.user['team_codes']:
+    return send(self,403,{'error':'Foto de equipe não vinculada à conta.'})
+   photo=SIGA_PHOTO_DIR/(file_id+'.jpg')
    mini=SIGA_PHOTO_DIR/(path.rsplit('/',1)[1]+'_mini.jpg')
    if q.get('mini',[''])[0]=='1' and mini.is_file(): photo=mini
    if not photo.is_file(): return send(self,404,{'error':'Foto não encontrada.'})
@@ -1920,7 +1928,7 @@ class Handler(BaseHTTPRequestHandler):
     end=datetime.date.fromisoformat(q.get('end',[''])[0]).isoformat()
     with database() as c:
      c.execute('BEGIN')
-     return send(self,200,map_services(c,start,end,q.get('team',[''])[0].strip()))
+     return send(self,200,map_services(c,start,end,q.get('team',[''])[0].strip(),self.user))
    except ValueError as error: return send(self,400,{'error':str(error)})
   if path=='/api/intelligence':
    try:

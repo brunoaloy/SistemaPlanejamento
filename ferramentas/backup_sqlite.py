@@ -3,6 +3,7 @@ from contextlib import closing
 from datetime import datetime
 from pathlib import Path
 import sqlite3
+import zipfile
 import sys
 from tempfile import NamedTemporaryFile
 import time
@@ -20,6 +21,8 @@ def create_backup(source: Path, purpose: str = "manual") -> Path:
     with NamedTemporaryFile(dir=destination, prefix="backup-incompleto-", suffix=".tmp", delete=False) as temporary:
         intermediate = Path(temporary.name)
 
+    photo_archive = completed.with_suffix(".fotos.zip")
+    photo_tmp = intermediate.with_suffix(".zip.tmp")
     deadline = time.monotonic() + 90
 
     def check_progress(_status, _remaining, _total):
@@ -33,9 +36,29 @@ def create_backup(source: Path, purpose: str = "manual") -> Path:
                 result = snapshot.execute("PRAGMA integrity_check").fetchall()
                 if result != [("ok",)]:
                     raise RuntimeError("A cópia não passou na verificação de integridade.")
+                has_photos = snapshot.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='siga_photos'").fetchone()
+                photos = snapshot.execute("SELECT file_id FROM siga_photos").fetchall() if has_photos else []
+        if photos:
+            photo_dir = source.parent / "fotos_siga"
+            with zipfile.ZipFile(photo_tmp, "w", compression=zipfile.ZIP_STORED) as archive:
+                for (file_id,) in photos:
+                    if not str(file_id).isdigit():
+                        raise RuntimeError("Identificador de fotografia inválido.")
+                    original = photo_dir / f"{file_id}.jpg"
+                    archive.write(original, original.name)
+                    mini = photo_dir / f"{file_id}_mini.jpg"
+                    if mini.is_file():
+                        archive.write(mini, mini.name)
+            with zipfile.ZipFile(photo_tmp) as archive:
+                if archive.testzip():
+                    raise RuntimeError("O backup de fotografias não passou na verificação.")
+            photo_tmp.rename(photo_archive)
         intermediate.rename(completed)
     finally:
         intermediate.unlink(missing_ok=True)
+        photo_tmp.unlink(missing_ok=True)
+        if not completed.exists():
+            photo_archive.unlink(missing_ok=True)
     return completed
 
 

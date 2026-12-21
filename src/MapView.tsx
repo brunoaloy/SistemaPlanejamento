@@ -48,21 +48,25 @@ export default function MapView({teams}:{teams:string[]}){
  },[]);
  const fitNext=useRef(true);
  const filters=useRef({range,team});filters.current={range,team};
+ const requestRef=useRef<AbortController|null>(null);
  async function load(silent=false){
-  if(!silent)setLoading(true);setError('');fitNext.current=!silent;
+  requestRef.current?.abort();
+  const request=new AbortController();requestRef.current=request;
+  if(!silent){setLoading(true);setData(null)}setError('');fitNext.current=!silent;
   try{
    const query=new URLSearchParams({...filters.current.range,team:filters.current.team});
-   const response=await fetch('/api/map/services?'+query);
+   const response=await fetch('/api/map/services?'+query,{signal:request.signal});
    const result=await response.json();
    if(!response.ok)throw Error(result.error||'Falha ao consultar o mapa.');
-   setData(result);
-  }catch(error){setError(error instanceof Error?error.message:'Falha ao consultar o mapa.')}
-  finally{setLoading(false)}
+   if(!request.signal.aborted)setData(previous=>silent&&JSON.stringify(previous)===JSON.stringify(result)?previous:result);
+  }catch(error){if(!request.signal.aborted)setError(error instanceof Error?error.message:'Falha ao consultar o mapa.')}
+  finally{if(!request.signal.aborted)setLoading(false)}
  }
- useEffect(()=>{void load();const timer=window.setInterval(()=>void load(true),60000);return ()=>window.clearInterval(timer)},[]);
+ useEffect(()=>{void load();const timer=window.setInterval(()=>void load(true),60000);return ()=>{window.clearInterval(timer);requestRef.current?.abort()}},[range.start,range.end,team]);
  useEffect(()=>{
-  if(!map.current||!layer.current||!data)return;
+  if(!map.current||!layer.current)return;
   layer.current.clearLayers();
+  if(!data)return;
   const visible=data.points.filter(matches);
   for(const point of visible){
    const html=`<b>${escape(point.order)}</b><br>Equipe: <b>${escape(point.team)}</b><br>Programado para: <b>${br(point.date)}</b>`+
