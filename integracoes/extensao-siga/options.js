@@ -16,6 +16,12 @@ async function render() {
   ponto("p-lista", listaOk ? "ok" : "aviso");
   $("lista").textContent = stats.listAt ? `${stats.listRead ?? 0} atividades às ${hora(stats.listAt)}` : "ainda não leu";
 
+  $("outbox").textContent = (stats.queued||0)+" envios · "+(stats.queuedPhotos||0)+" fotos";
+  $("capture").textContent = hora(server.list_captured_at||stats.listCapturedAt);
+  $("activities").textContent = server.recent_activities ?? "—";
+  $("concluded").textContent = server.recent_concluded ?? "—";
+  $("missing").textContent = server.recent_missing_photos ?? "—";
+  $("divergence").textContent = server.recent_divergences ?? "—";
   const buscaAtiva = sigaAberto; // captura ao abrir a atividade no SIGA
   ponto("p-busca", buscaAtiva ? "ok" : "aviso");
   $("busca").textContent = buscaAtiva ? "ao abrir a atividade" : "aguardando o SIGA";
@@ -29,6 +35,8 @@ async function render() {
   const dicas = [];
   if (!key) dicas.push("Abra Configuração e informe a chave de integração.");
   else if (!stats.serverOk) dicas.push("O Sistema de Planejamento não respondeu. Confira se o servidor está ligado e na mesma rede.");
+  if(stats.failed) dicas.push(stats.failed+" envio(s) rejeitado(s), preservado(s) na fila. Verificar agora tenta novamente.");
+  if(stats.queued) dicas.push("Envios guardados nesta máquina. A extensão tenta entregar quando o servidor voltar.");
   if (!sigaAberto) dicas.push("Abra o SIGA (Console Alocação) neste Chrome e faça login.");
   else dicas.push("As fotos são baixadas quando os detalhes de uma atividade concluída são abertos no SIGA.");
   if (sigaAberto && !listaOk) dicas.push("Para atualizar a lista, deixe uma aba do SIGA na visão em lista do grupo \"setup manutenção\".");
@@ -41,7 +49,7 @@ async function render() {
 
   const geral = $("geral");
   if (!key || !stats.serverOk) { geral.className = "erro"; geral.textContent = "Desconectada"; }
-  else if (buscaAtiva && listaOk) { geral.className = "ok"; geral.textContent = "Conectada"; }
+  else if (buscaAtiva && listaOk && !stats.queued) { geral.className = "ok"; geral.textContent = "Conectada"; }
   else { geral.className = "aviso"; geral.textContent = "Parcial"; }
   if (!key) $("config").open = true;
 }

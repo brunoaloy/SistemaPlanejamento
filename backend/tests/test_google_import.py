@@ -320,6 +320,13 @@ class GoogleImportTest(unittest.TestCase):
         status,data=self.call("/map/services?start=2026-12-21&end=2026-12-21","admin-a")
         self.assertEqual((data["points"][0]["siga_status"],data["points"][0]["siga_end"]),("concluído","09:02"))
         self.assertIsNotNone(data["siga_synced_at"])
+        old_capture=(datetime.now(timezone.utc)-timedelta(days=1)).isoformat(timespec="milliseconds")
+        stale={"captured_at":old_capture,"activities":[{"aid":"70359974","order":"6001000001","team":team,"date":"2026-12-21","status":"pendente"}]}
+        with urlopen(Request(url,json.dumps(stale).encode(),{"Content-Type":"application/json","X-Integracao-Chave":self.app.siga_key()}),timeout=5) as response:
+            self.assertEqual(json.load(response)["saved"],0)
+        point=self.call("/map/services?start=2026-12-21&end=2026-12-21","admin-a")[1]["points"][0]
+        self.assertEqual(point["siga_status"],"concluído")
+
 
         import base64
         jpeg=b"\xff\xd8\xff\xe0teste\xff\xd9"

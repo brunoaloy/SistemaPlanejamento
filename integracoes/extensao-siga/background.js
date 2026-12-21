@@ -1,94 +1,188 @@
-// Liga a página do SIGA ao Sistema de Planejamento e guarda o estado para o painel da extensão.
 const DEFAULT_SERVER = "http://192.168.45.152:8766";
-const SIGA_URL = "https://equatorialenergia.fs.ocs.oraclecloud.com/*";
+const SIGA_ORIGIN = "https://equatorialenergia.fs.ocs.oraclecloud.com";
+const MAX_QUEUE_BYTES = 80 * 1024 * 1024;
+const MAX_QUEUE_ITEMS = 100;
+let flushing = null;
+let storageUpdates = Promise.resolve();
 
-const settings = async () => {
-  const { server = DEFAULT_SERVER, key = "" } = await chrome.storage.local.get(["server", "key"]);
-  return { base: server.replace(/\/$/, ""), key };
-};
-const call = async (path, body) => {
-  const { base, key } = await settings();
+async function settings() {
+  const {server=DEFAULT_SERVER,key=""}=await chrome.storage.local.get(["server","key"]);
+  const url=new URL(server);
+  if (!["http://192.168.45.152:8766","http://localhost:8766"].includes(url.origin) || url.pathname!=="/" || url.username || url.password || url.search || url.hash) {
+    throw new Error("Configure um endereço local autorizado do Sistema de Planejamento.");
+  }
   if (!key) throw new Error("Informe a chave de integração.");
-  const response = await fetch(base + path, body === undefined
-    ? { headers: { "X-Integracao-Chave": key } }
-    : { method: "POST", headers: { "Content-Type": "application/json", "X-Integracao-Chave": key }, body: JSON.stringify(body) });
-  const result = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(result.error || `Erro ${response.status}`);
-  return result;
-};
-const remember = async (patch) => {
-  const { stats = {} } = await chrome.storage.local.get("stats");
-  await chrome.storage.local.set({ stats: { ...stats, ...patch } });
-};
-const logError = async (text) => {
-  const { stats = {} } = await chrome.storage.local.get("stats");
-  const errors = [...(stats.errors || []), `${new Date().toLocaleTimeString("pt-BR")} ${text}`].slice(-5);
-  await chrome.storage.local.set({ stats: { ...stats, errors } });
-};
-
-// Selo no ícone: verde quando tudo responde, laranja quando falta algo, vermelho quando o servidor não responde.
-async function updateBadge() {
-  const { stats = {}, page = {} } = await chrome.storage.local.get(["stats", "page"]);
-  const fresh = (value, minutes) => value && Date.now() - new Date(value).getTime() < minutes * 60000;
-  let text = "OK", color = "#16a34a";
-  if (!stats.serverOk) { text = "!"; color = "#dc2626"; }
-  else if (!fresh(page.at, 3) || !page.templateReady || !fresh(stats.listAt, 5)) { text = "…"; color = "#f59e0b"; }
-  if (stats.serverOk && page.queue) text = String(Math.min(page.queue, 99));
-  await chrome.action.setBadgeText({ text });
-  await chrome.action.setBadgeBackgroundColor({ color });
+  return {base:url.origin,key};
 }
+async function call(path,body) {
+  const {base,key}=await settings();
+  const response=await fetch(base+path,{
+    method:body===undefined?"GET":"POST",
+    headers:{"Content-Type":"application/json","X-Integracao-Chave":key},
+    body:body===undefined?undefined:JSON.stringify(body),
+    signal:AbortSignal.timeout(20000),
+    redirect:"error"
+  });
+  const result=await response.json().catch(()=>({}));
+  if(!response.ok){const error=new Error(result.error||"HTTP "+response.status);error.status=response.status;throw error}
+  return result;
+}
+function remember(patch) {
+  const update=storageUpdates.then(async()=>{
+    const {stats={}}=await chrome.storage.local.get("stats");
+    const next=typeof patch==="function"?patch(stats):patch;
+    await chrome.storage.local.set({stats:{...stats,...next}});
+  });
+  storageUpdates=update.catch(()=>{});
+  return update;
+}
+const logError=message=>remember(stats=>({errors:[...(stats.errors||[]),new Date().toLocaleTimeString("pt-BR")+" "+String(message).slice(0,160)].slice(-5)}));
 
-// Ciclo: confere o servidor e manda as atividades concluídas sem fotos para a aba do SIGA.
-async function cycle() {
-  try {
-    const status = await call("/api/integrations/siga/status");
-    await remember({ serverOk: true, serverAt: new Date().toISOString(), server: status });
-    const { page = {} } = await chrome.storage.local.get("page");
-    if (page.templateReady && status.pending) {
-      const { items } = await call("/api/integrations/siga/pending");
-      const tabs = await chrome.tabs.query({ url: SIGA_URL });
-      const target = tabs.find((tab) => tab.id === page.tabId) || tabs[0];
-      if (target && items.length) await chrome.tabs.sendMessage(target.id, { type: "siga-pending", items }).catch(() => {});
+const dbPromise=new Promise((resolve,reject)=>{
+  const request=indexedDB.open("siga-outbox",1);
+  request.onupgradeneeded=()=>request.result.createObjectStore("jobs",{keyPath:"id"});
+  request.onsuccess=()=>resolve(request.result);
+  request.onerror=()=>reject(request.error);
+});
+async function listJobs() {
+  const db=await dbPromise;
+  return new Promise((resolve,reject)=>{
+    const request=db.transaction("jobs").objectStore("jobs").getAll();
+    request.onsuccess=()=>resolve(request.result.sort((a,b)=>a.created-b.created));
+    request.onerror=()=>reject(request.error);
+  });
+}
+async function enqueue(job) {
+  const db=await dbPromise;
+  return new Promise((resolve,reject)=>{
+    const tx=db.transaction("jobs","readwrite");
+    const store=tx.objectStore("jobs");
+    const request=store.getAll();
+    let failure;
+    request.onsuccess=()=>{
+      const existing=request.result;
+      if(existing.some(item=>item.id===job.id))return;
+      if(existing.length>=MAX_QUEUE_ITEMS||existing.reduce((sum,item)=>sum+item.bytes,0)+job.bytes>MAX_QUEUE_BYTES){
+        failure=new Error("Fila local cheia. Verifique a conexão antes de capturar mais fotos.");tx.abort();return;
+      }
+      store.add(job);
+    };
+    tx.oncomplete=()=>resolve();
+    tx.onabort=()=>reject(failure||tx.error);
+    tx.onerror=()=>reject(tx.error);
+  });
+}
+async function removeJob(id) {
+  const db=await dbPromise;
+  return new Promise((resolve,reject)=>{
+    const tx=db.transaction("jobs","readwrite");tx.objectStore("jobs").delete(id);
+    tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error);
+  });
+}
+async function markFailed(job,error) {
+  const db=await dbPromise;
+  return new Promise((resolve,reject)=>{
+    const tx=db.transaction("jobs","readwrite");
+    tx.objectStore("jobs").put({...job,failed:true,error:String(error.message).slice(0,100)});
+    tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error);
+  });
+}
+async function retryFailed() {
+  const db=await dbPromise;
+  return new Promise((resolve,reject)=>{
+    const tx=db.transaction("jobs","readwrite"),store=tx.objectStore("jobs");
+    const request=store.getAll();
+    request.onsuccess=()=>request.result.filter(job=>job.failed).forEach(job=>store.put({...job,failed:false}));
+    tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error);
+  });
+}
+async function queueStatus() {
+  const jobs=await listJobs();
+  return {queued:jobs.length,queuedPhotos:jobs.filter(job=>job.path.endsWith("/photos")).length,failed:jobs.filter(job=>job.failed).length,queuedMB:Math.round(jobs.reduce((sum,job)=>sum+job.bytes,0)/1048576*10)/10};
+}
+async function updateBadge() {
+  const {stats={},page={}}=await chrome.storage.local.get(["stats","page"]);
+  const count=(await queueStatus()).queued;
+  const fresh=(value,minutes)=>value&&Date.now()-new Date(value).getTime()<minutes*60000;
+  const color=!stats.serverOk?"#b91c1c":count||!fresh(page.at,3)||!fresh(stats.listAt,5)?"#b45309":"#15803d";
+  const text=count?String(Math.min(count,99)):!stats.serverOk?"!":color==="#15803d"?"OK":"…";
+  await chrome.action.setBadgeText({text});await chrome.action.setBadgeBackgroundColor({color});
+  await remember(await queueStatus());
+}
+function flush() {
+  if(flushing)return flushing;
+  flushing=(async()=>{
+    try{
+      for(const job of await listJobs()){
+        if(job.failed)continue;
+        let result;
+        try{result=await call(job.path,job.body)}
+        catch(error){
+          if([400,413,422].includes(error.status)){
+            await markFailed(job,error);await logError("Envio rejeitado: "+error.message);continue;
+          }
+          throw error;
+        }
+        await removeJob(job.id);
+        if(job.path.endsWith("/photos")&&result.saved)await remember(stats=>({photosSent:(stats.photosSent||0)+1,lastPhotoAt:new Date().toISOString()}));
+        if(job.path==="/api/integrations/siga")await remember({listAt:new Date().toISOString(),listCapturedAt:job.body.captured_at,listRead:job.total,listSaved:result.saved});
+      }
+      await remember({serverOk:true,serverAt:new Date().toISOString()});
+    }catch(error){
+      await remember({serverOk:false,serverAt:new Date().toISOString()});
+      await logError("Envio pendente: "+error.message);
+    }finally{
+      await updateBadge();
     }
-  } catch (error) {
-    await remember({ serverOk: false, serverAt: new Date().toISOString() });
-    await logError(`Servidor: ${error.message}`);
+  })().finally(()=>{flushing=null});
+  return flushing;
+}
+async function cycle() {
+  try{
+    const status=await call("/api/integrations/siga/status");
+    await remember({serverOk:true,serverAt:new Date().toISOString(),server:status});
+    await flush();
+    const updated=await call("/api/integrations/siga/status");
+    await remember({server:updated});
+  }catch(error){
+    await remember({serverOk:false,serverAt:new Date().toISOString()});
+    await logError("Servidor: "+error.message);
   }
   await updateBadge();
 }
-
-chrome.runtime.onInstalled.addListener(() => chrome.alarms.create("ciclo", { periodInMinutes: 1 }));
-chrome.runtime.onStartup.addListener(() => chrome.alarms.create("ciclo", { periodInMinutes: 1 }));
-chrome.alarms.onAlarm.addListener((alarm) => { if (alarm.name === "ciclo") void cycle(); });
-
-chrome.runtime.onMessage.addListener((message, sender, reply) => {
-  if (message?.type === "siga-activities" && Array.isArray(message.activities)) void sendList(message.activities, message.total);
-  else if (message?.type === "siga-photo" && message.photo) void sendPhoto(message.photo);
-  else if (message?.type === "siga-checked") void call("/api/integrations/siga/checked", { aid: String(message.aid), found: Number(message.found) || 0 }).catch((e) => logError(`Verificação: ${e.message}`));
-  else if (message?.type === "siga-state") {
-    void chrome.storage.local.set({ page: { ...message.state, at: new Date().toISOString(), tabId: sender.tab?.id } }).then(updateBadge);
-  } else if (message?.type === "verificar-agora") {
-    void cycle().then(() => reply({ ok: true }));
+function validSender(sender){
+  try{return !!sender.tab&&new URL(sender.url||sender.tab.url).origin===SIGA_ORIGIN}catch{return false}
+}
+async function accept(message){
+  let body,path,id;
+  if(message.type==="siga-activities"){
+    if(!Array.isArray(message.activities)||message.activities.length>3000)throw new Error("Lista inválida.");
+    body={activities:message.activities,captured_at:message.captured_at||new Date().toISOString()};
+    path="/api/integrations/siga";id="list:"+crypto.randomUUID();
+  }else if(message.type==="siga-photo"){
+    const photo=message.photo;
+    if(!photo||!/^\d{1,20}$/.test(photo.file_id)||!/^\d{1,15}$/.test(photo.aid)||typeof photo.image!=="string"||photo.image.length>14*1024*1024)throw new Error("Foto inválida.");
+    body=photo;path="/api/integrations/siga/photos";id="photo:"+photo.file_id;
+  }else throw new Error("Mensagem inválida.");
+  const bytes=new TextEncoder().encode(JSON.stringify(body)).length;
+  await enqueue({id,path,body,total:message.total,bytes,created:Date.now()});
+  await remember(await queueStatus());
+  // A resposta confirma persistência local. A entrega pode acontecer posteriormente.
+  void flush();
+}
+chrome.runtime.onInstalled.addListener(()=>{chrome.alarms.create("ciclo",{periodInMinutes:1});void cycle()});
+chrome.runtime.onStartup.addListener(()=>{chrome.alarms.create("ciclo",{periodInMinutes:1});void cycle()});
+chrome.alarms.onAlarm.addListener(alarm=>{if(alarm.name==="ciclo")void cycle()});
+chrome.runtime.onMessage.addListener((message,sender,reply)=>{
+  if(message?.type==="verificar-agora"&&sender.id===chrome.runtime.id&&String(sender.url||"").startsWith(chrome.runtime.getURL("options.html"))){
+    void retryFailed().then(cycle).then(()=>reply({ok:true}),()=>reply({ok:false}));return true;
+  }
+  if(!validSender(sender))return;
+  if(message?.type==="siga-state"){
+    void chrome.storage.local.set({page:{...message.state,at:new Date().toISOString(),tabId:sender.tab?.id}}).then(updateBadge);return;
+  }
+  if(message?.type==="siga-activities"||message?.type==="siga-photo"){
+    void accept(message).then(()=>reply({ok:true}),async error=>{await logError(error.message);reply({ok:false,error:error.message})});
     return true;
   }
 });
-
-async function sendList(activities, total) {
-  try {
-    const result = await call("/api/integrations/siga", { activities });
-    await remember({ listAt: new Date().toISOString(), listRead: total, listSaved: result.saved, serverOk: true });
-  } catch (error) {
-    await logError(`Lista: ${error.message}`);
-  }
-  await updateBadge();
-}
-
-async function sendPhoto(photo) {
-  try {
-    const result = await call("/api/integrations/siga/photos", photo);
-    const { stats = {} } = await chrome.storage.local.get("stats");
-    if (result.saved) await remember({ photosSent: (stats.photosSent || 0) + 1, lastPhotoAt: new Date().toISOString() });
-  } catch (error) {
-    await logError(`Foto ${photo.file_id}: ${error.message}`);
-  }
-}

@@ -1730,8 +1730,12 @@ def ensure_siga_tables(c):
  c.execute('''CREATE TABLE IF NOT EXISTS siga_activities(aid TEXT PRIMARY KEY,execution_order TEXT NOT NULL,team_code TEXT NOT NULL DEFAULT '',
   activity_date TEXT NOT NULL,status TEXT NOT NULL DEFAULT '',start_time TEXT NOT NULL DEFAULT '',end_time TEXT NOT NULL DEFAULT '',
   lat REAL,lng REAL,updated_at TEXT NOT NULL)''')
+ if 'captured_at' not in {row['name'] for row in c.execute('PRAGMA table_info(siga_activities)')}:
+  c.execute("ALTER TABLE siga_activities ADD COLUMN captured_at TEXT NOT NULL DEFAULT ''")
  c.execute('CREATE INDEX IF NOT EXISTS idx_siga_order_date ON siga_activities(execution_order,activity_date)')
  c.execute('CREATE TABLE IF NOT EXISTS siga_sync(id INTEGER PRIMARY KEY CHECK(id=1),synced_at TEXT NOT NULL,received INTEGER NOT NULL)')
+ if 'captured_at' not in {row['name'] for row in c.execute('PRAGMA table_info(siga_sync)')}:
+  c.execute("ALTER TABLE siga_sync ADD COLUMN captured_at TEXT NOT NULL DEFAULT ''")
  c.execute('''CREATE TABLE IF NOT EXISTS siga_photos(file_id TEXT PRIMARY KEY,aid TEXT NOT NULL,form_label TEXT NOT NULL DEFAULT '',
   name TEXT NOT NULL DEFAULT '',size INTEGER NOT NULL,created_at TEXT NOT NULL)''')
  c.execute('CREATE INDEX IF NOT EXISTS idx_siga_photos_aid ON siga_photos(aid)')
@@ -1755,9 +1759,16 @@ def siga_pending(c,limit=20):
 
 def siga_photo_status(c):
  today=datetime.date.today().isoformat()
- sync=c.execute('SELECT synced_at,received FROM siga_sync WHERE id=1').fetchone()
+ sync=c.execute('SELECT synced_at,received,captured_at FROM siga_sync WHERE id=1').fetchone()
  photos=c.execute("SELECT COUNT(*) n,COALESCE(SUM(size),0) bytes,MAX(created_at) last,SUM(created_at>=?) today FROM siga_photos",(today,)).fetchone()
- return {'list_synced_at':sync['synced_at'] if sync else None,'list_received':sync['received'] if sync else 0,
+ cutoff=(datetime.date.today()-datetime.timedelta(days=30)).isoformat()
+ counts=c.execute('''SELECT COUNT(*) total,
+  SUM(status='concluído') concluded,
+  SUM(status='concluído' AND NOT EXISTS (SELECT 1 FROM siga_photos f WHERE f.aid=a.aid)) missing_photos,
+  SUM(status='concluído' AND EXISTS (SELECT 1 FROM program_services p WHERE p.execution_order=a.execution_order AND p.team_code=a.team_code AND p.scheduled_date=a.activity_date AND p.status<>'Executado')) divergence
+  FROM siga_activities a WHERE activity_date>=?''',(cutoff,)).fetchone()
+ return {'list_synced_at':sync['synced_at'] if sync else None,'list_captured_at':sync['captured_at'] if sync else None,'list_received':sync['received'] if sync else 0,
+  'recent_activities':counts['total'],'recent_concluded':counts['concluded'] or 0,'recent_missing_photos':counts['missing_photos'] or 0,'recent_divergences':counts['divergence'] or 0,
   'photos':photos['n'],'photos_today':photos['today'] or 0,'photos_mb':round(photos['bytes']/1048576,1),'last_photo_at':photos['last'],
   'auto_fetch':SIGA_AUTO_FETCH,'pending':len(siga_pending(c,1000)),'checked':c.execute('SELECT COUNT(*) FROM siga_photo_checks').fetchone()[0]}
 
@@ -1784,22 +1795,30 @@ def save_siga_photo(c,p):
   (file_id,aid,str(p.get('form') or '')[:60],str(p.get('name') or '')[:120],len(image),datetime.datetime.now().isoformat(timespec='seconds')))
  return True
 
-def save_siga_activities(c,items):
+def save_siga_activities(c,items,captured_at=None):
  if not isinstance(items,list) or len(items)>3000: raise InvalidRequest('Lista de atividades inválida.')
  ensure_siga_tables(c)
  now=datetime.datetime.now().isoformat(timespec='seconds'); saved=0
+ utc_now=datetime.datetime.now(datetime.timezone.utc)
+ if captured_at:
+  try: captured=datetime.datetime.fromisoformat(str(captured_at).replace('Z','+00:00'))
+  except ValueError: raise InvalidRequest('Horário de captura inválido.') from None
+  if captured.tzinfo is None or captured>utc_now+datetime.timedelta(minutes=5): raise InvalidRequest('Horário de captura inválido.')
+  capture=captured.astimezone(datetime.timezone.utc).isoformat(timespec='milliseconds')
+ else: capture=utc_now.isoformat(timespec='milliseconds')
  for item in items:
   if not isinstance(item,dict): continue
   text=lambda key,size=40: str(item.get(key) or '').strip()[:size]
   aid=text('aid'); order=text('order'); day=text('date',10)
-  if not aid or not re.fullmatch(r'\d{6,15}',order) or not re.fullmatch(r'\d{4}-\d{2}-\d{2}',day): continue
-  c.execute('''INSERT INTO siga_activities(aid,execution_order,team_code,activity_date,status,start_time,end_time,lat,lng,updated_at)
-   VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(aid) DO UPDATE SET execution_order=excluded.execution_order,team_code=excluded.team_code,
+  if not re.fullmatch(r'\d{1,15}',aid) or not re.fullmatch(r'\d{6,15}',order) or not re.fullmatch(r'\d{4}-\d{2}-\d{2}',day): continue
+  cursor=c.execute('''INSERT INTO siga_activities(aid,execution_order,team_code,activity_date,status,start_time,end_time,lat,lng,updated_at,captured_at)
+   VALUES(?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(aid) DO UPDATE SET execution_order=excluded.execution_order,team_code=excluded.team_code,
    activity_date=excluded.activity_date,status=excluded.status,start_time=excluded.start_time,end_time=excluded.end_time,
-   lat=excluded.lat,lng=excluded.lng,updated_at=excluded.updated_at''',
-   (aid,order,text('team'),day,text('status'),text('start',5),text('end',5),parse_coordinate(item.get('lat'),90),parse_coordinate(item.get('lng'),180),now))
-  saved+=1
- c.execute('INSERT INTO siga_sync(id,synced_at,received) VALUES(1,?,?) ON CONFLICT(id) DO UPDATE SET synced_at=excluded.synced_at,received=excluded.received',(now,saved))
+   lat=excluded.lat,lng=excluded.lng,updated_at=excluded.updated_at,captured_at=excluded.captured_at
+   WHERE excluded.captured_at>=siga_activities.captured_at''',
+   (aid,order,text('team').upper(),day,text('status'),text('start',5),text('end',5),parse_coordinate(item.get('lat'),90),parse_coordinate(item.get('lng'),180),now,capture))
+  saved+=cursor.rowcount
+ c.execute('INSERT INTO siga_sync(id,synced_at,received,captured_at) VALUES(1,?,?,?) ON CONFLICT(id) DO UPDATE SET synced_at=excluded.synced_at,received=excluded.received,captured_at=excluded.captured_at WHERE excluded.captured_at>=siga_sync.captured_at',(now,saved,capture))
  return saved
 
 def map_services(c,start,end,team,user=None):
@@ -2726,7 +2745,7 @@ class Handler(BaseHTTPRequestHandler):
      if path.endswith('/photos'): return send(self,200,{'ok':True,'saved':save_siga_photo(c,p)})
      if path.endswith('/checked'):
       mark_siga_checked(c,p); return send(self,200,{'ok':True})
-     return send(self,200,{'ok':True,'saved':save_siga_activities(c,p.get('activities'))})
+     return send(self,200,{'ok':True,'saved':save_siga_activities(c,p.get('activities'),p.get('captured_at'))})
    except InvalidRequest as error: return send(self,400,{'error':str(error)})
    except Exception: return self._internal_error()
   if not self._valid_origin(): return

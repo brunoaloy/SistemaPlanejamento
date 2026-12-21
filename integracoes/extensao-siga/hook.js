@@ -1,23 +1,28 @@
 // Roda dentro da página do SIGA (Oracle Field Service).
 // 1. Lista: lê a resposta da lista de atividades que a página já pede (m=Grid&a=get) e repete esse pedido a cada minuto.
 // 2. Fotos: lê os formulários de fotografia que chegam na sincronização (m=sync) e baixa as fotos pelo link de download.
-// 3. Busca automática: para as atividades concluídas que o sistema ainda não tem, repete a sincronização
-//    SÓ DE LEITURA do próprio SIGA (sem fila de ações), uma atividade por vez.
+// 3. A captura só é considerada concluída após a extensão persistir o envio na fila local.
 (() => {
   const LIST_REFRESH_MS = 60000;
-  const FETCH_GAP_MS = 8000;
-  // Desligado: o SIGA encerra a sessão (SESSION_DESTROYED) quando a sincronização é repetida.
-  const AUTO_FETCH = false;
+  let listInFlight = false;
   const MAX_ORIGINAL = 10 * 1024 * 1024;
   let lastList = null;     // último pedido da lista: url, método, corpo e cabeçalhos
-  let pullTemplate = null; // último pedido de sincronização só de leitura feito pela página
-  const queue = [];        // atividades a buscar: { aid, date }
-  const queued = new Set();
+  let syncObserved = false;
   const sentPhotos = new Set();
   const state = (window.__sigaPonteDebug = { syncs: 0, forms: 0, files: 0, sent: 0, checked: 0, current: null, errors: [] });
 
   const post = (message) => window.postMessage(message, window.location.origin);
-  const report = () => post({ __sigaEstado: true, templateReady: !!pullTemplate, listReady: !!lastList, queue: queue.length,
+  const transmit = message => new Promise((resolve,reject)=>{
+    const requestId=crypto.randomUUID();
+    const listener=event=>{
+      if(event.source!==window||event.origin!==location.origin||event.data?.__sigaAck!==true||event.data.requestId!==requestId)return;
+      clearTimeout(timer);window.removeEventListener("message",listener);
+      if(event.data.ok)resolve();else reject(new Error(event.data.error||"Fila local indisponível."));
+    };
+    const timer=setTimeout(()=>{window.removeEventListener("message",listener);reject(new Error("A extensão não confirmou a captura."))},15000);
+    window.addEventListener("message",listener);post({...message,requestId});
+  });
+  const report = () => post({ __sigaEstado: true, templateReady: syncObserved, listReady: !!lastList, queue: 0,
     current: state.current, sent: state.sent, checked: state.checked, errors: state.errors.slice(-3) });
   const fail = (text) => { state.errors.push(`${new Date().toLocaleTimeString("pt-BR")} ${String(text).slice(0, 140)}`); if (state.errors.length > 10) state.errors.shift(); };
 
@@ -47,7 +52,7 @@
       lat: row.acoord_y ?? row._v?.y ?? null,
       lng: row.acoord_x ?? row._v?.x ?? null,
     })).filter((item) => item.aid && item.order);
-    post({ __sigaPonte: true, activities, total: rows.length });
+    if(activities.length)void transmit({__sigaPonte:true,activities,total:rows.length,captured_at:new Date().toISOString()}).catch(error=>{fail(error.message);report()});
   };
 
   // ---------- Fotos ----------
@@ -62,6 +67,7 @@
     const scale = Math.min(1, maxSide / Math.max(bitmap.width, bitmap.height));
     const canvas = new OffscreenCanvas(Math.round(bitmap.width * scale), Math.round(bitmap.height * scale));
     canvas.getContext("2d").drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    bitmap.close();
     return canvas.convertToBlob({ type: "image/jpeg", quality });
   };
   const photoFiles = (form) => {
@@ -108,66 +114,14 @@
           const isJpeg = /jpe?g/i.test(original.type) || /\.jpe?g/i.test(String(file.name || ""));
           const full = isJpeg && original.size <= MAX_ORIGINAL ? original : await resize(original, 3000, 0.85);
           const thumb = await resize(original, 480, 0.7);
-          post({ __sigaFoto: true, aid, file_id: String(file.file_id), form: String(form.form_label),
+          await transmit({ __sigaFoto: true, aid, file_id: String(file.file_id), form: String(form.form_label),
             name: String(file.name || "").replace(/,.*$/, ""), image: await toBase64(full), thumb: await toBase64(thumb) });
-          state.sent++;
-        } catch (error) { sentPhotos.delete(file.file_id); fail(`foto ${file.file_id}: ${error}`); }
+          state.sent++; report();
+        } catch (error) { sentPhotos.delete(file.file_id); fail(`foto ${file.file_id}: ${error}`); report(); }
       }
     }
     return found;
   };
-
-  // ---------- Busca automática ----------
-  const isPullOnly = (body) => body instanceof FormData && body.has("aids") && body.has("requestedAid") &&
-    ![...body.keys()].some((key) => key.startsWith("queue"));
-  const fetchActivity = (item) => new Promise((resolve) => {
-    if (!pullTemplate) return resolve(null);
-    const body = new FormData();
-    for (const [key, value] of pullTemplate.entries) {
-      if (key === "aids") body.append(key, "[]"); // como o SIGA faz ao abrir uma atividade: com a lista vazia ele devolve os formulários
-      else if (key === "requestedAid") body.append(key, item.aid);
-      else if (key === "requestedDate" && /^\d{4}-\d{2}-\d{2}$/.test(item.date || "")) body.append(key, item.date);
-      else body.append(key, value);
-    }
-    if (!isPullOnly(body)) return resolve(null); // nunca envia fila de ações
-    const request = new XMLHttpRequest();
-    request.__sigaReplay = true;
-    request.addEventListener("load", () => { if (request.status === 401 || request.status === 403 || /SESSION_DESTROYED/i.test(request.responseText || "")) lastList = null; });
-    request.open("POST", pullTemplate.url, true);
-    for (const [name, value] of pullTemplate.headers) request.setRequestHeader(name, value);
-    request.onload = () => resolve(request.status === 200 ? request.responseText : null);
-    request.onerror = () => resolve(null);
-    request.send(body);
-  });
-  let working = false;
-  const work = async () => {
-    if (!AUTO_FETCH || working || !pullTemplate) return;
-    working = true;
-    try {
-      while (queue.length && pullTemplate) {
-        const item = queue.shift();
-        state.current = item.aid; report();
-        const text = await fetchActivity(item);
-        if (text === null) { fail(`atividade ${item.aid}: o SIGA não respondeu`); queued.delete(item.aid); }
-        else {
-          const found = await collectPhotos(text);
-          post({ __sigaChecado: true, aid: item.aid, found: found[item.aid] || 0 });
-          state.checked++;
-        }
-        state.current = null; report();
-        await new Promise((done) => setTimeout(done, FETCH_GAP_MS));
-      }
-    } finally { working = false; report(); }
-  };
-  window.addEventListener("message", (event) => {
-    if (event.source !== window || event.data?.__sigaPedido !== true || !Array.isArray(event.data.items)) return;
-    for (const item of event.data.items) {
-      const aid = String(item?.aid || "");
-      if (/^\d{1,15}$/.test(aid) && !queued.has(aid)) { queued.add(aid); queue.push({ aid, date: String(item.date || "") }); }
-    }
-    report();
-    void work();
-  });
 
   // ---------- Interceptação dos pedidos da própria página ----------
   const open = XMLHttpRequest.prototype.open;
@@ -186,11 +140,7 @@
   XMLHttpRequest.prototype.send = function (body) {
     const url = this.__sigaUrl || "";
     if (url.includes("m=sync") && !this.__sigaReplay) {
-      if (isPullOnly(body)) {
-        const first = !pullTemplate;
-        pullTemplate = { url, headers: this.__sigaHeaders, entries: [...body.entries()].filter(([, value]) => typeof value === "string") };
-        if (first) { report(); void work(); }
-      }
+      syncObserved=true;
       this.addEventListener("load", () => { if (this.status === 200) void collectPhotos(this.responseText); });
     }
     if (url.includes("m=Grid") && url.includes("a=get")) {
@@ -201,13 +151,15 @@
   };
 
   setInterval(() => {
-    if (!lastList || document.hidden) return;
+    if (!lastList || document.hidden || listInFlight) return;
+    listInFlight=true;
     const request = new XMLHttpRequest();
     request.__sigaReplay = true;
     request.addEventListener("load", () => { if (request.status === 401 || request.status === 403 || /SESSION_DESTROYED/i.test(request.responseText || "")) lastList = null; });
     request.open(lastList.method, lastList.url, true);
     for (const [name, value] of lastList.headers) request.setRequestHeader(name, value);
-    request.send(lastList.body);
+    request.timeout=15000; request.addEventListener("loadend",()=>{listInFlight=false});
+    try{request.send(lastList.body)}catch{listInFlight=false;lastList=null;}
   }, LIST_REFRESH_MS);
   setInterval(report, 20000);
   report();
