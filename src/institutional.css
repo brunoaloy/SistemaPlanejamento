@@ -1,0 +1,167 @@
+/* Identidade visual institucional, compartilhada com a autenticação. */
+:root {
+  --institutional-ink: #10243e;
+  --institutional-blue: #245bd6;
+  --institutional-navy: #173c70;
+  --app-elevation: 0 4px 16px rgb(16 36 62 / 5%);
+  --page-background: #f3f6fa;
+  --surface-muted: #f5f7fb;
+  --border: #dce4ef;
+}
+:root[data-theme="dark"] {
+  --page-background: #10151e;
+  --surface-muted: #222e3d;
+  --border: #465871;
+  --app-elevation: 0 4px 16px rgb(0 0 0 / 12%);
+}
+
+/* Navegação */
+.shell .side {
+  --surface: #10243e;
+  --surface-muted: #1b375b;
+  --surface-hover: #254a7a;
+  --border: #355276;
+  --text: #f4f8ff;
+  --muted: #c6d5ea;
+  --accent-text: #e6f0ff;
+  --focus-ring: #a6c8ff;
+  background: linear-gradient(155deg, #10243e 0%, #173c70 100%);
+  box-shadow: 3px 0 18px rgb(16 36 62 / 8%);
+}
+:root[data-theme="dark"] .shell .side {
+  --surface: #101e32;
+  --surface-muted: #1c3453;
+  --surface-hover: #25446c;
+  background: linear-gradient(155deg, #101e32, #1a365f);
+}
+.shell .side .brand { padding-bottom: 20px; }
+.shell .side .brand strong { font-size: 14px; letter-spacing: -.02em; }
+.shell .side .brand-icon { border-radius: 9px; }
+.shell .side .primary-nav { gap: 5px; }
+.shell .side :is(.primary-nav,.secondary-nav) button {
+  min-height: 37px;
+  font-size: 12px;
+  line-height: 1.3;
+  transition: background-color .14s ease, color .14s ease;
+}
+.shell .side .primary-nav button.selected {
+  background: #275cc1;
+  color: #fff;
+  box-shadow: 0 2px 7px rgb(5 20 57 / 18%);
+}
+.shell .side .primary-nav button.selected::before {
+  inset-block: 7px;
+  background: #afceff;
+  width: 3px;
+}
+.shell .side .nav-group-toggle[data-active="true"] { color: #fff; }
+.shell .side .profile-avatar { background: #3269c9; color: #fff; }
+.shell .side .profile { border-top: 1px solid rgb(198 216 240 / 23%); }
+.shell[data-sidebar="collapsed"] .notification-count {
+  position: absolute;
+  inset: 2px 0 auto auto;
+  font-size: 9px;
+  min-width: 15px;
+  padding: 1px 3px;
+}
+
+/* Cabeçalho e cards */
+.shell > main { min-width: 0; }
+.shell .page-header.with-feedback {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 18px 20px;
+  box-shadow: var(--app-elevation);
+  min-width: 0;
+}
+.shell .page-heading { min-width: 0; }
+.shell .page-heading h1 {
+  color: var(--text);
+  font-size: clamp(23px, 1.9vw, 30px);
+  font-weight: 740;
+  line-height: 1.18;
+  letter-spacing: -.035em;
+  overflow-wrap: anywhere;
+}
+.shell .page-subtitle { color: var(--muted); line-height: 1.45; }
+.shell .header-controls { min-width: 0; flex-wrap: wrap; gap: 10px; }
+.shell .page-feedback .feedback-trigger { border-radius: 8px; min-height: 36px; }
+.shell :is(.panel,.overview-card,.operations-metric,.feedback-item) {
+  border-radius: 12px;
+  border-color: var(--border);
+}
+.shell :is(.panel,.overview-card) { box-shadow: var(--app-elevation); }
+.shell :is(.panelhead,.overview-section-head) h2 { color: var(--text); line-height: 1.3; font-weight: 700; letter-spacing: -.015em; }
+.shell :is(.panelhead,.overview-section-head) p { color: var(--muted); line-height: 1.45; }
+.shell .overview { gap: 16px; }
+.shell .overview-metric strong { font-weight: 740; }
+.shell .overview-icon { flex-basis: 42px; height: 42px; border-radius: 10px; }
+.shell .overview-metric { align-items: center; }
+.shell .operations-metric { box-shadow: none; }
+.shell .operations-metric[data-pending="true"] { border-inline-start-color: var(--warning-text); }
+
+/* Formulários, ações e tabelas preservam os estados operacionais por cor. */
+.shell button.primary:not(:disabled),
+.overlay button.primary:not(:disabled),
+.feedback-dialog button.primary:not(:disabled) {
+  background: var(--institutional-blue);
+  color: #fff;
+  border-color: var(--institutional-blue);
+  border-radius: 8px;
+  font-weight: 650;
+}
+.shell button.primary:not(:disabled):hover,
+.overlay button.primary:not(:disabled):hover,
+.feedback-dialog button.primary:not(:disabled):hover {
+  background: #1949b6;
+  border-color: #1949b6;
+  color: #fff;
+}
+.shell :is(button.primary,button.return-btn,.connection-refresh,.searchable-select-trigger),
+.overlay :is(button.primary,.modalhead button),
+.feedback-dialog button {
+  border-radius: 8px;
+}
+.shell :is(input:not([type=checkbox]):not([type=radio]),select,textarea),
+.overlay :is(input:not([type=checkbox]):not([type=radio]),select,textarea),
+.feedback-dialog :is(input:not([type=checkbox]):not([type=radio]),textarea,select) {
+  color: var(--text);
+  border-color: var(--border);
+  border-radius: 8px;
+}
+.shell :is(input:not([type=checkbox]):not([type=radio]),select,textarea):focus,
+.overlay :is(input:not([type=checkbox]):not([type=radio]),select,textarea):focus {
+  border-color: var(--focus-ring);
+}
+.shell :is(input[type=checkbox],input[type=radio]),
+.overlay :is(input[type=checkbox],input[type=radio]) {
+  accent-color: var(--institutional-blue);
+}
+.shell :is(.toolbar,.dbstatus,.cadastro-filterbar,.gridwrap,.tablewrap) {
+  border-radius: 10px;
+}
+.shell .tablewrap :is(th,td) { border-color: var(--border); }
+.shell .tablewrap thead th { color: var(--muted); font-weight: 650; }
+.shell .tablewrap tbody tr:hover > td { background-color: color-mix(in srgb, var(--surface-hover) 52%, transparent); }
+.shell .calendar :is(.dayhead,.corner,.teamname) { font-weight: 650; }
+.shell .calendar .dayhead { color: var(--muted); }
+.shell .calendar .dayhead[data-today="true"] { color: var(--accent-text); }
+.shell .calendar :is(.calendar-preview,.extra-calendar-card,.unavailability-card) { border-radius: 7px; }
+.overlay .modal, .feedback-dialog {
+  border-radius: 15px;
+  box-shadow: 0 18px 60px rgb(4 18 38 / 18%);
+}
+.overlay .modalhead { align-items: flex-start; gap: 12px; }
+.overlay .modalhead h2 { font-size: 19px; letter-spacing: -.025em; }
+.overlay .modalhead > button { flex-shrink: 0; }
+.shell footer { font-size: 11px; }
+@media (max-width: 1100px) {
+  .shell .page-header.with-feedback { padding: 14px; }
+}
+@media (max-width: 600px) {
+  .shell .page-header.with-feedback { padding: 12px; gap: 10px; }
+  .shell .page-heading h1 { font-size: 21px; }
+  .shell .header-controls { gap: 7px; }
+  .shell :is(.panel,.overview-card) { border-radius: 10px; }
+}
