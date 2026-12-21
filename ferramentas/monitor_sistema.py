@@ -17,21 +17,23 @@ DEFAULT_DB = Path(__file__).resolve().parents[1] / "dados" / "monitor.db"
 
 
 def probe(url):
+    started=time.monotonic()
     try:
-        target = urlsplit(url)
-        opener = build_opener(ProxyHandler({})).open if target.hostname in ('localhost', '127.0.0.1', '::1') else urlopen
-        with opener(url, timeout=5) as response:
-            data = json.loads(response.read(4096))
-        if isinstance(data, dict) and data.get("ok") is True:
-            return "disponivel", "API respondeu normalmente."
-        return "indisponivel", "A API respondeu sem confirmar disponibilidade."
+        target=urlsplit(url)
+        local=target.hostname in ('localhost','127.0.0.1','::1')
+        opener=build_opener(ProxyHandler({})).open if local else urlopen
+        with opener(url+'?monitor=1' if local else url,timeout=5) as response:
+            data=json.loads(response.read(4096))
+        if isinstance(data,dict) and data.get("ok") is True:
+            return "disponivel","API respondeu normalmente.",{**(data.get("runtime") or {}),"latency_ms":round((time.monotonic()-started)*1000,1)}
+        return "indisponivel","A API respondeu sem confirmar disponibilidade.",None
     except HTTPError as error:
         with error:
-            return "indisponivel", f"A API respondeu com HTTP {error.code}."
-    except (URLError, OSError):
-        return "indisponivel", "A API não respondeu."
-    except (ValueError, UnicodeError):
-        return "indisponivel", "A API retornou uma resposta inválida."
+            return "indisponivel",f"A API respondeu com HTTP {error.code}.",None
+    except (URLError,OSError):
+        return "indisponivel","A API não respondeu.",None
+    except (ValueError,UnicodeError):
+        return "indisponivel","A API retornou uma resposta inválida.",None
 
 
 def record(db, target, state, message):
@@ -97,6 +99,9 @@ def operational_snapshot(path):
     with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=4)) as db:
         db.execute("BEGIN")
         counts = {key: db.execute(sql, params).fetchone()[0] for key, sql, params in queries}
+        counts["fila_sem_equipe_ou_data"]=db.execute("SELECT COUNT(*) FROM program_services WHERE team_code='' OR scheduled_date=''").fetchone()[0]
+        counts["desligamentos_sem_si"]=db.execute("SELECT COUNT(*) FROM program_services WHERE shutdown_mode='with_shutdown' AND scheduled_date>=? AND trim(authorization)=''",(today,)).fetchone()[0]
+        counts["demandas_extras_pendentes_vencidas"]=db.execute("SELECT COUNT(*) FROM extra_demands WHERE scheduled_date<>'' AND scheduled_date<? AND status IN ('','Pendente')",(today,)).fetchone()[0]
         counts["programacoes_sem_tipo_compativel"] = db.execute("""
             SELECT COUNT(*) FROM program_services p
             JOIN services s ON s.id=(SELECT MAX(id) FROM services WHERE execution_order=p.execution_order)
@@ -131,6 +136,9 @@ def record_operational_snapshot(db, path):
     try:
         counts = operational_snapshot(path)
         checks = {
+            "fila_sem_equipe_ou_data": "Conferir a fila de serviços a programar.",
+            "desligamentos_sem_si": "Confirmar a autorização SI antes da execução.",
+            "demandas_extras_pendentes_vencidas": "Revisar as demandas extras atrasadas com os responsáveis.",
             "siga_concluidas_sem_retorno": "Conferir retorno de campo antes de alterar o status operacional.",
             "programacoes_sem_tipo_compativel": "Revisar o tipo da ordem antes de programar a equipe.",
             "siga_concluidas_sem_foto": "Conferir a captura das fotos na interface do SIGA.",
@@ -159,6 +167,9 @@ def record_operational_snapshot(db, path):
 
 
 AGENT_INDICATORS = {
+    "fila_sem_equipe_ou_data": ("registros aguardando equipe ou data", "revisar a fila de planejamento"),
+    "desligamentos_sem_si": ("programações futuras de desligamento sem SI preenchida", "conferir a autorização com os responsáveis"),
+    "demandas_extras_pendentes_vencidas": ("demandas extras pendentes com data passada", "conferir e atualizar o retorno"),
     "siga_concluidas_sem_retorno": ("atividades concluídas no SIGA com programação correspondente sem status executado", "revisar o retorno operacional com a equipe"),
     "programacoes_sem_tipo_compativel": ("registros da fila sem tipo de serviço reconhecido", "revisar o tipo da ordem antes de sugerir equipe"),
     "siga_concluidas_sem_foto": ("atividades concluídas no SIGA sem foto importada", "conferir as fotografias na interface do SIGA"),
@@ -323,6 +334,9 @@ def main():
                     status TEXT NOT NULL
                 )
             """)
+        db.execute("""CREATE TABLE IF NOT EXISTS resource_samples(
+            id INTEGER PRIMARY KEY,checked_at TEXT NOT NULL,latency_ms REAL,cpu_percent REAL,working_set_bytes INTEGER,p95_ms REAL)""")
+        next_resource=0.0
         next_analysis = 0.0
         next_ai = 0.0
         ai_worker = None
@@ -332,10 +346,15 @@ def main():
         try:
             while True:
                 if maintenance_flag.is_file():
-                    state, message = "manutencao", "Pausa programada para manutenção."
+                    state, message, sample = "manutencao", "Pausa programada para manutenção.", None
                 else:
-                    state, message = probe(args.url)
+                    state, message, sample = probe(args.url)
                 record(db, args.url, state, message)
+                if sample and time.monotonic()>=next_resource:
+                    with db:
+                        db.execute("INSERT INTO resource_samples(checked_at,latency_ms,cpu_percent,working_set_bytes,p95_ms) VALUES(?,?,?,?,?)",
+                            (datetime.now(timezone.utc).isoformat(timespec="seconds"),sample.get("latency_ms"),sample.get("cpu_percent"),sample.get("working_set_bytes"),sample.get("p95_ms")))
+                    next_resource=time.monotonic()+300
                 consecutive_failures = consecutive_failures + 1 if state == "indisponivel" else 0
                 if args.tarefa_reinicio and consecutive_failures >= 2 and time.monotonic() >= next_recovery:
                     if not maintenance_flag.is_file():
