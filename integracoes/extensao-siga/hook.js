@@ -122,7 +122,7 @@
     if (!pullTemplate) return resolve(null);
     const body = new FormData();
     for (const [key, value] of pullTemplate.entries) {
-      if (key === "aids") body.append(key, JSON.stringify([item.aid]));
+      if (key === "aids") body.append(key, "[]"); // como o SIGA faz ao abrir uma atividade: com a lista vazia ele devolve os formulários
       else if (key === "requestedAid") body.append(key, item.aid);
       else if (key === "requestedDate" && /^\d{4}-\d{2}-\d{2}$/.test(item.date || "")) body.append(key, item.date);
       else body.append(key, value);
