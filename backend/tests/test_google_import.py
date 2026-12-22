@@ -65,14 +65,14 @@ class GoogleImportTest(unittest.TestCase):
             "counts": {"same_count": 0, "invalid_count": 0, "duplicate_count": 0, "changed_count": 0},
         }
 
-    def call(self, path, user=None, data=None):
+    def call(self, path, user=None, data=None, method=None):
         headers = {"Content-Type": "application/json"}
         if user:
             headers["Cookie"] = f"sp_session={self.tokens[user]}"
         if isinstance(data, dict):
             data = json.dumps(data).encode()
         try:
-            with urlopen(Request(self.base_url + path, data, headers), timeout=6) as response:
+            with urlopen(Request(self.base_url + path, data, headers, method=method), timeout=6) as response:
                 return response.status, json.load(response)
         except HTTPError as error:
             with error:
@@ -633,6 +633,21 @@ class GoogleImportTest(unittest.TestCase):
         self.assertEqual(self.call("/unavailabilities", "usuario", {**off, "unavailability_ack": data["acknowledgment"]})[0], 201)
         status, data = self.call("/unavailabilities", "usuario", {**off, "unavailability_ack": data["acknowledgment"]})
         self.assertEqual((status, "já lançada" in data["error"]), (409, True))
+
+        # editar: vale para o mesmo lançamento, guarda o autor e só avisa dos dias novos
+        saved = self.call("/unavailabilities", "usuario")[1]["items"][0]
+        change = f"/unavailabilities/{saved['group_id']}"
+        self.assertEqual(self.call(change, "usuario", {**off, "observation": "DSR"}, method="PUT")[0], 200)
+        tuesday = (monday + timedelta(days=1)).isoformat()
+        self.assertEqual(self.call(change, "usuario", {**off, "start_date": tuesday, "end_date": tuesday, "type": "Férias"}, method="PUT")[0], 200)
+        items = self.call("/unavailabilities", "usuario")[1]["items"]
+        self.assertEqual([(row["group_id"], row["start_date"], row["type"], row["created_by"]) for row in items], [(saved["group_id"], tuesday, "Férias", saved["created_by"])])
+        self.assertTrue(items[0]["updated_by"])
+        status, data = self.call(change, "usuario", off, method="PUT")
+        self.assertEqual((status, data["code"]), (409, "schedule_unavailability"))
+        self.assertEqual(self.call(change, "usuario", {**off, "unavailability_ack": data["acknowledgment"]}, method="PUT")[0], 200)
+        self.assertEqual(self.call(change, "usuario", {**off, "end_date": "2020-01-01"}, method="PUT")[0], 400)
+        self.assertEqual(self.call("/unavailabilities/abc123", "usuario", off, method="PUT")[0], 404)
 
         # retornos: só depois do dia, com motivo, e travados depois do fechamento
         with closing(self.app.connect()) as db:

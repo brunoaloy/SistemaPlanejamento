@@ -488,6 +488,8 @@ def init_db():
   user_cols={r['name'] for r in c.execute('PRAGMA table_info(app_users)').fetchall()}
   if 'profile' not in user_cols:
    c.execute("ALTER TABLE app_users ADD COLUMN profile TEXT CHECK(profile IN ('planner','supervisor','viewer','finance'))")
+  if 'updated_by' not in {r[1] for r in c.execute('PRAGMA table_info(unavailabilities)')}:
+   c.execute("ALTER TABLE unavailabilities ADD COLUMN updated_by TEXT NOT NULL DEFAULT ''"); c.execute("ALTER TABLE unavailabilities ADD COLUMN updated_at TEXT NOT NULL DEFAULT ''")
   if 'write_modules' not in user_cols:
    c.execute("ALTER TABLE app_users ADD COLUMN write_modules TEXT NOT NULL DEFAULT '[\"planning\",\"returns\",\"unavailability\",\"extra_demands\"]'")
   if 'profile_teams' not in user_cols:
@@ -2828,7 +2830,7 @@ class Handler(BaseHTTPRequestHandler):
     or (profile=='supervisor' and path in ('/api/services/return','/api/services/return-bulk'))
     or (profile=='supervisor' and self.user['can_export'] and path=='/api/elisandro/export'))
   elif method=='PUT':
-   allowed=profile in ('planner','supervisor') and bool(re.fullmatch(r'/api/(program-services|extra-demands)/[0-9]+',path))
+   allowed=profile in ('planner','supervisor') and bool(re.fullmatch(r'/api/((program-services|extra-demands)/[0-9]+|unavailabilities/[a-fA-F0-9]+)',path))
   elif method=='DELETE':
    allowed=profile in ('planner','supervisor') and bool(re.fullmatch(r'/api/program-services/[0-9]+',path))
   if allowed and method in ('POST','PUT','DELETE'):
@@ -4011,36 +4013,7 @@ class Handler(BaseHTTPRequestHandler):
      except sqlite3.IntegrityError: pass
      c.commit()
      return send(self,201,{'ok':True,'name':name})
-   if path=='/api/unavailabilities':
-    start=str(p.get('start_date','')).strip(); end=str(p.get('end_date','')).strip()
-    teams=p.get('teams',[]); kind=str(p.get('type','')).strip(); description=str(p.get('description','')).strip(); observation=str(p.get('observation','')).strip()
-    allowed_types={'Folga','Sobreaviso','Férias','Afastamento','Indisponível'}
-    allowed_desc={'Turno Inteiro','Meio Turno'}
-    if not start or not end or end<start: return send(self,400,{'error':'Informe um período válido: a data final não pode ser anterior à inicial.'})
-    if not isinstance(teams,list) or not teams: return send(self,400,{'error':'Selecione ao menos uma equipe.'})
-    if kind not in allowed_types or description not in allowed_desc: return send(self,400,{'error':'Selecione um tipo e uma descrição válidos.'})
-    teams=list(dict.fromkeys(str(t).strip() for t in teams if str(t).strip()))
-    if not teams: return send(self,400,{'error':'Selecione ao menos uma equipe.'})
-    if not self._teams_allowed(*teams): return
-    group_id=uuid.uuid4().hex; now=datetime.datetime.now().isoformat(timespec='seconds')
-    with database() as c:
-     actor=require_operator(c)
-     known={r['code'] for r in c.execute('SELECT code FROM teams WHERE active=1').fetchall()}
-     invalid=[t for t in teams if t not in known]
-     if invalid: return send(self,400,{'error':'Equipe(s) inválida(s): '+', '.join(invalid)})
-     marks=json.dumps(teams)
-     repeated=[r[0] for r in c.execute('SELECT DISTINCT team_code FROM unavailabilities WHERE start_date=? AND end_date=? AND type=? AND team_code IN (SELECT value FROM json_each(?)) ORDER BY team_code',(start,end,kind,marks))]
-     if repeated: return send(self,409,{'error':f"{kind} já lançada nesse período para: {', '.join(repeated)}."})
-     planned=[] if kind=='Sobreaviso' else [dict(r) for r in c.execute('''SELECT 0 AS id,team_code,scheduled_date,GROUP_CONCAT(execution_order,', ') AS orders,COUNT(*) AS total FROM program_services
-      WHERE scheduled_date BETWEEN ? AND ? AND TRIM(COALESCE(status,''))='' AND team_code IN (SELECT value FROM json_each(?)) GROUP BY team_code,scheduled_date ORDER BY scheduled_date,team_code''',(start,end,marks))]
-     if planned:
-      token=hashlib.sha256(json.dumps([start,end,kind,planned]).encode()).hexdigest()
-      if p.get('unavailability_ack')!=token:
-       return send(self,409,{'code':'schedule_unavailability','error':'Já existem ordens programadas nesse período:','question':'Deseja lançar mesmo assim? As ordens continuam programadas.','acknowledgment':token,
-        'conflicts':[{'team_code':r['team_code'],'type':'/'.join(reversed(r['scheduled_date'].split('-'))),'description':f"{r['total']} {'ordem' if r['total']==1 else 'ordens'}",'observation':r['orders'] if r['total']<=5 else ', '.join(r['orders'].split(', ')[:5])+'…'} for r in planned[:15]]})
-     for team in teams:
-      c.execute('INSERT INTO unavailabilities(group_id,start_date,end_date,team_code,type,description,observation,created_by,created_at) VALUES(?,?,?,?,?,?,?,?,?)',(group_id,start,end,team,kind,description,observation,actor,now))
-    return send(self,201,{'ok':True,'group_id':group_id,'teams':teams,'created_by':actor})
+   if path=='/api/unavailabilities': return self._save_unavailability(p)
    if path=='/api/calendar/reorder':
     team=str(p.get('team_code','')).strip(); date=str(p.get('scheduled_date','')).strip(); ids=p.get('ids',[])
     if not self._teams_allowed(team): return
@@ -4420,6 +4393,49 @@ class Handler(BaseHTTPRequestHandler):
    return send(self,404,{'error':'Rota não encontrada.'})
   except InvalidRequest as e: return send(self,400,{'error':str(e)})
   except Exception: return self._internal_error()
+ def _save_unavailability(self,p,group_id=None):
+  """Cadastra uma indisponibilidade ou, com group_id, altera a que já existe."""
+  start=str(p.get('start_date','')).strip(); end=str(p.get('end_date','')).strip()
+  teams=p.get('teams',[]); kind=str(p.get('type','')).strip(); description=str(p.get('description','')).strip(); observation=str(p.get('observation','')).strip()
+  if not plausible_schedule_date(start) or not plausible_schedule_date(end) or end<start: return send(self,400,{'error':'Informe um período válido: a data final não pode ser anterior à inicial.'})
+  if not isinstance(teams,list) or not teams: return send(self,400,{'error':'Selecione ao menos uma equipe.'})
+  if kind not in {'Folga','Sobreaviso','Férias','Afastamento','Indisponível'} or description not in {'Turno Inteiro','Meio Turno'}: return send(self,400,{'error':'Selecione um tipo e uma descrição válidos.'})
+  teams=list(dict.fromkeys(str(t).strip() for t in teams if str(t).strip()))
+  if not teams: return send(self,400,{'error':'Selecione ao menos uma equipe.'})
+  if not self._teams_allowed(*teams): return
+  now=datetime.datetime.now().isoformat(timespec='seconds')
+  with database() as c:
+   actor=require_operator(c)
+   if group_id: c.execute('BEGIN IMMEDIATE')
+   old={r['team_code']:dict(r) for r in c.execute('SELECT * FROM unavailabilities WHERE group_id=?',(group_id,))} if group_id else {}
+   if group_id and not old: return send(self,404,{'error':'Indisponibilidade não encontrada ou já excluída.'})
+   if old and not self._teams_allowed(*old): return
+   known={r['code'] for r in c.execute('SELECT code FROM teams WHERE active=1').fetchall()}|set(old)
+   invalid=[t for t in teams if t not in known]
+   if invalid: return send(self,400,{'error':'Equipe(s) inválida(s): '+', '.join(invalid)})
+   marks=json.dumps(teams)
+   repeated=[r[0] for r in c.execute('SELECT DISTINCT team_code FROM unavailabilities WHERE start_date=? AND end_date=? AND type=? AND group_id<>? AND team_code IN (SELECT value FROM json_each(?)) ORDER BY team_code',(start,end,kind,group_id or '',marks))]
+   if repeated: return send(self,409,{'error':f"{kind} já lançada nesse período para: {', '.join(repeated)}."})
+   planned=[] if kind=='Sobreaviso' else [dict(r) for r in c.execute('''SELECT 0 AS id,team_code,scheduled_date,GROUP_CONCAT(execution_order,', ') AS orders,COUNT(*) AS total FROM program_services
+    WHERE scheduled_date BETWEEN ? AND ? AND TRIM(COALESCE(status,''))='' AND team_code IN (SELECT value FROM json_each(?)) GROUP BY team_code,scheduled_date ORDER BY scheduled_date,team_code''',(start,end,marks))]
+   # Na edição, só avisa dos dias que ainda não estavam bloqueados por este lançamento.
+   covered=lambda r:(o:=old.get(r['team_code'])) and o['type']!='Sobreaviso' and o['start_date']<=r['scheduled_date']<=o['end_date']
+   planned=[r for r in planned if not covered(r)]
+   if planned:
+    token=hashlib.sha256(json.dumps([start,end,kind,planned]).encode()).hexdigest()
+    if p.get('unavailability_ack')!=token:
+     return send(self,409,{'code':'schedule_unavailability','error':'Já existem ordens programadas nesse período:','question':'Deseja lançar mesmo assim? As ordens continuam programadas.','acknowledgment':token,
+      'conflicts':[{'team_code':r['team_code'],'type':'/'.join(reversed(r['scheduled_date'].split('-'))),'description':f"{r['total']} {'ordem' if r['total']==1 else 'ordens'}",'observation':r['orders'] if r['total']<=5 else ', '.join(r['orders'].split(', ')[:5])+'…'} for r in planned[:15]]})
+   if old:
+    first=next(iter(old.values()))
+    c.execute('DELETE FROM unavailabilities WHERE group_id=? AND team_code NOT IN (SELECT value FROM json_each(?))',(group_id,marks))
+    c.execute('UPDATE unavailabilities SET start_date=?,end_date=?,type=?,description=?,observation=?,updated_by=?,updated_at=? WHERE group_id=?',(start,end,kind,description,observation,actor,now,group_id))
+    author,created,editor,edited=first['created_by'],first['created_at'],actor,now
+   else: group_id,author,created,editor,edited=uuid.uuid4().hex,actor,now,'',''
+   for team in teams:
+    if team not in old: c.execute('INSERT INTO unavailabilities(group_id,start_date,end_date,team_code,type,description,observation,created_by,created_at,updated_by,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)',(group_id,start,end,team,kind,description,observation,author,created,editor,edited))
+  return send(self,200 if old else 201,{'ok':True,'group_id':group_id,'teams':teams,'created_by':author})
+
  def do_PUT(self):
   if not self._valid_origin(): return
   if not self._authorize() or not self._profile_access('PUT',urlparse(self.path).path): return
@@ -4449,6 +4465,11 @@ class Handler(BaseHTTPRequestHandler):
       chat_notice(c,f"{who} assumiu o relato #{fid}: {before['title']}" if target==who else f"{who} passou o relato #{fid} para {target}: {before['title']}",fid)
      elif before['status']!=status: chat_notice(c,f"{who} marcou o relato #{fid} como {label}: {before['title']}",fid)
    return send(self,200,{'ok':True}) if updated else send(self,404,{'error':'Relato não encontrado.'})
+  off=re.fullmatch(r'/api/unavailabilities/([a-fA-F0-9]+)',urlparse(self.path).path)
+  if off:
+   try: return self._save_unavailability(self._json(),off[1])
+   except InvalidRequest as error: return send(self,400,{'error':str(error)})
+   except Exception: return self._internal_error()
   em=re.match(r'^/api/extra-demands/(\d+)$',urlparse(self.path).path)
   if em:
    try:
