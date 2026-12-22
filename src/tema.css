@@ -157,3 +157,9 @@ body, .shell { background:var(--page-background); }
 @media (max-width:1250px) { .day-main { grid-template-columns:1fr; gap:24px; } .topbar .profile-info { display:none; } .landscape { display:none; } .shell .page-header[data-section="Calendário"] { min-height:0; } }
 @media (max-width:1100px) { .calendar-workspace[data-detail-open=true], .area-layout { grid-template-columns:minmax(0,1fr); } .area-list { max-height:none; min-height:0; } }
 @media (max-width:800px) { .day-band { flex-wrap:wrap; } .day-band button { flex-basis:45%; } .day-teams li { grid-template-columns:46px 1fr 1fr; } .day-extra { justify-items:start; } .day-bars { grid-column:1/-1; } .day-returns li { grid-template-columns:1fr auto; } .topbar { flex-wrap:wrap; } }
+
+/* Repasses entre programadores */
+.handoff-top { display:flex; flex-wrap:wrap; align-items:center; gap:8px; } .handoff-top .svc-tabs { margin-right:auto; } .shell .handoff-top .search { height:38px; min-height:38px; margin:0; } .handoff-top select, .planner-filter { height:38px; padding:0 10px; border:1px solid var(--border); border-radius:8px; background:var(--surface); color:var(--text); font:500 14px var(--app-font); }
+.handoffs td small { display:block; margin-top:2px; color:var(--muted); font-size:12.5px; } .handoff-reason { max-width:260px; } .handoff-act { text-align:right!important; white-space:nowrap; }
+.handoff-act > button:not(.svc-row-menu), .handoff-act form button { display:inline-flex; align-items:center; gap:6px; min-height:34px; padding:0 12px; font-size:13px; font-weight:600; } .handoff-act form { display:flex; gap:6px; } .handoff-act input { width:190px; height:34px; padding:0 10px; border:1px solid var(--border); border-radius:8px; background:var(--surface); color:var(--text); font:14px var(--app-font); }
+.handoff-act .svc-row-menu { display:inline-grid; place-items:center; vertical-align:middle; }

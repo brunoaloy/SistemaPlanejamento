@@ -9,6 +9,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Barrier, Thread
 from urllib.error import HTTPError
+from urllib.parse import quote
 from urllib.request import Request, urlopen
 
 
@@ -280,6 +281,45 @@ class GoogleImportTest(unittest.TestCase):
         self.assertEqual([(row["team"],row["today"],row["returned"]) for row in mine["rows"]],[(team,2,0)])
         whole=self.call("/my-day","admin-a")[1]
         self.assertEqual((len(whole["rows"]),whole["rows"][0]["today"],whole["value"][0]["unpriced"]),(len(self.app.PRIMARY_TEAMS),2,2))
+
+    def test_planner_split_and_handoffs(self):
+        teams={team.split("-")[-1][0]:team for team in reversed(self.app.PRIMARY_TEAMS)}
+        kinds={"971":"LV","972":"PO","973":"PV","974":"LV","975":"LM","976":"TT","977":"CAPEX","978":"PO","979":"LV"}
+        self.preview("split",orders=tuple(kinds))
+        for item in self.app._google_previews["split"]["items"]: item["data"]["EQUIPE PEP"]=kinds[item["execution_order"]]
+        self.assertEqual(self.commit("split")[0],200)
+        past,today=(datetime.now()-timedelta(days=5)).date().isoformat(),datetime.now().date().isoformat(); ids={}
+        with closing(self.app.connect()) as db,db:
+            def add(order,team,date,status="",reason=""):
+                sid=ids[order]=db.execute("INSERT INTO program_services(execution_order,team_code,scheduled_date,status,reason,created_at,updated_at) VALUES(?,?,?,?,?,'2026-12-01','2026-12-01')",(order,team,date,status,reason)).lastrowid
+                if status: db.execute("INSERT INTO service_return_history(execution_order,status,reason,changed_by,changed_at,team_code,scheduled_date,program_service_id) VALUES(?,?,?,'x','2026-12-02',?,?,?)",(order,status,reason,team,date,sid))
+            add("971",teams["V"],past,"Reprogramar","Poste Podre / Poste torto"); add("972",teams["P"],past,"Não executado","SEM ACESSO"); add("973",teams["V"],past,"Reprogramar","CLIMA / TEMPO")
+            add("974",teams["P"],past,"Reprogramar","Fio 6"); add("974",teams["V"],today); add("975",teams["O"],past,"Não executado","SEM ACESSO"); add("976","",""); add("977","","")
+            add("978",teams["T"],today); add("979",teams["V"],past,"Não executado","CABO 4 SEM ALMA / MUITA EMENDA")
+        def role(user,letters): self.assertEqual(self.call(f"/admin/users/{self.user_ids[user]}/role","admin-a",{"role":"planner","team_codes":[x for x in self.app.PRIMARY_TEAMS if x.split("-")[-1][0] in letters],"write_modules":["planning"]})[0],200)
+        role("usuario","VP"); role("admin-b","OT"); live,dead="usuario","admin-b"
+        mine=lambda user,scope="mine": sorted({x["execution_order"] for x in self.call("/program-services/page?filters="+quote(json.dumps({"planner":scope})),user)[1]["services"]})
+        self.assertEqual(mine(live),["973","974","977","978"])
+        self.assertEqual(mine(dead),["971","972","975","976","977","978","979"])
+        self.assertEqual((mine("admin-a","OT"),len(mine("admin-a",""))),(mine(dead),9))
+        queue=lambda user: sorted(x["execution_order"] for x in self.call("/program-services?summary=1&pending=1&scope=mine",user)[1]["services"])
+        self.assertEqual((queue(live),queue(dead)),(["977"],["976","977"]))
+        page=self.call("/planner-handoffs",dead)[1]
+        self.assertEqual({x["order"]:x["pole"] for x in page["waiting"]},{"971":True,"972":False,"979":False})
+        self.assertEqual((self.call("/my-day",dead)[1]["received"],self.call("/my-day",live)[1]["given_back"]),(3,0))
+        back=lambda user,order: self.call("/planner-handoffs/return",user,{"execution_order":order,"note":"Poste trocado"})[0]
+        self.assertEqual((back(live,"971"),back(dead,"972")),(400,400))
+        # A equipe de linha morta troca o poste; a ordem volta aberta, e não finalizada.
+        self.assertEqual(self.call("/program-services",dead,{"execution_order":"971","team_code":teams["O"],"scheduled_date":today})[0],201)
+        self.assertEqual(self.call("/program-services",live,{"execution_order":"971","team_code":teams["V"],"scheduled_date":today})[0],409)
+        self.assertEqual((back(dead,"971"),back(dead,"971")),(200,400))
+        self.assertIn("971",mine(live)); self.assertEqual(self.call("/my-day",live)[1]["given_back"],1)
+        returned=self.call("/planner-handoffs",live)[1]["returned"]
+        self.assertEqual([(x["order"],x["note"]) for x in returned],[("971","Poste trocado")])
+        self.assertEqual(self.call("/program-services",live,{"execution_order":"971","team_code":teams["V"],"scheduled_date":today})[0],201)
+        self.assertEqual(self.call("/planner-handoffs",live)[1]["returned"],[])
+        owners={p[0]:p[10] for p in self.call("/map/unscheduled","admin-a")[1]["points"]}
+        self.assertEqual((owners["972"],owners["973"],owners["977"]),(1,0,2))
 
     def test_intelligence_planning_and_agent(self):
         user_id=self.user_ids["usuario"]

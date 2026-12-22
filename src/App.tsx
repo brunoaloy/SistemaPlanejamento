@@ -15,6 +15,8 @@ import Guide from './Guide';
 import MoreMenu from './MoreMenu';
 import Landscape from './Landscape';
 import MapSection from './MapSection';
+import Handoffs from './Handoffs';
+import {plannerGroup,RETURN_REASONS} from './teamKinds';
 import {teamKind} from './teamKinds';
 import ShutdownNotice,{ShutdownTeams,siLabel,type Shutdown} from './Shutdowns';
 import {draftTime,isBulkDraft,isReturnDraft,type BulkDraft,type ReturnDraft} from './drafts';
@@ -929,7 +931,7 @@ function PendingSchedule({rows,teams,canSchedule,onOpen,onScheduled,onRefresh}:{
  </section>;
 }
 
-type CadastroPageData={
+type CadastroPageData={planners?:{VP:string;OT:string};
  services:Program[];matched_ids:number[];total:number;offset:number;
  options:{team_code:string[];scheduled_date:string[];origin:string[]};
 };
@@ -938,7 +940,7 @@ type BulkProgramTarget=Pick<Program,'id'|'revision'|'scheduled_date'|'execution_
 export default function App(){
  const [authMode,setAuthMode]=useState<AuthMode>('loading'),[currentUser,setCurrentUser]=useState<AuthUser|null>(null);
  const accountId=currentUser?.id??null;
- const [cadastroView,setCadastroView]=useState<'todos'|'pendentes'>('todos');
+ const [cadastroView,setCadastroView]=useState<'todos'|'pendentes'|'repasses'>('todos');
  const [bulkAuditOpen,setBulkAuditOpen]=useState(false);
  const [timelineOrder,setTimelineOrder]=useState('');
  const [programSheetSyncOpen,setProgramSheetSyncOpen]=useState(false);
@@ -984,6 +986,8 @@ export default function App(){
  const [routeRevisions,setRouteRevisions]=useState<Record<string,number>>({});
  const [routeBusy,setRouteBusy]=useState(false);
  const canReturn=!!currentUser&&(!currentUser.profile||currentUser.profile==='supervisor'&&!!currentUser.write_modules?.includes('returns'));
+ const ownGroup=plannerGroup(currentUser);
+ const [plannerScope,setPlannerScope]=useState<'mine'|'all'>('mine'),[plannerFilter,setPlannerFilter]=useState('');
  const canExtra=!!currentUser&&(!currentUser.profile||['planner','supervisor'].includes(currentUser.profile)&&!!currentUser.write_modules?.includes('extra_demands'));
  const extraTeams=PRIMARY.filter(code=>!currentUser?.profile||currentUser.team_codes?.includes(code));
  const [extraToSchedule,setExtraToSchedule]=useState(false);
@@ -1179,7 +1183,7 @@ export default function App(){
     tasks.push(load(`/api/calendar?${range}`,data=>setCalendarData({start:scope.calendarStart,end:scope.calendarEnd,services:data.services||[],teams:data.teams,dailyGoals:data.daily_goals,goalWorkdays:data.goal_workdays,shutdowns:data.shutdowns})));
    }
    if(scope.section==='Cadastro de serviços'&&scope.cadastroView==='pendentes'){
-    tasks.push(load('/api/program-services?summary=1&pending=1',data=>setPendingPrograms(data.services||[])));
+    tasks.push(load('/api/program-services?summary=1&pending=1'+(plannerScope==='mine'?'&scope=mine':''),data=>setPendingPrograms(data.services||[])));
    }
    if(scope.section==='Calendário'||scope.section==='Indisponibilidades')tasks.push(load('/api/unavailabilities',data=>setUnavailabilities(data.items||[])));
    if(scope.section==='Calendário'||scope.section==='Demandas Extras')tasks.push(load('/api/extra-demands',data=>setExtraDemands(data.items||[])));
@@ -1208,11 +1212,11 @@ export default function App(){
   }
   void poll(true);
   return ()=>{stopped=true;window.clearTimeout(timer);refreshRequest.current?.abort();};
- },[authMode,section,calendarScope,cadastroView]);
+ },[authMode,section,calendarScope,cadastroView,plannerScope]);
  async function handleAuthenticated(user:AuthUser){setCurrentUser(user);setOperatorName(user.display_name);setAuthMode('app');setSection(user.profile==='finance'&&user.can_view_values?'Fechamento':'Meu dia')}
  async function logout(){if(!allowCalendarClose())return;setCalendarCell(null);setRouteDirty(false);try{await fetch(`${API}/api/auth/logout`,{method:'POST'})}finally{setCurrentUser(null);setTimelineOrder('');setOperatorName('');setPendingPrograms([]);setCadastroResult(null);setReturnBulkSelectedIds([]);setReturnBulkTargets([]);setCalendarData({start:'',services:[]});setAuthMode('login');setSection('Meu dia')}}
  async function lookupOS(){setLookup(null);setLookupMsg('');if(!os.trim())return;try{const r=await fetch(`${API}/api/program-services/lookup?os=${encodeURIComponent(os.trim())}`);const d=await r.json();if(!r.ok)throw Error(d.error);setLookup(d);setLookupMsg(!d.found?'Ordem não encontrada na Base de dados.':d.state==='Já finalizada'?'Já finalizada':d.state==='Já programada'?'Já programada':'Encontrada e disponível. Campos E até J serão preenchidos automaticamente.')}catch(e){setLookupMsg(e instanceof Error?e.message:'Falha na consulta.')}}
- function openNew(){setModalDirty(false);if(!operatorName){setSection('Configurações');setNotice('Configure primeiro o nome do programador.');return}setEditing(null);setOs('');setTeam(PRIMARY[0]);setDate('');setAuth('');setIntervention('');setSupportTeams([]);setStatus('');setReason('');setObs('');setLookup(null);setLookupMsg('');setShowAdd(true)}
+ function openNew(){setModalDirty(false);if(!operatorName){setSection('Configurações');setNotice('Configure primeiro o nome do programador.');return}setEditing(null);setOs('');setTeam(extraTeams[0]||PRIMARY[0]);setDate('');setAuth('');setIntervention('');setSupportTeams([]);setStatus('');setReason('');setObs('');setLookup(null);setLookupMsg('');setShowAdd(true)}
  async function openProgramById(id:number){
    setBusy(true);
    try{
@@ -1244,7 +1248,7 @@ setProgramConflict(false);setModalDirty(false);setEditing(p);setOs(p.execution_o
  },[returnBulkOpen,returnBulkPaste,returnBulkTargets]);
  function openBulkLaunch(draft:BulkDraft|null){
   setBulkRestoredAt(draft?.at||0);setBulkDuplicates(0);
-  setBulkTeam(draft&&teams.some(item=>item.code===draft.team)?draft.team:PRIMARY[0]);setBulkDate(draft?.date||'');
+  setBulkTeam(draft&&teams.some(item=>item.code===draft.team)?draft.team:extraTeams[0]||PRIMARY[0]);setBulkDate(draft?.date||'');
   setBulkIntervention((draft?.intervention||'') as ShutdownMode);setBulkSupportTeams(draft?.supportTeams||[]);
   setBulkText(draft?.text||'');setBulkPreviewText(draft?.previewed??null);
   // Até a nova consulta, nada do rascunho pode ser lançado: a situação das ordens pode ter mudado.
@@ -1253,7 +1257,7 @@ setProgramConflict(false);setModalDirty(false);setEditing(p);setOs(p.execution_o
   if(draft?.items.length&&draft.previewed===draft.text)void previewBulk(draft.text,true);
  }
  function scheduleFromMap(orders:string[]){
-  if(bulkDraft&&!window.confirm('Há um rascunho no Lançamento em massa. Descartar e começar com as ordens escolhidas no mapa?'))return;
+  if(bulkDraft&&!window.confirm('Há um rascunho no Lançamento em massa. Descartar e começar com as ordens escolhidas?'))return;
   openBulkLaunch({at:0,team:'',date:'',intervention:'',supportTeams:[],text:orders.join('\n'),previewed:null,items:[]});
   void previewBulk(orders.join('\n'));
  }
@@ -1599,7 +1603,7 @@ setProgramConflict(false);setModalDirty(false);setEditing(p);setOs(p.execution_o
  },[calendarPrograms,search]);
  const visibleIds=useMemo(()=>new Set(visible.map(p=>p.id)),[visible]);
  const cadastroCriteria=new URLSearchParams({q:search,filters:JSON.stringify({
-  team_code:teamFilter,scheduled_date:dateFilter,status:statusFilter,origin:originFilter,
+  team_code:teamFilter,scheduled_date:dateFilter,status:statusFilter,origin:originFilter,planner:ownGroup?(plannerScope==='mine'?'mine':''):plannerFilter,
  })}).toString();
  const cadastroQuery=cadastroCriteria+'&limit='+cadastroPageSize+'&offset='+cadastroPage*cadastroPageSize;
  const cadastroActive=authMode==='app'&&section==='Cadastro de serviços'&&cadastroView==='todos';
@@ -1741,7 +1745,7 @@ setProgramConflict(false);setModalDirty(false);setEditing(p);setOs(p.execution_o
  {notice&&<div className="notice"><CheckCircle2 size={16}/>{notice}<button onClick={()=>setNotice('')}><X size={15}/></button></div>}
  {['planner','supervisor'].includes(currentUser.profile||'')&&section!=='Apresentação'&&<ShutdownNotice key={currentUser.id} mine={currentUser.team_codes||[]} pinned={section==='Meu dia'} onOpenDay={openCalendarDay}/>}
  {section==='Relatórios'&&<WeeklyReports allowExport={!currentUser.profile||!!currentUser.can_export} initialWeek={reportStart} revision={reportRevision} onOpenOrder={openProgramById}/> }
- {section==='Meu dia'&&<MyDay canReturn={canReturn} chatUnread={chatUnread} editorOpen={showAdd||!!returning} onNavigate={setSection} onOpenOrder={id=>void openProgramById(id)} onReturn={id=>void openReturnById(id)} onOpenDay={openCalendarDay}/>}
+ {section==='Meu dia'&&<MyDay canReturn={canReturn} chatUnread={chatUnread} editorOpen={showAdd||!!returning} onNavigate={setSection} onOpenOrder={id=>void openProgramById(id)} onReturn={id=>void openReturnById(id)} onOpenDay={openCalendarDay} onHandoffs={()=>{setCadastroView('repasses');setSection('Cadastro de serviços')}}/>}
  {section==='Visão Geral'&&profileSectionAllowed(currentUser,section)&&<Overview onOpenCalendar={openCalendarDay} onOpenPending={()=>setSection('Pendências')} onOpenReports={day=>{setWeek(monday(new Date(`${day}T12:00:00`)));setSection('Relatórios')}}/>}
  {section==='Agenda de emergências'&&<EmergencyCalendar/>}
  {section==='Fechamento'&&profileSectionAllowed(currentUser,section)&&<FinanceClosing admin={currentUser.role==='admin'} allowExport={!currentUser.profile||!!currentUser.can_export} onNotice={setNotice}/>}
@@ -1792,14 +1796,16 @@ setProgramConflict(false);setModalDirty(false);setEditing(p);setOs(p.execution_o
  </aside>}</div></>:null}
  {section==='Cadastro de serviços'&&<div className="svc-head">
   <nav className="svc-tabs" aria-label="Exibição do Cadastro de serviços">
-   <button type="button" aria-pressed={cadastroView==='todos'} onClick={()=>setCadastroView('todos')}>Todos os serviços</button>
+   <button type="button" aria-pressed={cadastroView==='todos'} onClick={()=>setCadastroView('todos')}>{ownGroup&&plannerScope==='mine'?'Meus serviços':'Todos os serviços'}</button>
    <button type="button" aria-pressed={cadastroView==='pendentes'} onClick={()=>setCadastroView('pendentes')}>A programar</button>
+   {(!currentUser.profile||['planner','supervisor'].includes(currentUser.profile))&&<button type="button" aria-pressed={cadastroView==='repasses'} onClick={()=>setCadastroView('repasses')}>{ownGroup==='OT'?'Recebidos':ownGroup==='VP'?'Devolvidos':'Repasses'}</button>}
   </nav>
   <div className="svc-head-actions">
    {returnDraft&&canReturn&&<span className="draft-resume"><button type="button" disabled={!operatorName||busy} onClick={()=>void openReturnBulk(returnDraft.targets.map(target=>target.id),returnDraft)}><ClipboardList size={16}/> Continuar retorno ({returnDraft.targets.length})</button><button type="button" title="Descartar rascunho do retorno" aria-label="Descartar rascunho do retorno" onClick={()=>{if(window.confirm('Descartar o rascunho do retorno em massa?'))setReturnDraft(null)}}><X size={14}/></button></span>}
    <button type="button" disabled={!operatorName} onClick={()=>openBulkLaunch(bulkDraft)}><ClipboardList size={16}/> Lançamento em massa{bulkDraft&&<span className="draft-tag">Rascunho</span>}</button>
    <button type="button" className="primary" disabled={!operatorName} onClick={openNew}><Plus size={16}/> Novo cadastro</button>
    <MoreMenu>
+    {ownGroup&&<label><input type="checkbox" checked={plannerScope==='all'} onChange={event=>setPlannerScope(event.target.checked?'all':'mine')}/> Ver também os do outro programador</label>}
     {cadastroView==='todos'&&<label><input type="checkbox" checked={allColumns} onChange={event=>setAllColumns(event.target.checked)}/> Mostrar todas as colunas</label>}
     <label><input type="checkbox" checked={density==='compact'} onChange={event=>setDensity(event.target.checked?'compact':'comfortable')}/> Linhas mais juntas</label>
     <hr/>
@@ -1811,6 +1817,7 @@ setProgramConflict(false);setModalDirty(false);setEditing(p);setOs(p.execution_o
    </MoreMenu>
   </div>
  </div>}
+ {section==='Cadastro de serviços'&&cadastroView==='repasses'&&<Handoffs admin={!ownGroup} canPlan={canPlan} editorOpen={bulkOpen} onProgram={scheduleFromMap} onHistory={setTimelineOrder} onNotice={setNotice}/>}
  {section==='Cadastro de serviços'&&cadastroView==='pendentes'&&
   <PendingSchedule rows={pendingPrograms} teams={teams} canSchedule={Boolean(operatorName)}
    onOpen={openEdit} onRefresh={refresh} onScheduled={async count=>{setNotice(`${count} ordem(ns) programada(s). Veja os serviços no calendário.`);await refresh();}}/>}
@@ -1821,7 +1828,8 @@ setProgramConflict(false);setModalDirty(false);setEditing(p);setOs(p.execution_o
    <SearchableMultiFilter compact label="Data" value={dateFilter} options={['__blank__',...uniqueDates]} onChange={setDateFilter}/>
    <SearchableMultiFilter compact label="Situação" value={statusFilter} options={['__blank__','Executado','Não executado','Reprogramar']} onChange={setStatusFilter}/>
    <SearchableMultiFilter compact label="Origem" value={originFilter} options={uniqueOrigins} onChange={setOriginFilter}/>
-   {(!!search||[teamFilter,dateFilter,statusFilter,originFilter].some(list=>list.length>0))&&<button type="button" className="svc-clear" onClick={()=>{setSearch('');setTeamFilter([]);setDateFilter([]);setStatusFilter([]);setOriginFilter([]);setReturnBulkSelectedIds([])}}><X size={15}/> Limpar filtros</button>}
+   {!ownGroup&&<select className="planner-filter" aria-label="Programador" value={plannerFilter} onChange={event=>setPlannerFilter(event.target.value)}><option value="">Programador</option><option value="VP">{cadastroData?.planners?.VP||'Linha viva e poda'}</option><option value="OT">{cadastroData?.planners?.OT||'Linha morta e TAT'}</option></select>}
+   {(!!search||!!plannerFilter||[teamFilter,dateFilter,statusFilter,originFilter].some(list=>list.length>0))&&<button type="button" className="svc-clear" onClick={()=>{setSearch('');setTeamFilter([]);setDateFilter([]);setStatusFilter([]);setOriginFilter([]);setPlannerFilter('');setReturnBulkSelectedIds([])}}><X size={15}/> Limpar filtros</button>}
   </div>
   <SpreadsheetCopyArea key={cadastroQuery} className={'tablewrap excel-copy-area svc-table'+(allColumns?' svc-table-all':'')} loading={cadastroLoading}><table>
    <thead><tr><th className="svc-check"><input type="checkbox" aria-label="Selecionar todos os serviços filtrados" title="Seleciona os serviços filtrados de todas as páginas" checked={matchingCadastroIds.length>0&&selectedCadastroIds.length===matchingCadastroIds.length} disabled={!matchingCadastroIds.length} onChange={e=>setReturnBulkSelectedIds(e.target.checked?matchingCadastroIds:[])}/></th>
@@ -1957,8 +1965,8 @@ setProgramConflict(false);setModalDirty(false);setEditing(p);setOs(p.execution_o
   </form>
  </div>}
  {showAdd&&<div className="overlay" onChangeCapture={()=>setModalDirty(true)} onClick={()=>requestModalClose(()=>setShowAdd(false))}><div className="modal service-editor" style={{width:'min(760px,100%)',maxHeight:'92vh',overflow:'auto'}} onClick={e=>e.stopPropagation()}><div className="modalhead"><div><h2>{editing?'Editar / reprogramar serviço':'Novo serviço'}</h2>{editing&&<button type="button" className="order-history-button" onClick={()=>setTimelineOrder(editing.execution_order)}><Clock3 size={14}/> Histórico completo</button>}</div><button type="button" aria-label="Fechar edição" onClick={()=>requestModalClose(()=>setShowAdd(false))}><X/></button></div><fieldset><legend>Ordem</legend><div className="service-order-fields"><label>Ordem de Serviço<input value={os} onChange={e=>{setOs(e.target.value);setLookup(null);setLookupMsg('')}} onBlur={()=>{if(!editing&&os.trim())lookupOS()}} placeholder="Digite a Ordem de Execução" disabled={!!editing}/></label>{!editing&&<button onClick={lookupOS}>Consultar Base de dados</button>}</div>{lookupMsg&&<small style={{color:lookup?.found?'var(--positive-text)':'var(--warning-text)'}}>{lookupMsg}</small>}{lookup?.data&&<div className="warning">AL: {lookup.data.al??'—'} · Nº Comp: {lookup.data.comp??'—'} · GEO ANTIGO: {lookup.data.geo_antigo??'—'} · GEO NOVO: {lookup.data.geo_novo??'—'} · Descrição da ação p/ def: {lookup.data.descricao??'—'} · Texto adicional defeito: {lookup.data.texto_adicional_defeito??'—'} · QTD Defeito: {lookup.data.qtd_defeito??'—'}</div>}</fieldset><fieldset><legend>Programação</legend><div className="twocol"><label>Equipe<select value={team} onChange={e=>setTeam(e.target.value)}>{teams.map(t=><option key={t.code} value={t.code}>{t.code}</option>)}</select></label><label>Data Programação<input type="date" value={date} onChange={e=>setDate(e.target.value)}/></label></div></fieldset><fieldset><legend>Intervenção e SI</legend><div className="twocol"><label>SI (texto livre)<input value={auth} onChange={e=>setAuth(e.target.value)} placeholder="Números, letras ou texto"/></label><ShutdownSelect value={intervention} onChange={setIntervention}/></div>{intervention==='with_shutdown'&&<ShutdownTeams teams={teams.map(item=>item.code)} primary={team} value={supportTeams.filter(code=>code!==team)} onChange={setSupportTeams}/>}</fieldset><small>{date?'A ordem ficará programada e aguardará o retorno da equipe.':'Defina a data para programar a ordem.'} {editing?'Consulte os retornos anteriores no histórico.':''}</small>{editing?.return_history && editing.return_history.length>0 &&<div className="history-panel"><b>Histórico completo de eventos da ordem</b>{editing.return_history.map((h,i)=><div className={`history-entry ${h.event_type==='base_exclusion'?'history-entry-admin-event':''}`} key={h.id||i}><b>{h.event_type==='base_exclusion'?'Exclusão da Base de Dados':h.event_type==='geo_update'?'GEO NOVO atualizado':`Retorno: ${h.status}`}</b>{h.team_code&&h.scheduled_date&&<small>Agendado: {h.team_code} · {br(h.scheduled_date)}</small>}<small>Registrado por: {h.changed_by||'Responsável não informado'} · {h.changed_at?new Date(h.changed_at).toLocaleString('pt-BR'):'—'}</small>{h.reason&&<small>Motivo: {h.reason}</small>}{h.observation&&<small>{h.observation}</small>}</div>)}</div>}{editing&&programConflict&&<div className="warning" role="alert">A programação mudou desde que você abriu o cadastro. Copie as alterações que quiser guardar. <button type="button" disabled={busy} onClick={async()=>{setBusy(true);try{const response=await fetch(`${API}/api/program-services/${editing.id}`);if(response.status===404){setNotice("Este cadastro foi excluído.");setShowAdd(false);await refresh();return}if(!response.ok)throw Error();openEdit(await response.json())}catch{setNotice("Não foi possível recarregar o cadastro. Tente novamente.")}finally{setBusy(false)}}}>Recarregar cadastro</button></div>}<div className="confirmrow">{editing&&canPlan&&editing.scheduled_date&&!editing.status&&<button type="button" className="return-btn danger remove-programming" disabled={busy||programConflict} onClick={async()=>{if(await removeProgramming([editing]))setShowAdd(false)}}><Trash2 size={16}/> Remover programação</button>}<button onClick={()=>requestModalClose(()=>setShowAdd(false))}>Cancelar</button><button className="primary" disabled={busy||(!!editing&&programConflict)||(!editing&&(!lookup?.found||!lookup?.eligible))} onClick={saveProgram}><Save size={16}/>{busy?'Salvando...':'Salvar cadastro'}</button></div></div></div>}
- {returnBulkOpen&&<div className="overlay" onClick={closeBulkReturn}><div className="modal return-bulk-modal" role="dialog" aria-modal="true" aria-labelledby="return-bulk-title" onClick={e=>e.stopPropagation()} onKeyDown={e=>{if(e.key==='Escape'){e.preventDefault();closeBulkReturn();}}}><div className="modalhead"><div><h2 id="return-bulk-title">Retorno de campo em massa</h2><small>Copie as células do Excel, clique na célula inicial da grade e pressione Ctrl+V.</small></div><button type="button" autoFocus disabled={returnBulkBusy} aria-label="Fechar retorno em massa" onClick={closeBulkReturn}><X/></button></div><datalist id="return-bulk-statuses">{RETURN_BULK_STATUSES.map(status=><option key={status} value={status}/>)}</datalist>{returnBulkGridFeedback&&<p className="return-bulk-feedback" role="alert">{returnBulkGridFeedback}</p>}<div className="return-bulk-grid-wrap" onPaste={handleReturnBulkGridPaste}><table className="return-bulk-grid"><thead><tr><th>Ordem de Serviço</th><th>M · Status</th><th>N · Motivo</th><th>O · Observação</th></tr></thead><tbody>{returnBulkTargets.map((target,i)=>{const row=returnBulkParsed[i]||{status:'',reason:'',observation:''};const fields=['status','reason','observation'] as const;return <tr key={target.id}><td>{target.execution_order}</td>{fields.map((field,col)=><td key={field}><input className="return-bulk-cell" type="text" dir="ltr" lang="pt-BR" spellCheck={false} autoComplete="off" data-grid-row={i} data-grid-col={col} list={col===0?'return-bulk-statuses':undefined} aria-invalid={col===0&&!!row.status.trim()&&!normalizeReturnBulkStatus(row.status)||undefined} aria-describedby={col===0?'return-bulk-status-help':undefined} aria-label={`${field} da ordem ${target.execution_order}`} placeholder={col===0?'Status':col===1?'Motivo':'Observação'} value={row[field]} onChange={e=>updateReturnBulkCell(i,col,e.target.value)} onKeyDown={e=>handleReturnBulkCellKeyDown(e,i,col)}/></td>)}</tr>})}</tbody></table></div><p id="return-bulk-status-help" role="status">Status aceitos: Executado, Não executado ou Reprogramar.{returnBulkInvalidRows.length>0&&` Faltam status válidos em ${returnBulkInvalidRows.length} ordem(ns), começando pela ${returnBulkInvalidRows[0].execution_order}.`}</p><div className="confirmrow"><button type="button" disabled={returnBulkBusy} onClick={closeBulkReturn}>Cancelar</button><button className="primary" disabled={returnBulkBusy||!returnBulkTargets.length||returnBulkParsed.length!==returnBulkTargets.length||returnBulkInvalidRows.length>0} onClick={saveReturnBulk}>{returnBulkBusy?'Salvando...':'Confirmar retornos'}</button></div></div></div>}
- {returning&&<div className="overlay" onChangeCapture={()=>setModalDirty(true)} onClick={()=>requestModalClose(()=>setReturning(null))}><div className="modal return-modal" onClick={e=>e.stopPropagation()}><div className="modalhead"><div><h2>Retorno de campo</h2><small>Ordem de Serviço: {returning.execution_order}</small></div><button onClick={()=>requestModalClose(()=>setReturning(null))}><X/></button></div><label>Status do retorno<select value={returnStatus} onChange={e=>setReturnStatus(e.target.value)}><option value="">Selecione</option><option>Executado</option><option>Não executado</option><option>Reprogramar</option></select></label><label>{returnStatus==='Não executado'?'Motivo (obrigatório)':'Motivo'}<input value={returnReason} onChange={e=>setReturnReason(e.target.value)} placeholder={returnStatus==='Não executado'?'Por que não foi executada?':'Informe o motivo, se houver'}/></label><label>Observação<textarea rows={3} value={returnObs} onChange={e=>setReturnObs(e.target.value)} placeholder="Observações do retorno"/></label><div className="warning">Este retorno será vinculado somente ao agendamento selecionado. Ao corrigir, atualizamos esse retorno; os retornos de outros agendamentos permanecem no histórico.</div><div className="confirmrow"><button onClick={()=>setReturning(null)}>Cancelar</button><button className="primary" disabled={busy||!returnStatus||(returnStatus==='Não executado'&&!returnReason.trim())} onClick={saveReturnForProgram}>{busy?'Salvando...':'Salvar retorno'}</button></div></div></div>}
+ {returnBulkOpen&&<div className="overlay" onClick={closeBulkReturn}><div className="modal return-bulk-modal" role="dialog" aria-modal="true" aria-labelledby="return-bulk-title" onClick={e=>e.stopPropagation()} onKeyDown={e=>{if(e.key==='Escape'){e.preventDefault();closeBulkReturn();}}}><div className="modalhead"><div><h2 id="return-bulk-title">Retorno de campo em massa</h2><small>Copie as células do Excel, clique na célula inicial da grade e pressione Ctrl+V.</small></div><button type="button" autoFocus disabled={returnBulkBusy} aria-label="Fechar retorno em massa" onClick={closeBulkReturn}><X/></button></div><datalist id="return-reasons-bulk">{RETURN_REASONS.map(reason=><option key={reason} value={reason}/>)}</datalist><datalist id="return-bulk-statuses">{RETURN_BULK_STATUSES.map(status=><option key={status} value={status}/>)}</datalist>{returnBulkGridFeedback&&<p className="return-bulk-feedback" role="alert">{returnBulkGridFeedback}</p>}<div className="return-bulk-grid-wrap" onPaste={handleReturnBulkGridPaste}><table className="return-bulk-grid"><thead><tr><th>Ordem de Serviço</th><th>M · Status</th><th>N · Motivo</th><th>O · Observação</th></tr></thead><tbody>{returnBulkTargets.map((target,i)=>{const row=returnBulkParsed[i]||{status:'',reason:'',observation:''};const fields=['status','reason','observation'] as const;return <tr key={target.id}><td>{target.execution_order}</td>{fields.map((field,col)=><td key={field}><input className="return-bulk-cell" type="text" dir="ltr" lang="pt-BR" spellCheck={false} autoComplete="off" data-grid-row={i} data-grid-col={col} list={col===0?'return-bulk-statuses':col===1?'return-reasons-bulk':undefined} aria-invalid={col===0&&!!row.status.trim()&&!normalizeReturnBulkStatus(row.status)||undefined} aria-describedby={col===0?'return-bulk-status-help':undefined} aria-label={`${field} da ordem ${target.execution_order}`} placeholder={col===0?'Status':col===1?'Motivo':'Observação'} value={row[field]} onChange={e=>updateReturnBulkCell(i,col,e.target.value)} onKeyDown={e=>handleReturnBulkCellKeyDown(e,i,col)}/></td>)}</tr>})}</tbody></table></div><p id="return-bulk-status-help" role="status">Status aceitos: Executado, Não executado ou Reprogramar.{returnBulkInvalidRows.length>0&&` Faltam status válidos em ${returnBulkInvalidRows.length} ordem(ns), começando pela ${returnBulkInvalidRows[0].execution_order}.`}</p><div className="confirmrow"><button type="button" disabled={returnBulkBusy} onClick={closeBulkReturn}>Cancelar</button><button className="primary" disabled={returnBulkBusy||!returnBulkTargets.length||returnBulkParsed.length!==returnBulkTargets.length||returnBulkInvalidRows.length>0} onClick={saveReturnBulk}>{returnBulkBusy?'Salvando...':'Confirmar retornos'}</button></div></div></div>}
+ {returning&&<div className="overlay" onChangeCapture={()=>setModalDirty(true)} onClick={()=>requestModalClose(()=>setReturning(null))}><div className="modal return-modal" onClick={e=>e.stopPropagation()}><datalist id="return-reasons">{RETURN_REASONS.map(reason=><option key={reason} value={reason}/>)}</datalist><div className="modalhead"><div><h2>Retorno de campo</h2><small>Ordem de Serviço: {returning.execution_order}</small></div><button onClick={()=>requestModalClose(()=>setReturning(null))}><X/></button></div><label>Status do retorno<select value={returnStatus} onChange={e=>setReturnStatus(e.target.value)}><option value="">Selecione</option><option>Executado</option><option>Não executado</option><option>Reprogramar</option></select></label><label>{returnStatus==='Não executado'?'Motivo (obrigatório)':'Motivo'}<input list="return-reasons" value={returnReason} onChange={e=>setReturnReason(e.target.value)} placeholder={returnStatus==='Não executado'?'Por que não foi executada?':'Informe o motivo, se houver'}/></label><label>Observação<textarea rows={3} value={returnObs} onChange={e=>setReturnObs(e.target.value)} placeholder="Observações do retorno"/></label><div className="warning">Este retorno será vinculado somente ao agendamento selecionado. Ao corrigir, atualizamos esse retorno; os retornos de outros agendamentos permanecem no histórico.</div><div className="confirmrow"><button onClick={()=>setReturning(null)}>Cancelar</button><button className="primary" disabled={busy||!returnStatus||(returnStatus==='Não executado'&&!returnReason.trim())} onClick={saveReturnForProgram}>{busy?'Salvando...':'Salvar retorno'}</button></div></div></div>}
  {currentUser.role==='admin'&&<ChatNotifier key={currentUser.id} chatOpen={section==='Chat dos admins'} quiet={section==='Apresentação'} sound={chatSound==='on'} onOpen={()=>setSection('Chat dos admins')} onCount={setChatUnread}/>}
  {timelineOrder&&<OrderTimeline key={timelineOrder} order={timelineOrder} onClose={()=>setTimelineOrder('')}/>}
  </div></AccountPreferenceContext.Provider>

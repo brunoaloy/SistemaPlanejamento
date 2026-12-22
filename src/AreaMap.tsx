@@ -4,9 +4,9 @@ import 'leaflet/dist/leaflet.css';
 import {ArrowLeft,ClipboardList,RefreshCw,X} from 'lucide-react';
 import {br} from './calendarDates';
 
-// [ordem, área, tipo de equipe, situação, lat, lng, AL, serviço, última data, centavos]
-type Point=[string,number,number,number,number|null,number|null,string,number,string,number|null];
-type Data={areas:string[];types:string[];services:string[];values:boolean;points:Point[]};
+// [ordem, área, tipo de equipe, situação, lat, lng, AL, serviço, última data, centavos, programador (0 linha viva e poda, 1 linha morta e TAT, 2 os dois)]
+type Point=[string,number,number,number,number|null,number|null,string,number,string,number|null,number];
+type Data={areas:string[];types:string[];services:string[];values:boolean;planners:{VP:string;OT:string};group:string;points:Point[]};
 const kinds=[{name:'Não programadas',one:'Não programada',color:'#2f6fa8'},{name:'Reprogramar',one:'Reprogramar',color:'#d68a10'},{name:'Não executadas',one:'Não executada',color:'#b23a48'}];
 const LIMIT=100;
 const number=new Intl.NumberFormat('pt-BR');
@@ -24,11 +24,11 @@ function Bar({counts}:{counts:number[]}){const total=counts.reduce((sum,value)=>
 
 export default function AreaMap({canPlan,onSchedule}:{canPlan:boolean;onSchedule:(orders:string[])=>void}){
  const [data,setData]=useState<Data|null>(null),[error,setError]=useState(''),[revision,setRevision]=useState(0);
- const [shown,setShown]=useState([true,true,true]),[type,setType]=useState(''),[area,setArea]=useState<number|null>(null),[chosen,setChosen]=useState<string[]>([]),[notice,setNotice]=useState('');
+ const [shown,setShown]=useState([true,true,true]),[type,setType]=useState(''),[owner,setOwner]=useState(''),[area,setArea]=useState<number|null>(null),[chosen,setChosen]=useState<string[]>([]),[notice,setNotice]=useState('');
  const element=useRef<HTMLDivElement>(null),map=useRef<L.Map|null>(null),layer=useRef<L.LayerGroup|null>(null);
  useEffect(()=>{
   const controller=new AbortController();setError('');
-  fetch('/api/map/unscheduled',{signal:controller.signal}).then(async response=>{const result=await response.json();if(!response.ok)throw Error(result.error||'Falha ao calcular as áreas.');setData(result)})
+  fetch('/api/map/unscheduled',{signal:controller.signal}).then(async response=>{const result=await response.json();if(!response.ok)throw Error(result.error||'Falha ao calcular as áreas.');setData(result);if(!revision)setOwner(result.group)})
    .catch(failure=>{if(!controller.signal.aborted)setError(failure instanceof Error?failure.message:'Falha ao calcular as áreas.')});
   return ()=>controller.abort();
  },[revision]);
@@ -39,7 +39,7 @@ export default function AreaMap({canPlan,onSchedule}:{canPlan:boolean;onSchedule
   layer.current=L.layerGroup().addTo(instance);
   return ()=>{instance.remove();map.current=null};
  },[]);
- const byType=useMemo(()=>data?data.points.filter(point=>!type||data.types[point[2]]===type):[],[data,type]);
+ const byType=useMemo(()=>data?data.points.filter(point=>(!type||data.types[point[2]]===type)&&(!owner||point[10]===2||point[10]===(owner==='VP'?0:1))):[],[data,type,owner]);
  const visible=useMemo(()=>byType.filter(point=>shown[point[3]]),[byType,shown]);
  const groups=useMemo(()=>{
   const areas=new Map<number,Point[]>();
@@ -90,6 +90,7 @@ export default function AreaMap({canPlan,onSchedule}:{canPlan:boolean;onSchedule
  return <div className="area-page">
   <div className="area-filters">
    {kinds.map((kind,index)=><button key={kind.name} type="button" aria-pressed={shown[index]} onClick={()=>setShown(list=>list.map((value,position)=>position===index?!value:value))}><i style={{background:kind.color}}/>{kind.name}<b>{number.format(kindTotals[index])}</b></button>)}
+   {data&&<label>Programador<select value={owner} onChange={event=>setOwner(event.target.value)}><option value="">Todos</option><option value="VP">{data.planners.VP}</option><option value="OT">{data.planners.OT}</option></select></label>}
    <label>Tipo de equipe<select value={type} onChange={event=>setType(event.target.value)}><option value="">Todos</option>{typeTotals.map(([name,total])=><option key={name} value={name}>{name} ({number.format(total)})</option>)}</select></label>
    <button type="button" className="area-refresh" title="Calcular de novo" aria-label="Calcular de novo" onClick={()=>setRevision(value=>value+1)}><RefreshCw size={16}/></button>
   </div>

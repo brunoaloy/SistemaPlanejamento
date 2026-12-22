@@ -6,7 +6,7 @@ import {teamKind,teamLetter} from './teamKinds';
 
 type Missing={id:number;execution_order:string;team_code:string;scheduled_date:string;days_late:number;siga_status:string;description:string};
 type Row={team:string;today:number;returned:number;next:number;week:number;week_returned:number;off:string;next_off:string;shutdown:boolean;next_shutdown:boolean};
-type Overview={rows:Row[];next_date:string;shutdowns_without_si:{date:string;teams:string[];orders:string[]}[];extras_waiting:number;unscheduled:number;today:string};
+type Overview={rows:Row[];next_date:string;shutdowns_without_si:{date:string;teams:string[];orders:string[]}[];extras_waiting:number;received:number;given_back:number;unscheduled:number;today:string};
 type MyDayData=Overview&{
  plan:PlannerDayData|null;value?:{cents:number;unpriced:number}[];
  missing_total:number;missing_siga_done:number;missing_since:string;missing:Missing[];next_total:number;tickets:number|null;extra_today:number;
@@ -31,9 +31,9 @@ function Progress({label,done,total,tone}:{label:string;done:number;total:number
 }
 
 // Tela inicial: o tamanho do dia, as equipes e o que pede uma decisão agora.
-export default function MyDay({canReturn,chatUnread,editorOpen,onNavigate,onOpenOrder,onReturn,onOpenDay}:{
+export default function MyDay({canReturn,chatUnread,editorOpen,onNavigate,onOpenOrder,onReturn,onOpenDay,onHandoffs}:{
  canReturn:boolean;chatUnread:number;editorOpen:boolean;
- onNavigate:(section:string)=>void;onOpenOrder:(id:number)=>void;onReturn:(id:number)=>void;onOpenDay:(day:string)=>void;
+ onNavigate:(section:string)=>void;onOpenOrder:(id:number)=>void;onReturn:(id:number)=>void;onOpenDay:(day:string)=>void;onHandoffs:()=>void;
 }){
  const [result,setResult]=useState<MyDayData|PlannerData|null>(null);
  const [error,setError]=useState('');
@@ -68,6 +68,8 @@ export default function MyDay({canReturn,chatUnread,editorOpen,onNavigate,onOpen
  const names=(teams:string[])=>teams.slice(0,3).join(', ')+(teams.length>3?` e mais ${teams.length-3}`:'');
  const todo=[
   ...(data?.missing_total?[{title:plural(data.missing_total,'retorno atrasado','retornos atrasados'),text:data.missing_siga_done?plural(data.missing_siga_done,'já concluído no SIGA','já concluídos no SIGA'):'Desde '+br(data.missing_since),link:'Ver retornos',action:()=>onNavigate('Pendências')}]:[]),
+  ...(result.received?[{title:plural(result.received,'ordem recebida','ordens recebidas'),text:'Voltaram das equipes V e P para você resolver',link:'Ver recebidas',action:onHandoffs}]:[]),
+  ...(result.given_back?[{title:plural(result.given_back,'ordem devolvida','ordens devolvidas'),text:'Poste resolvido, prontas para programar',link:'Programar',action:onHandoffs}]:[]),
   ...(idle.length?[{title:plural(idle.length,'equipe sem programação','equipes sem programação')+' '+next,text:names(idle),link:'Programar',action:()=>onOpenDay(result.next_date)}]:[]),
   ...(result.shutdowns_without_si.length?[{title:plural(result.shutdowns_without_si.length,'desligamento sem SI','desligamentos sem SI'),text:`${br(result.shutdowns_without_si[0].date)} · ${names(result.shutdowns_without_si[0].teams)}`,link:'Regularizar',action:()=>onOpenDay(result.shutdowns_without_si[0].date)}]:[]),
   ...(result.extras_waiting?[{title:plural(result.extras_waiting,'demanda extra a programar','demandas extras a programar'),text:'Sem equipe ou sem data',link:'Programar',action:()=>onNavigate('Demandas Extras')}]:[]),

@@ -143,7 +143,7 @@ PROFILE_READ={
  '/api/auth/me','/api/feedback/mine','/api/settings','/api/teams','/api/calendar','/api/unavailabilities',
  '/api/program-services/page','/api/program-services','/api/program-services/lookup',
  '/api/program-services/bulk-preview','/api/extra-demands','/api/extra-demands/cities',
- '/api/my-day','/api/emergency-calendar','/api/services/return-history','/api/services/timeline','/api/activities','/api/map/services','/api/operations/pending','/api/calendar/route-preview','/api/shutdowns/today','/api/map/unscheduled'
+ '/api/my-day','/api/emergency-calendar','/api/services/return-history','/api/services/timeline','/api/activities','/api/map/services','/api/operations/pending','/api/calendar/route-preview','/api/shutdowns/today','/api/map/unscheduled','/api/planner-handoffs'
 }
 PROFILE_SUPERVISOR_READ={'/api/services','/api/services/schema','/api/services/filter-options','/api/services/data','/api/elisandro','/api/elisandro/changes','/api/bulk-change-audit'}
 PROFILE_FINANCE_READ={'/api/service-prices','/api/reports/daily','/api/reports/weekly',
@@ -151,7 +151,7 @@ PROFILE_FINANCE_READ={'/api/service-prices','/api/reports/daily','/api/reports/w
 PROFILE_PLANNING_WRITE={
  '/api/program-services','/api/program-services/bulk','/api/program-services/change-dates','/api/program-services/bulk-edit',
  '/api/program-services/schedule-pending','/api/program-services/unschedule','/api/calendar/reorder','/api/unavailabilities',
- '/api/extra-demands','/api/extra-demands/cities','/api/extra-demands/bulk'
+ '/api/extra-demands','/api/extra-demands/cities','/api/extra-demands/bulk','/api/planner-handoffs/return'
 }
 
 def auth_attempt(key,limit):
@@ -816,7 +816,112 @@ def page_bounds(q,default=100):
  try: return max(10,min(250,int(q.get('limit',[default])[0]))),max(0,int(q.get('offset',[0])[0]))
  except ValueError: return default,0
 
-def program_list_page(c,q):
+# Divisão do Cadastro: um programador cuida das ordens de linha viva e poda, o outro das de linha morta e TAT.
+PLANNER_GROUPS={'VP':{'types':('LV','PV','PO'),'letters':'VP'},'OT':{'types':('LM','TT'),'letters':'OT'}}
+HANDOFF_REASON=re.compile(r'SEM ACESSO|POSTE PODRE|POSTE TORTO|\bFIO 6\b|\bCABOM? 4 SEM ALMA')
+POLE_REASON=re.compile(r'POSTE PODRE|POSTE TORTO')
+_order_types={'key':None,'types':{}}
+_order_types_lock=threading.Lock()
+
+def order_types(c):
+ """Tipo (EQUIPE PEP) da versão mais recente de cada ordem. Só relê a base quando entra registro novo."""
+ key=tuple(c.execute('SELECT COALESCE(MAX(id),0),COUNT(*) FROM services').fetchone())+(str(DB),)
+ with _order_types_lock:
+  if _order_types['key']!=key:
+   _order_types['types']={row[0].strip():str(payload({'source_payload':row[1]}).get('EQUIPE PEP') or '').strip().upper() for row in c.execute('SELECT execution_order,source_payload FROM services ORDER BY id')}
+   _order_types['key']=key
+  return _order_types['types']
+
+def team_letter(team):
+ match=re.fullmatch(r'RS-OSO-([A-Z])\d+M',str(team or '').strip()); return match[1] if match else ''
+
+def planner_group(user):
+ """Grupo do programador pelas equipes dele; vazio para quem cuida dos dois lados ou não programa."""
+ if user.get('profile')!='planner': return ''
+ letters={team_letter(team) for team in user['team_codes']}
+ groups=[name for name,group in PLANNER_GROUPS.items() if letters&set(group['letters'])]
+ return groups[0] if len(groups)==1 else ''
+
+def planner_names(c):
+ names={}
+ for row in c.execute("SELECT display_name,profile_teams FROM app_users WHERE profile='planner' AND status='active' ORDER BY id"):
+  group=planner_group({'profile':'planner','team_codes':json.loads(row['profile_teams'] or '[]')})
+  if group: names.setdefault(group,[]).append(row['display_name'].split()[0].capitalize())
+ return {group:' e '.join(names.get(group,[])) or fallback for group,fallback in (('VP','Linha viva e poda'),('OT','Linha morta e TAT'))}
+
+def ensure_handoffs(c):
+ c.execute("""CREATE TABLE IF NOT EXISTS planner_handoffs(id INTEGER PRIMARY KEY AUTOINCREMENT,execution_order TEXT NOT NULL,
+  return_history_id INTEGER NOT NULL UNIQUE,reason TEXT NOT NULL,note TEXT NOT NULL DEFAULT '',resolved_by TEXT NOT NULL,resolved_at TEXT NOT NULL)""")
+
+def planner_handoffs(c):
+ """Ordens de LV, PV ou PO que voltaram das equipes V e P por um motivo que passa para o outro programador.
+ Vale o último serviço da ordem em equipe V ou P: se ela já foi reprogramada lá, saiu daqui."""
+ types=order_types(c); last={}
+ has_table=c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='planner_handoffs'").fetchone()
+ back={row['return_history_id']:dict(row) for row in c.execute('SELECT * FROM planner_handoffs')} if has_table else {}
+ for row in c.execute("""SELECT p.id,p.execution_order,p.team_code,p.scheduled_date,h.id AS history_id,h.status,h.reason,h.observation,h.changed_at FROM program_services p
+  LEFT JOIN (SELECT program_service_id,MAX(id) AS last_id FROM service_return_history GROUP BY program_service_id) l ON l.program_service_id=p.id
+  LEFT JOIN service_return_history h ON h.id=l.last_id ORDER BY p.scheduled_date,p.id"""):
+  entry=last.setdefault(row['execution_order'],{'executed':False,'field':None,'other':None})
+  if normalize_return_status(row['status'])=='Executado': entry['executed']=True
+  letter=team_letter(row['team_code'])
+  if letter in ('V','P'): entry['field']=row; entry['other']=None
+  elif letter in ('O','T'): entry['other']=row
+ waiting={}; returned={}
+ for order,entry in last.items():
+  row=entry['field']
+  if entry['executed'] or not row or types.get(order.strip()) not in PLANNER_GROUPS['VP']['types'] or normalize_return_status(row['status']) not in ('Reprogramar','Não executado'): continue
+  if not HANDOFF_REASON.search(service_price_key(row['reason'])): continue
+  item={'order':order,'type':types[order.strip()],'program_id':row['id'],'history_id':row['history_id'],'team':row['team_code'],'date':row['scheduled_date'],'status':normalize_return_status(row['status']),'reason':row['reason'],'observation':row['observation'] or '',
+   'pole':bool(POLE_REASON.search(service_price_key(row['reason']))),'next':None}
+  other=entry['other']
+  if other: item['next']={'id':other['id'],'team':other['team_code'],'date':other['scheduled_date'],'status':normalize_return_status(other['status'])}
+  if row['history_id'] in back: returned[order]={**item,'note':back[row['history_id']]['note'],'resolved_by':back[row['history_id']]['resolved_by'].split(' [')[0],'resolved_at':back[row['history_id']]['resolved_at']}
+  else: waiting[order]=item
+ return waiting,returned
+
+def order_group(types,waiting,order):
+ """De quem é a ordem agora: do motivo do retorno, quando passou adiante; senão, do tipo. Vazio: dos dois."""
+ if order in waiting: return 'OT'
+ return next((name for name,group in PLANNER_GROUPS.items() if types.get(order.strip()) in group['types']),'')
+
+def group_filter(c,group,teams=()):
+ """Função que diz se um cadastro pertence ao grupo. Serviço já programado em equipe do programador nunca some para ele."""
+ types=order_types(c); waiting,_=planner_handoffs(c); letters=PLANNER_GROUPS[group]['letters']
+ def belongs(order,team):
+  owner=order_group(types,waiting,order)
+  if order in waiting: return owner==group
+  return owner in (group,'') or bool(team_letter(team)) and team_letter(team) in letters
+ return belongs
+
+def handoff_page(c,user):
+ waiting,returned=planner_handoffs(c); group=planner_group(user)
+ sources=latest_service_payloads(c,[*waiting,*returned])
+ def rows(items): return [{**item,'description':(sources.get(item['order']) or {}).get('DESCRIÇÃO DA AÇÃO P/ DEF') or '','area':' '.join(str((sources.get(item['order']) or {}).get('CONJUNTO') or '').split())} for item in sorted(items.values(),key=lambda item:(item['date'],item['order']),reverse=True)]
+ return {'group':group,'names':planner_names(c),'waiting':rows(waiting),'returned':rows(returned)}
+
+def give_back(c,user,order,note):
+ """Devolve a ordem com a parte resolvida, sem encerrá-la: ela volta a ficar disponível para programar."""
+ ensure_handoffs(c)
+ item=planner_handoffs(c)[0].get(order)
+ if not item: raise InvalidRequest('Esta ordem já foi devolvida ou reprogramada. Atualize a lista.')
+ if user.get('profile')=='planner':
+  if planner_group(user)!='OT': raise InvalidRequest('Só o programador que recebeu a ordem pode devolvê-la.')
+  if not item['pole']: raise InvalidRequest('Só ordens de poste podre podem ser devolvidas.')
+ actor=require_operator(c); now=datetime.datetime.now().isoformat(timespec='seconds'); today=datetime.date.today().isoformat()
+ step=item['next']
+ if step and step['date'] and step['team'] and not step['status']:
+  if step['date']>today: raise InvalidRequest('A ordem está programada para '+'/'.join(reversed(step['date'].split('-')))+' na '+step['team']+'. Devolva depois do serviço ou remova a programação.')
+  # O serviço da equipe foi só uma parte: fica como Reprogramar, para a ordem não ser dada como finalizada.
+  text='PARTE RESOLVIDA'
+  c.execute('INSERT INTO service_return_history(execution_order,status,reason,observation,changed_by,changed_at,team_code,scheduled_date,program_service_id) VALUES(?,?,?,?,?,?,?,?,?)',(order,'Reprogramar',text,note,actor,now,step['team'],step['date'],step['id']))
+  c.execute('UPDATE program_services SET status=?,reason=?,observation=?,updated_at=? WHERE id=?',('Reprogramar',text,note,now,step['id']))
+  add_history(c,step['id'],step['team'],step['date'],'Reprogramar',text,actor,'Parte resolvida')
+  refresh_current_return(c,order)
+ c.execute('INSERT INTO planner_handoffs(execution_order,return_history_id,reason,note,resolved_by,resolved_at) VALUES(?,?,?,?,?,?)',(order,item['history_id'],item['reason'],note,actor,now))
+ add_history(c,item['program_id'],item['team'],item['date'],item['status'],item['reason'],actor,'Devolvida com a parte resolvida')
+
+def program_list_page(c,q,user=None):
  limit,offset=page_bounds(q,25)
  term=q.get('q',[''])[0].lower()
  filters=json.loads(q.get('filters',['{}'])[0])
@@ -840,7 +945,12 @@ def program_list_page(c,q):
   joins='LEFT JOIN services s ON s.id=(SELECT MAX(s2.id) FROM services s2 WHERE TRIM(s2.execution_order)=+p.execution_order)'
   clauses.append('matches_program_search(p.execution_order,p.team_code,s.source_payload)')
  where=' WHERE '+' AND '.join(clauses) if clauses else ''
- ids=[row[0] for row in c.execute(f'SELECT p.id FROM program_services p {joins}{where} ORDER BY {PROGRAM_LIST_ORDER}',params)]
+ group=filters.get('planner') or ''
+ if group=='mine': group=planner_group(user or {})
+ if group and group not in PLANNER_GROUPS: raise ValueError()
+ found=c.execute(f'SELECT p.id,p.execution_order,p.team_code FROM program_services p {joins}{where} ORDER BY {PROGRAM_LIST_ORDER}',params).fetchall()
+ belongs=group_filter(c,group) if group else None
+ ids=[row[0] for row in found if not belongs or belongs(row[1],row[2])]
  offset=min(offset,((max(1,len(ids))-1)//limit)*limit)
  rows=c.execute('''SELECT p.*, EXISTS(SELECT 1 FROM service_return_history rh
   WHERE rh.program_service_id=p.id AND rh.execution_order=p.execution_order) AS has_program_return
@@ -848,7 +958,7 @@ def program_list_page(c,q):
   (json.dumps(ids[offset:offset+limit]),)).fetchall()
  options={key:[row[0] for row in c.execute(f"SELECT DISTINCT {key} FROM program_services WHERE {key}<>'' ORDER BY {key}")]
   for key in ('team_code','scheduled_date','origin')}
- return {'services':program_summaries(c,rows),'matched_ids':ids,'total':len(ids),'offset':offset,'options':options}
+ return {'services':program_summaries(c,rows),'matched_ids':ids,'total':len(ids),'offset':offset,'options':options,'planners':planner_names(c)}
 
 def program_lookup_fields(p):
  return {'al':p.get('AL'),'comp':p.get('Nº COMP INSPEÇÃO'),'geo_antigo':p.get('GEO ANTIGO'),'geo_novo':p.get('GEO NOVO'),'descricao':p.get('DESCRIÇÃO DA AÇÃO P/ DEF'),'texto_adicional_defeito':p.get('TEXTO ADICIONAL DEFEITO'),'observacoes':p.get('OBSERVAÇÕES'),'qtd_defeito':p.get('qtd_def'),'executado_origem':p.get('Executado'),'origem':p.get('ORIGEM')}
@@ -2134,7 +2244,9 @@ def team_overview(c,user):
   rows.append({'team':team,'today':counts.get((team,day),[0,0])[0],'returned':counts.get((team,day),[0,0])[1],'next':counts.get((team,next_day),[0,0])[0],
    'week':sum(value[0] for value in week),'week_returned':sum(value[1] for value in week),'off':off.get((team,day),''),'next_off':off.get((team,next_day),''),
    'shutdown':(team,day) in outage,'next_shutdown':(team,next_day) in outage})
+ group=planner_group(user); waiting,returned=planner_handoffs(c) if group else ({},{})
  return {'rows':rows,'next_date':next_day,
+  'received':len(waiting) if group=='OT' else 0,'given_back':len(returned) if group=='VP' else 0,
   'shutdowns_without_si':[{'date':group['date'],'teams':group['teams'],'orders':group['orders']} for group in groups if not re.search(r'\d',group['si']) and (not scoped or set(codes).intersection(group['teams']))],
   'extras_waiting':c.execute("""SELECT COUNT(*) FROM extra_demands WHERE status IN ('Pendente','Reprogramada')
    AND (TRIM(team_code)='' OR (COALESCE(scheduled_date,'')='' AND COALESCE(completion_date,'')=''))""").fetchone()[0]}
@@ -2148,7 +2260,7 @@ def unscheduled_map(c,user):
  programmed=[row[0] for row in c.execute('SELECT DISTINCT execution_order FROM program_services')]
  returns,latest=current_program_state_maps(c,programmed)
  show_values=not user.get('profile') or user.get('can_view_values'); prices=service_prices(c) if show_values else {}
- names={'area':{},'type':{},'service':{}}; points=[]; cents_of={}
+ names={'area':{},'type':{},'service':{}}; points=[]; cents_of={}; types=order_types(c); waiting,_=planner_handoffs(c); owners=['VP','OT','']
  index=lambda kind,value: names[kind].setdefault(value,len(names[kind]))
  for order,source in sources:
   program=latest.get(order); result=returns.get(order) or {}; status=result.get('status')
@@ -2162,8 +2274,8 @@ def unscheduled_map(c,user):
   if show_values and service not in cents_of: cents_of[service]=(price_for(prices,service) or {}).get('program_cents')
   points.append([order,index('area',' '.join(str(source.get('CONJUNTO') or '').split()).upper() or 'SEM ÁREA'),index('type',str(source.get('EQUIPE PEP') or '').strip().upper().strip('-') or 'Sem tipo'),kind,
    round(lat,6) if lat is not None and lng is not None else None,round(lng,6) if lat is not None and lng is not None else None,str(source.get('AL') or '').strip(),index('service',service),
-   program['scheduled_date'] if program and kind else '',cents_of.get(service)])
- return {'areas':list(names['area']),'types':list(names['type']),'services':list(names['service']),'values':bool(show_values),'points':points}
+   program['scheduled_date'] if program and kind else '',cents_of.get(service),owners.index(order_group(types,waiting,order))])
+ return {'areas':list(names['area']),'types':list(names['type']),'services':list(names['service']),'values':bool(show_values),'planners':planner_names(c),'group':planner_group(user),'points':points}
 
 def supervisor_schedule(c,user):
  """A mesma tabela, com o programador responsável por cada equipe."""
@@ -2512,6 +2624,9 @@ def schedule_warnings(c,orders,date):
   for order in items:
    kind=str((sources.get(order) or {}).get('EQUIPE PEP') or '').strip().upper()
    if kind in SERVICE_TYPE_TEAMS and not team_accepts_service(team,kind) and (kind,letter[1]) not in ROUTINE_EXCEPTIONS: other.setdefault(kind,[]).append(order)
+  if other and letter[1] in 'OT':
+   # Ordem repassada ao programador desta equipe por causa do motivo do retorno: não é engano.
+   passed=planner_handoffs(c)[0]; other={kind:left for kind,wrong in other.items() if (left:=[order for order in wrong if order not in passed])}
   for kind,wrong in sorted(other.items()):
    warn(team,f'Ordem do tipo {kind} em equipe {letter[1]}',', '.join(wrong[:5])+(f' e mais {len(wrong)-5}' if len(wrong)>5 else ''))
  return found
@@ -2710,7 +2825,7 @@ class Handler(BaseHTTPRequestHandler):
   if allowed and method in ('POST','PUT','DELETE'):
    module=None
    if path in ('/api/services/return','/api/services/return-bulk'): module='returns'
-   elif path.startswith('/api/program-services') and path!='/api/program-services/selection' or path=='/api/calendar/reorder': module='planning'
+   elif path.startswith('/api/program-services') and path!='/api/program-services/selection' or path in ('/api/calendar/reorder','/api/planner-handoffs/return'): module='planning'
    elif path.startswith('/api/unavailabilities'): module='unavailability'
    elif path.startswith('/api/extra-demands'): module='extra_demands'
    if module and module not in self.user['write_modules']: allowed=False
@@ -2858,6 +2973,8 @@ class Handler(BaseHTTPRequestHandler):
    self.send_header('Cache-Control','private, max-age=86400')
    self.end_headers()
    self.wfile.write(image); return
+  if path=='/api/planner-handoffs':
+   with database() as c: return send(self,200,handoff_page(c,self.user))
   if path=='/api/map/unscheduled':
    with database() as c: return send(self,200,unscheduled_map(c,self.user),compress=True)
   if path=='/api/map/services':
@@ -3140,7 +3257,7 @@ class Handler(BaseHTTPRequestHandler):
    elif path=='/api/program-services/page':
     try:
      c.execute('BEGIN')
-     result=program_list_page(c,q)
+     result=program_list_page(c,q,self.user)
     except ValueError:
      return send(self,400,{'error':'Filtros da programação inválidos.'})
     return send(self,200,result,compress=True)
@@ -3150,6 +3267,8 @@ class Handler(BaseHTTPRequestHandler):
     columns=('p.*,EXISTS(SELECT 1 FROM service_return_history AS rh WHERE rh.program_service_id=p.id AND rh.execution_order=p.execution_order) AS has_program_return' if summary else '*')
     pending=' AND '+PROGRAM_PENDING if q.get('pending',['0'])[0]=='1' else ''
     rows=c.execute(f"SELECT {columns} FROM program_services p WHERE (?='' OR p.execution_order LIKE '%'||?||'%' OR p.team_code LIKE '%'||?||'%'){pending} ORDER BY {PROGRAM_LIST_ORDER}",(term,term,term)).fetchall()
+    if pending and q.get('scope',[''])[0]=='mine' and planner_group(self.user):
+     belongs=group_filter(c,planner_group(self.user)); rows=[row for row in rows if belongs(row['execution_order'],row['team_code'])]
     if summary:
      services=program_summaries(c,rows)
     else:
@@ -4087,6 +4206,11 @@ class Handler(BaseHTTPRequestHandler):
     self.end_headers()
     self.wfile.write(workbook)
     return
+   if path=='/api/planner-handoffs/return':
+    order=order_text(p.get('execution_order','')); note=str(p.get('note') or '').strip()[:500]
+    with database() as c:
+     c.execute('BEGIN IMMEDIATE'); give_back(c,self.user,order,note)
+    return send(self,200,{'ok':True})
    if path=='/api/program-services/unschedule':
     if 'items' in p: return self._unschedule_programs(programming_items(p))
     sid=p.get('id'); revision=p.get('revision')
