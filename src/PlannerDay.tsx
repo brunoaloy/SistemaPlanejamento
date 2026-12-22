@@ -1,7 +1,7 @@
 import {Fragment} from 'react';
 import {ArrowRight,ClipboardCheck} from 'lucide-react';
 
-type DayCell={total:number;off:string;cents?:number;unpriced?:number};
+type DayCell={total:number;off:string;shutdown?:boolean;cents?:number;unpriced?:number};
 export type PlannerDayData={today:string;days:string[];unscheduled:number;schedule:{team:string;planner?:string;days:DayCell[]}[]};
 const number=new Intl.NumberFormat('pt-BR');
 const reais=new Intl.NumberFormat('pt-BR',{style:'currency',currency:'BRL',maximumFractionDigits:0});
@@ -24,7 +24,7 @@ export default function PlannerDay({data,onOpenDay,onOpenPending}:{data:PlannerD
    <div className="my-day-head"><h3>{values?'Serviços e valor programado por equipe':'Programação por equipe'}</h3></div>
    <div className="tablewrap"><table>
     <thead><tr><th scope="col">Equipe</th>{days.map(day=><th key={day} scope="col" data-today={day===today}><button type="button" title="Abrir no calendário" onClick={()=>onOpenDay(day)}>{dayName(day,today)}<small>{shortDay.format(dateOf(day))}</small></button></th>)}</tr></thead>
-    <tbody>{schedule.map((team,position)=><Fragment key={team.team}>{team.planner!==undefined&&team.planner!==schedule[position-1]?.planner&&<tr className="planner-owner"><th scope="rowgroup">{team.planner||'Sem programador'}</th>{days.map((day,index)=><td key={day} data-today={day===today}>{(sum=><>{number.format(sum.total)}{amount(sum)}</>)(sumDay(schedule.filter(item=>item.planner===team.planner),index))}</td>)}</tr>}<tr><th scope="row">{team.team}</th>{team.days.map((day,index)=><td key={days[index]} data-today={days[index]===today} data-empty={!day.total}>{number.format(day.total)}{amount(day)}{day.off&&<small>{day.off}</small>}</td>)}</tr></Fragment>)}</tbody>
+    <tbody>{schedule.map((team,position)=><Fragment key={team.team}>{team.planner!==undefined&&team.planner!==schedule[position-1]?.planner&&<tr className="planner-owner"><th scope="rowgroup">{team.planner||'Sem programador'}</th>{days.map((day,index)=><td key={day} data-today={day===today}>{(sum=><>{number.format(sum.total)}{amount(sum)}</>)(sumDay(schedule.filter(item=>item.planner===team.planner),index))}</td>)}</tr>}<tr><th scope="row">{team.team}</th>{team.days.map((day,index)=><td key={days[index]} data-today={days[index]===today} data-empty={!day.total&&!day.shutdown}>{number.format(day.total)}{amount(day)}{day.shutdown&&<small className="planner-shutdown">Desligamento</small>}{day.off&&<small>{day.off}</small>}</td>)}</tr></Fragment>)}</tbody>
     <tfoot><tr><th scope="row">Total</th>{totals.map((total,index)=><td key={days[index]} data-today={days[index]===today}>{number.format(total.total)}{amount(total)}</td>)}</tr></tfoot>
    </table></div>
   </section>

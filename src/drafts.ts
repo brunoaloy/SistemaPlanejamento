@@ -1,4 +1,4 @@
-export type BulkDraft={at:number;team:string;date:string;intervention:string;support:boolean;supportTeams:string[];text:string;previewed:string|null;items:{order:string;si:string;shutdown:string|null}[]};
+export type BulkDraft={at:number;team:string;date:string;intervention:string;supportTeams:string[];text:string;previewed:string|null;items:{order:string;si:string;shutdown:string|null}[]};
 export type ReturnDraft={at:number;targets:{id:number;revision:number}[];paste:string};
 
 const LIFE=7*24*60*60000;

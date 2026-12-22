@@ -217,6 +217,49 @@ class GoogleImportTest(unittest.TestCase):
         operations=[batch["operation"] for batch in self.call("/bulk-change-audit","admin-a")[1]["batches"]]
         self.assertIn("Edição de serviços",operations); self.assertIn("Remoção da programação",operations)
 
+    def test_shutdown_teams_calendar_and_daily_notice(self):
+        first,second,third,fourth=self.app.PRIMARY_TEAMS[:4]
+        profile=f"/admin/users/{self.user_ids['usuario']}/role"
+        self.assertEqual(self.call(profile,"admin-a",{"role":"planner","team_codes":[third],"write_modules":["planning"]})[0],200)
+        today=datetime.now().date().isoformat(); later=(datetime.now()+timedelta(days=30)).date().isoformat()
+        self.preview("outage",orders=("901","902","903","904")); self.assertEqual(self.commit("outage")[0],200)
+        def post(path,data,method=None):
+            status,result=self.call(path,"admin-a",data)
+            if result.get("code")=="schedule_unavailability": return self.call(path,"admin-a",{**data,"unavailability_ack":result["acknowledgment"]})
+            return status,result
+        notice=lambda user="usuario": self.call("/shutdowns/today",user)[1]["items"]
+        self.assertEqual(notice(),[])
+        base={"execution_order":"901","team_code":first,"scheduled_date":today,"shutdown_mode":"with_shutdown"}
+        self.assertEqual(self.call("/program-services","admin-a",{**base,"support_teams":[first]})[0],400)
+        self.assertEqual(self.call("/program-services","admin-a",{**base,"shutdown_mode":"","support_teams":[second]})[0],400)
+        status,saved=post("/program-services",{**base,"support_teams":[third]})
+        self.assertEqual((status,saved["support_teams"]),(201,third))
+        self.assertEqual([(item["orders"],item["teams"]) for item in notice()],[(["901"],[first,third])])
+        self.assertEqual(notice("admin-a"),[])
+        plan=self.call("/my-day","usuario")[1]["schedule"][0]["days"][0]
+        self.assertEqual((plan["total"],plan.get("shutdown")),(0,True))
+        self.assertEqual(self.call(f"/calendar?start={today}&end={today}","admin-a")[1]["shutdowns"][0]["teams"],[first,third])
+        edit=lambda data:(lambda row: post("/program-services/bulk-edit",{"items":[row],**data}))(dict(zip(("id","revision"),self._row(saved["id"]))))
+        before=self._row(saved["id"])[1]
+        self.assertEqual(edit({"support_teams":[first,second,fourth]})[1].get("updated"),1)
+        self.assertEqual(self._row(saved["id"])[1],before+1)
+        self.assertEqual(notice(),[])
+        # A equipe que vira principal sai da lista de participantes.
+        self.assertEqual(edit({"team_code":second})[1].get("updated"),1)
+        with closing(self.app.connect()) as db: self.assertEqual(tuple(db.execute("SELECT team_code,support_teams FROM program_services WHERE id=?",(saved["id"],)).fetchone()),(second,fourth))
+        self.assertEqual(edit({"shutdown_mode":"without_shutdown"})[1].get("updated"),1)
+        self.assertEqual(self.call(f"/calendar?start={today}&end={today}","admin-a")[1]["shutdowns"],[])
+        # Como vem da planilha: mesma ordem ou mesma SI em equipes diferentes é um desligamento só.
+        with closing(self.app.connect()) as db,db:
+            for order,team,si,note in (("902",first,"DESLIGAMENTO SI 93522 SOBRE AVISO SI 1",""),("902",second,"",""),("903",third,"desligamento  SI 93522 sobre aviso SI 1",""),("904",fourth,"","Desligamento atrasou")):
+                db.execute("INSERT INTO program_services(execution_order,team_code,scheduled_date,authorization,observation,created_at,updated_at) VALUES(?,?,?,?,?,'2026-12-20','2026-12-20')",(order,team,later,si,note))
+            planned=self.app.shutdown_groups(db,later,later,True); seen=self.app.shutdown_groups(db,later,later)
+        self.assertEqual([(g["orders"],g["teams"]) for g in planned],[(["902","903"],[first,second,third])])
+        self.assertEqual(len(seen),2)
+
+    def _row(self,sid):
+        with closing(self.app.connect()) as db: return tuple(db.execute("SELECT id,revision FROM program_services WHERE id=?",(sid,)).fetchone())
+
     def test_intelligence_planning_and_agent(self):
         user_id=self.user_ids["usuario"]
         profile=f"/admin/users/{user_id}/role"

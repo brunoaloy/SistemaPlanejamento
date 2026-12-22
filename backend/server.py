@@ -143,7 +143,7 @@ PROFILE_READ={
  '/api/auth/me','/api/feedback/mine','/api/settings','/api/teams','/api/calendar','/api/unavailabilities',
  '/api/program-services/page','/api/program-services','/api/program-services/lookup',
  '/api/program-services/bulk-preview','/api/extra-demands','/api/extra-demands/cities',
- '/api/my-day','/api/emergency-calendar','/api/services/return-history','/api/services/timeline','/api/activities','/api/map/services','/api/operations/pending','/api/calendar/route-preview'
+ '/api/my-day','/api/emergency-calendar','/api/services/return-history','/api/services/timeline','/api/activities','/api/map/services','/api/operations/pending','/api/calendar/route-preview','/api/shutdowns/today'
 }
 PROFILE_SUPERVISOR_READ={'/api/services','/api/services/schema','/api/services/filter-options','/api/services/data','/api/elisandro','/api/elisandro/changes','/api/bulk-change-audit'}
 PROFILE_FINANCE_READ={'/api/service-prices','/api/reports/daily','/api/reports/weekly',
@@ -516,12 +516,14 @@ def init_db():
   if 'shutdown_mode' not in pscols:
    c.execute("ALTER TABLE program_services ADD COLUMN shutdown_mode TEXT NOT NULL DEFAULT '' CHECK (shutdown_mode IN ('','with_shutdown','without_shutdown'))")
    c.execute('DROP TRIGGER IF EXISTS program_services_revision')
+  trigger=c.execute("SELECT sql FROM sqlite_master WHERE type='trigger' AND name='program_services_revision'").fetchone()
+  if trigger and 'support_teams' not in trigger['sql']: c.execute('DROP TRIGGER program_services_revision')
   c.execute('''CREATE TRIGGER IF NOT EXISTS program_services_revision
-   AFTER UPDATE OF team_code,scheduled_date,sequence_no,authorization,status,reason,observation,shutdown_mode ON program_services
+   AFTER UPDATE OF team_code,scheduled_date,sequence_no,authorization,status,reason,observation,shutdown_mode,support_teams ON program_services
    WHEN NEW.team_code IS NOT OLD.team_code OR NEW.scheduled_date IS NOT OLD.scheduled_date
     OR NEW.sequence_no IS NOT OLD.sequence_no OR NEW.authorization IS NOT OLD.authorization
     OR NEW.status IS NOT OLD.status OR NEW.reason IS NOT OLD.reason OR NEW.observation IS NOT OLD.observation
-    OR NEW.shutdown_mode IS NOT OLD.shutdown_mode
+    OR NEW.shutdown_mode IS NOT OLD.shutdown_mode OR NEW.support_teams IS NOT OLD.support_teams
    BEGIN
     UPDATE program_services SET revision=OLD.revision+1 WHERE id=NEW.id;
    END''')
@@ -2011,6 +2013,56 @@ def finance_close(c,items,actor):
 
 class FinanceConflict(Exception): pass
 
+SHUTDOWN_TEXT=re.compile(r'\bdeslig(?:amentos?|ar|ad[oa]s?)\b',re.I)
+def mentions_shutdown(*values): return any(SHUTDOWN_TEXT.search(str(value or '')) for value in values)
+def team_list(text): return [code.strip() for code in (text or '').split(',') if code.strip()]
+
+def shutdown_groups(c,start,end,planned=False):
+ """Desligamentos do período com todas as equipes envolvidas. São o mesmo desligamento, no mesmo dia,
+ os serviços da mesma ordem ou da mesma SI. planned: ignora textos do retorno, escritos depois do serviço."""
+ rows=c.execute("SELECT * FROM program_services WHERE scheduled_date BETWEEN ? AND ? AND TRIM(team_code)<>'' ORDER BY scheduled_date,id",(start,end)).fetchall()
+ sources=latest_service_payloads(c,(row['execution_order'] for row in rows))
+ entries=[]; plain=[]
+ for row in rows:
+  source=sources.get(row['execution_order']) or {}
+  texts=[row['authorization'],source.get('OBSERVAÇÕES'),source.get('DESCRIÇÃO DA AÇÃO P/ DEF'),source.get('TEXTO ADICIONAL DEFEITO')]
+  if not planned: texts+=[row['observation'],row['reason']]
+  entry=(row['scheduled_date'],row['execution_order'].strip(),row['authorization'],[row['team_code'].strip(),*(team_list(row['support_teams']) if row['shutdown_mode']=='with_shutdown' else [])],source.get('DESCRIÇÃO DA AÇÃO P/ DEF') or '')
+  if row['shutdown_mode']=='with_shutdown' or not row['shutdown_mode'] and mentions_shutdown(*texts): entries.append(entry)
+  elif not row['shutdown_mode']: plain.append(entry)
+ for row in c.execute("""SELECT *,COALESCE(NULLIF(scheduled_date,''),completion_date) AS day FROM extra_demands
+  WHERE COALESCE(NULLIF(scheduled_date,''),completion_date) BETWEEN ? AND ? AND TRIM(team_code)<>'' ORDER BY id""",(start,end)):
+  if mentions_shutdown(row['si'],row['anomaly_description'],'' if planned else row['reason_observation']):
+   entries.append((row['day'],row['execution_order'].strip(),row['si'],[row['team_code'].strip()],row['anomaly_description']))
+ groups=[]; index={}
+ for day,order,si,teams,description in entries:
+  si=' '.join(str(si or '').split()); keys=[]
+  if order: keys.append((day,'ordem',order))
+  if re.search(r'\d',si): keys.append((day,'si',si.upper()))
+  same=list({id(index[key]):index[key] for key in keys if key in index}.values())
+  if same: group=same[0]
+  else: group={'date':day,'orders':[],'teams':[],'si':'','description':description}; groups.append(group)
+  for other in same[1:]:
+   group['orders']+=other['orders']; group['teams']+=other['teams']; groups[:]=[item for item in groups if item is not other]
+   for key,value in list(index.items()):
+    if value is other: index[key]=group
+  if order: group['orders'].append(order)
+  group['teams']+=teams; group['si']=group['si'] or si
+  for key in keys: index[key]=group
+ for day,order,_,teams,_ in plain:
+  if (day,'ordem',order) in index: index[(day,'ordem',order)]['teams']+=teams
+ position={team:number for number,team in enumerate(PRIMARY_TEAMS)}
+ for group in groups:
+  group['orders']=list(dict.fromkeys(group['orders']))
+  group['teams']=sorted(set(group['teams']),key=lambda team:(position.get(team,999),team))
+ return groups
+
+def shutdowns_today(c,user):
+ """Aviso do dia: só para programador e supervisor, e só quando uma das equipes da conta participa."""
+ today=datetime.date.today().isoformat(); mine=set(user.get('team_codes') or [])
+ items=[group for group in shutdown_groups(c,today,today,True) if mine.intersection(group['teams'])] if user.get('profile') in ('planner','supervisor') else []
+ return {'date':today,'items':items}
+
 def planner_schedule(c,user):
  """Programação por equipe do programador: hoje e os quatro dias úteis seguintes."""
  today=datetime.date.today(); days=[today]
@@ -2030,8 +2082,9 @@ def planner_schedule(c,user):
  order={team:index for index,team in enumerate(PRIMARY_TEAMS)}
  teams=sorted(user['team_codes'],key=lambda team:(order.get(team,999),team))
  unscheduled=c.execute('SELECT COUNT(*) FROM program_services p WHERE '+PENDING_FILTERS['unassigned']+' AND p.team_code IN (SELECT value FROM json_each(?))',(codes,)).fetchone()[0]
+ outages={(team,group['date']) for group in shutdown_groups(c,days[0],days[-1],True) for team in group['teams']}
  return {'today':days[0],'days':days,'unscheduled':unscheduled,
-  'schedule':[{'team':team,'days':[{'total':counts.get((team,day),0),'off':off.get((team,day),'')} for day in days]} for team in teams]}
+  'schedule':[{'team':team,'days':[{'total':counts.get((team,day),0),'off':off.get((team,day),''),**({'shutdown':True} if (team,day) in outages else {})} for day in days]} for team in teams]}
 
 def supervisor_schedule(c,user):
  """A mesma tabela, com o programador responsável por cada equipe."""
@@ -2081,10 +2134,11 @@ def my_day(c,user):
    if row['start_date']<=value<=row['end_date']: off.setdefault(value,{})[row['team_code']]=row['type']
  unscheduled=[row['team_code'] for row in c.execute('SELECT p.team_code FROM program_services p WHERE '+PENDING_FILTERS['unassigned'])]
  order={team:index for index,team in enumerate(PRIMARY_TEAMS)}
+ next_shutdown={team for group in shutdown_groups(c,next_day,next_day,True) for team in group['teams']}
  return {'plan':supervisor_schedule(c,user) if scoped else None,'today':day,'missing_total':len(missing),'missing_siga_done':done,'missing':missing[:7],
   'teams':[{'team':team,'total':values[0],'returned':values[1]} for team,values in sorted(teams.items(),key=lambda pair:(order.get(pair[0],999),pair[0]))],
   'next_date':next_day,'next_total':sum(next_teams.values()),
-  'next_empty':[team for team in PRIMARY_TEAMS if allowed(team) and team not in next_teams and team not in off.get(next_day,{})],
+  'next_empty':[team for team in PRIMARY_TEAMS if allowed(team) and team not in next_teams and team not in next_shutdown and team not in off.get(next_day,{})],
   'unscheduled':sum(allowed(team) for team in unscheduled),
   'unavailable':[{'team':team,'type':kind} for team,kind in sorted(off.get(day,{}).items())],
   'tickets':c.execute("SELECT COUNT(*) FROM user_feedback WHERE status<>'resolved'").fetchone()[0] if user.get('role')=='admin' else None}
@@ -2426,13 +2480,14 @@ def programming_items(p):
   revisions[item['id']]=item['revision']
  return revisions
 
-def moves_conflict(c,moves,acknowledgment):
- """Avisos de várias mudanças juntas. moves: (equipe, data, ordem). Uma confirmação vale para todas as datas."""
+def moves_conflict(c,moves,acknowledgment,helpers=()):
+ """Avisos de várias mudanças juntas. moves: (equipe, data, ordem); helpers: (equipe, data) do desligamento. Uma confirmação vale para todas as datas."""
  by_date={}
  for team,date,order in moves: by_date.setdefault(date,[]).append((team,order))
+ for _,date in helpers: by_date.setdefault(date,[])
  found=[]
  for date,orders in sorted(by_date.items()):
-  conflict=scheduling_conflict(c,{team for team,_ in orders},date,None,orders)
+  conflict=scheduling_conflict(c,{team for team,_ in orders}|{team for team,day in helpers if day==date},date,None,orders)
   if not conflict: continue
   if len(by_date)>1:
    for item in conflict['conflicts']: item['description']='/'.join(reversed(date.split('-')))+': '+item['description']
@@ -3095,6 +3150,7 @@ class Handler(BaseHTTPRequestHandler):
      'status':by_status,'services':selected,
      'price_cents_by_team':cents_by_team,'excluded_values':excluded_values,'daily_goals':TEAM_DAILY_GOALS,'executed_by_team':executed_by_team,
      'ups_by_team':{team:{date:float(value) for date,value in totals.items()} for team,totals in ups_by_team.items()}})
+   elif path=='/api/shutdowns/today': send(self,200,shutdowns_today(c,self.user))
    elif path=='/api/calendar':
     start=q.get('start',[''])[0]; end=q.get('end',['']); end=end[0] if end else ''
     rows=c.execute("SELECT * FROM program_services WHERE scheduled_date<>'' AND scheduled_date>=? AND scheduled_date<=? AND team_code IN (%s) ORDER BY scheduled_date,team_code,CASE WHEN sequence_no=0 THEN 999999 ELSE sequence_no END,id" % ','.join('?'*len(CALENDAR_TEAMS)),[start,end,*CALENDAR_TEAMS]).fetchall()
@@ -3102,7 +3158,7 @@ class Handler(BaseHTTPRequestHandler):
     services=[out(c,row) for row in rows]
     for service in services:
      service['service_price']=price_for(prices,(service['lookup'] or {}).get('descricao'))
-    send(self,200,{'services':services,'teams':CALENDAR_TEAMS,'daily_goals':TEAM_DAILY_GOALS,'goal_workdays':TEAM_GOAL_WORKDAYS})
+    send(self,200,{'services':services,'teams':CALENDAR_TEAMS,'shutdowns':shutdown_groups(c,start,end),'daily_goals':TEAM_DAILY_GOALS,'goal_workdays':TEAM_GOAL_WORKDAYS})
    elif path=='/api/elisandro/changes':
     try:
      start,end=siprog_week(q.get('start',[None])[0],q.get('end',[None])[0])
@@ -3418,7 +3474,7 @@ class Handler(BaseHTTPRequestHandler):
     if not isinstance(ids,list) or not ids or any(type(value) is not int or not 0<value<2**63 for value in ids):
      return send(self,400,{'error':'Seleção de programações inválida.'})
     with database() as c:
-     rows=c.execute('''SELECT p.id,p.execution_order,p.scheduled_date,p.revision,p.team_code,p.authorization
+     rows=c.execute('''SELECT p.id,p.execution_order,p.scheduled_date,p.revision,p.team_code,p.authorization,p.shutdown_mode,p.support_teams
       FROM json_each(?) selected JOIN program_services p ON p.id=selected.value ORDER BY selected.key''',(json.dumps(ids),)).fetchall()
     if len(rows)!=len(ids): return send(self,409,{'error':'A seleção mudou. Atualize a lista e tente novamente.'})
     return send(self,200,{'services':[dict(row) for row in rows]},compress=True)
@@ -3959,7 +4015,9 @@ class Handler(BaseHTTPRequestHandler):
     revisions=programming_items(p)
     # Só os campos enviados mudam; data e equipe não podem ficar vazias por aqui (para isso existe a desprogramação).
     changes={field:p[field].strip() if isinstance(p[field],str) else None for field in ('scheduled_date','team_code','authorization') if field in p}
-    if not changes: raise InvalidRequest('Informe a data, a equipe ou a SI.')
+    mode=shutdown_mode(p['shutdown_mode']) if 'shutdown_mode' in p else None; chosen=p.get('support_teams')
+    if not changes and mode is None and chosen is None: raise InvalidRequest('Informe a data, a equipe, a SI ou o desligamento.')
+    if chosen is not None and (not isinstance(chosen,list) or any(not isinstance(code,str) for code in chosen)): raise InvalidRequest('Selecione equipes de apoio válidas.')
     if None in changes.values() or len(changes.get('authorization',''))>500: raise InvalidRequest('Confira os campos informados.')
     if 'scheduled_date' in changes and not plausible_schedule_date(changes['scheduled_date']): raise InvalidRequest('Informe uma data de programação válida.')
     with database() as c:
@@ -3973,7 +4031,10 @@ class Handler(BaseHTTPRequestHandler):
       if not row or row['revision']!=revision:
        return send(self,409,{'code':'program_version_conflict','error':'Uma ordem da seleção mudou. Atualize o cadastro e revise antes de salvar.'})
       if not self._teams_allowed(row['team_code'],changes.get('team_code',row['team_code'])): return
-      diff={field:value for field,value in changes.items() if value!=(row[field] or '')}
+      row_mode=row['shutdown_mode'] if mode is None else mode; row_team=changes.get('team_code',row['team_code'])
+      codes=team_list(row['support_teams']) if chosen is None else chosen
+      support=bulk_support_teams(c,{'shutdown_mode':row_mode,'support_teams':[code for code in codes if code!=row_team]},row_team) if row_mode=='with_shutdown' else ''
+      diff={field:value for field,value in {**changes,'shutdown_mode':row_mode,'support_teams':support}.items() if value!=(row[field] or '')}
       if diff: changed.append((row,diff))
      moved=[(row,diff) for row,diff in changed if 'scheduled_date' in diff or 'team_code' in diff]
      returns,_=current_program_state_maps(c,[row['execution_order'] for row,_ in moved])
@@ -3981,7 +4042,8 @@ class Handler(BaseHTTPRequestHandler):
      if blocked:
       suffix=f' e mais {len(blocked)-8}' if len(blocked)>8 else ''
       return send(self,409,{'error':f"Ordens já executadas não mudam de data nem de equipe: {', '.join(blocked[:8])}{suffix}. Nada foi gravado."})
-     conflict=moves_conflict(c,[(diff.get('team_code',row['team_code']),diff.get('scheduled_date',row['scheduled_date']),row['execution_order']) for row,diff in moved if diff.get('scheduled_date',row['scheduled_date'])],p.get('unavailability_ack'))
+     conflict=moves_conflict(c,[(diff.get('team_code',row['team_code']),diff.get('scheduled_date',row['scheduled_date']),row['execution_order']) for row,diff in moved if diff.get('scheduled_date',row['scheduled_date'])],p.get('unavailability_ack'),
+      [(code,diff.get('scheduled_date',row['scheduled_date'])) for row,diff in changed if diff.get('scheduled_date',row['scheduled_date']) and {'scheduled_date','team_code','support_teams'}&diff.keys() for code in team_list(diff.get('support_teams',row['support_teams']))])
      if conflict: return send(self,409,conflict)
      now=datetime.datetime.now().isoformat(timespec='seconds'); batch=uuid.uuid4().hex
      for row,diff in changed:
@@ -3989,7 +4051,8 @@ class Handler(BaseHTTPRequestHandler):
       if 'team_code' in diff or 'scheduled_date' in diff:
        sequence=c.execute('SELECT COALESCE(MAX(sequence_no),0)+1 FROM program_services WHERE team_code=? AND scheduled_date=? AND id<>?',(team,date,row['id'])).fetchone()[0]
        add_history(c,row['id'],team,date,row['status'],row['reason'],actor,'Alteração de planejamento')
-      c.execute('UPDATE program_services SET team_code=?,scheduled_date=?,authorization=?,sequence_no=?,updated_at=? WHERE id=?',(team,date,diff.get('authorization',row['authorization']),sequence,now,row['id']))
+      elif 'shutdown_mode' in diff or 'support_teams' in diff: add_history(c,row['id'],team,date,row['status'],row['reason'],actor,'Alteração do desligamento')
+      c.execute('UPDATE program_services SET team_code=?,scheduled_date=?,authorization=?,sequence_no=?,shutdown_mode=?,support_teams=?,updated_at=? WHERE id=?',(team,date,diff.get('authorization',row['authorization']),sequence,diff.get('shutdown_mode',row['shutdown_mode']),diff.get('support_teams',row['support_teams']),now,row['id']))
       record_bulk_change(c,batch,'Edição de serviços',actor,now,row,diff)
      for order in dict.fromkeys(row['execution_order'] for row,_ in moved): refresh_current_return(c,order)
     return send(self,200,{'ok':True,'updated':len(changed)})
@@ -4082,7 +4145,8 @@ class Handler(BaseHTTPRequestHandler):
      try:
       c.execute('BEGIN IMMEDIATE')
       actor=require_operator(c)
-      conflict=scheduling_conflict(c,team,date,p.get('unavailability_ack'),[(team,order_text(item.get('execution_order',''))) for item in items])
+      helpers={code for item in items if isinstance(item,dict) for code in team_list(bulk_support_teams(c,item,team))}
+      conflict=scheduling_conflict(c,{team,*helpers},date,p.get('unavailability_ack'),[(team,order_text(item.get('execution_order',''))) for item in items])
       if conflict: return send(self,409,conflict)
       for idx,item in enumerate(items,1):
        if self.user.get('profile')=='planner' or self.user.get('profile')=='supervisor' and 'returns' not in self.user['write_modules']: item={**item,'status':'','reason':'','observation':''}
@@ -4120,10 +4184,11 @@ class Handler(BaseHTTPRequestHandler):
       if not self._teams_allowed(team): return
       refusal=return_refusal(c,self.user,0,date,normalize_return_status(str(p.get('status',''))),str(p.get('reason','')))
       if refusal: return send(self,409,{'error':f'A ordem {os} {refusal}'})
-      conflict=scheduling_conflict(c,team,date,p.get('unavailability_ack'),[(team,os)])
+      support=bulk_support_teams(c,p,team)
+      conflict=scheduling_conflict(c,{team,*team_list(support)},date,p.get('unavailability_ack'),[(team,os)])
       if conflict: return send(self,409,conflict)
       next_seq=c.execute('SELECT COALESCE(MAX(sequence_no),0)+1 AS n FROM program_services WHERE team_code=? AND scheduled_date=?',(team,date)).fetchone()['n']
-      cur=c.execute('INSERT INTO program_services(execution_order,origin,team_code,scheduled_date,authorization,status,reason,observation,created_at,updated_at,sequence_no,shutdown_mode) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',(os,'PLANO DE MANUTENÇÃO',team,date,str(p.get('authorization','')),str(p.get('status','')),str(p.get('reason','')),str(p.get('observation','')),now,now,next_seq,shutdown_mode(p.get('shutdown_mode',''))))
+      cur=c.execute('INSERT INTO program_services(execution_order,origin,team_code,scheduled_date,authorization,status,reason,observation,created_at,updated_at,sequence_no,shutdown_mode,support_teams) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)',(os,'PLANO DE MANUTENÇÃO',team,date,str(p.get('authorization','')),str(p.get('status','')),str(p.get('reason','')),str(p.get('observation','')),now,now,next_seq,shutdown_mode(p.get('shutdown_mode','')),support))
      except sqlite3.IntegrityError: return send(self,409,{'error':'Esta Ordem de Serviço já está cadastrada. Edite o cadastro existente para reprogramar.'})
      sid=cur.lastrowid
      if p.get('scheduled_date') and p.get('team_code'): add_history(c,sid,p['team_code'],p['scheduled_date'],p.get('status',''),p.get('reason',''),actor,'Cadastro')
@@ -4212,16 +4277,20 @@ class Handler(BaseHTTPRequestHandler):
     status,reason=(str(p.get(field,old[field])) for field in ('status','reason'))
     refusal=return_refusal(c,self.user,sid,date,normalize_return_status(status),reason) if status!=old['status'] else ''
     if refusal: return send(self,409,{'error':f"A ordem {old['execution_order']} {refusal}"})
-    sequence_no=old['sequence_no']
-    if team!=old['team_code'] or date!=old['scheduled_date']:
-     conflict=scheduling_conflict(c,team,date,p.get('unavailability_ack'),[(team,old['execution_order'])])
+    sequence_no=old['sequence_no']; moved=team!=old['team_code'] or date!=old['scheduled_date']
+    mode=shutdown_mode(p.get('shutdown_mode',old['shutdown_mode']))
+    support=bulk_support_teams(c,{**p,'shutdown_mode':mode},team) if 'support_teams' in p else ', '.join(code for code in team_list(old['support_teams']) if code!=team) if mode=='with_shutdown' else ''
+    if moved or support!=old['support_teams']:
+     conflict=scheduling_conflict(c,{team,*team_list(support)},date,p.get('unavailability_ack'),[(team,old['execution_order'])] if moved else None)
      if conflict: return send(self,409,conflict)
+    if moved:
      sequence_no=c.execute('SELECT COALESCE(MAX(sequence_no),0)+1 AS n FROM program_services WHERE team_code=? AND scheduled_date=? AND id<>?',(team,date,sid)).fetchone()['n']
-    c.execute('UPDATE program_services SET team_code=?,scheduled_date=?,sequence_no=?,authorization=?,status=?,reason=?,observation=?,updated_at=?,shutdown_mode=? WHERE id=?',(team,date,sequence_no,str(p.get('authorization',old['authorization'])),str(p.get('status',old['status'])),str(p.get('reason',old['reason'])),str(p.get('observation',old['observation'])),now,shutdown_mode(p.get('shutdown_mode',old['shutdown_mode'])),sid))
+    c.execute('UPDATE program_services SET team_code=?,scheduled_date=?,sequence_no=?,authorization=?,status=?,reason=?,observation=?,updated_at=?,shutdown_mode=?,support_teams=? WHERE id=?',(team,date,sequence_no,str(p.get('authorization',old['authorization'])),str(p.get('status',old['status'])),str(p.get('reason',old['reason'])),str(p.get('observation',old['observation'])),now,mode,support,sid))
     new_status=str(p.get('status',old['status'])); new_reason=str(p.get('reason',old['reason']))
     if date!=old['scheduled_date'] or team!=old['team_code'] or new_status!=old['status'] or new_reason!=old['reason']:
      change_type='Alteração de planejamento' if date!=old['scheduled_date'] or team!=old['team_code'] else 'Atualização de status/motivo'
      add_history(c,sid,team,date,new_status,new_reason,actor,change_type)
+    elif mode!=old['shutdown_mode'] or support!=old['support_teams']: add_history(c,sid,team,date,new_status,new_reason,actor,'Alteração do desligamento')
     refresh_current_return(c,old['execution_order'])
     result=out(c,c.execute('SELECT * FROM program_services WHERE id=?',(sid,)).fetchone())
    return send(self,200,result)
