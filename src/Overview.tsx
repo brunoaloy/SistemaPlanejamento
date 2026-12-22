@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useState } from 'react';
-import { ArrowRight, CalendarDays, CheckCircle2, ChevronLeft, ChevronRight, Clock3, ListChecks, Coins, AlertTriangle, ChevronRight as RightArrow } from 'lucide-react';
+import { ArrowRight, ChevronLeft, ChevronRight } from 'lucide-react';
 import './overview.css';
 
 type DaySummary = { date: string; count: number };
@@ -190,57 +190,64 @@ export default function Overview({ onOpenCalendar, onOpenPending, onOpenReports 
     };
   });
   const produced = Object.values(data.executed_by_team || {}).reduce((sum, team) => sum + Object.values(team).reduce((total, day) => total + day.cents, 0), 0);
+  const completion = data.scheduled ? data.executed / data.scheduled * 100 : 0;
+  const percentFormat = (value:number) => value.toLocaleString('pt-BR',{maximumFractionDigits:1}) + '%';
   const metrics = [
-    { label: 'Programadas', value: number.format(data.scheduled), detail: 'Na semana selecionada', icon: CalendarDays, tone: 'blue', action: () => onOpenCalendar(selectedDay) },
-    { label: 'Executadas', value: number.format(data.executed), detail: `${number.format(data.day_count)} programadas no dia`, icon: CheckCircle2, tone: 'success', action: () => onOpenReports(selectedDay) },
-    { label: 'Sem retorno', value: number.format(data.status['Sem retorno'] ?? 0), detail: `${number.format(data.overdue)} em atraso`, icon: Clock3, tone: 'warning', action: onOpenPending },
-    { label: 'Valor produzido', value: brl.format(produced / 100), detail: 'Serviços com retorno Executado', icon: Coins, tone: 'blue', action: () => onOpenReports(selectedDay) },
+    { label: 'Serviços programados', value: number.format(data.scheduled), detail: 'Ver programação', tone: 'neutral', action: () => onOpenCalendar(selectedDay) },
+    { label: 'Serviços executados', value: number.format(data.executed), detail: `${percentFormat(completion)} do programado`, tone: 'success', action: () => onOpenReports(selectedDay) },
+    { label: 'Aguardando retorno', value: number.format(data.status['Sem retorno'] ?? 0), detail: data.overdue === 0 ? 'Nenhum em atraso' : `${number.format(data.overdue)} em atraso`, tone: data.overdue > 0 ? 'warning' : 'neutral', action: onOpenPending },
+    { label: 'Valor produzido', value: brl.format(produced / 100), detail: 'Ver relatório da semana', tone: 'neutral', action: () => onOpenReports(selectedDay) },
   ];
-  const dailyMaximum = Math.max(1, ...dailyProgress.map(day => Math.max(day.count, day.executed)));
+  const maxCount = Math.max(1, ...dailyProgress.map(day => Math.max(day.count, day.executed)));
+  const tickStep = Math.max(1, Math.ceil(maxCount / 4));
+  const dailyMaximum = tickStep * 4;
+  const ticks = Array.from({length:5},(_,index)=>tickStep*(4-index));
   const first = data.days[0].date;
   const last = data.days[data.days.length - 1].date;
   const pending = [
-    { label: 'Ordens em atraso sem retorno', count: data.overdue, tone: 'danger' },
-    { label: 'Serviços não executados', count: data.status['Não executado'] ?? 0, tone: 'warning' },
-    { label: 'Serviços a reprogramar', count: data.status['Reprogramar'] ?? 0, tone: 'warning' },
-    { label: 'Sem retorno no prazo', count: Math.max(0, (data.status['Sem retorno'] ?? 0) - data.overdue), tone: 'neutral' },
+    { label: 'Atrasados, sem retorno', count: data.overdue, tone: 'danger' },
+    { label: 'Não executados', count: data.status['Não executado'] ?? 0, tone: 'warning' },
+    { label: 'Precisam ser reprogramados', count: data.status['Reprogramar'] ?? 0, tone: 'warning' },
+    { label: 'Aguardando retorno no prazo', count: Math.max(0, (data.status['Sem retorno'] ?? 0) - data.overdue), tone: 'neutral' },
+    ...(data.status['Outro'] ? [{label:'Outros retornos',count:data.status['Outro'],tone:'neutral'}] : []),
   ];
   const attention = teamProgress.filter(team => team.scheduled > 0 && team.goal && team.cents < team.goal)
     .sort((a,b) => a.cents / a.goal! - b.cents / b.goal!);
-  const percentFormat = (value:number) => value.toLocaleString('pt-BR',{maximumFractionDigits:1}) + '%';
 
   return <div className="overview">
     {error && <div className="notice" role="status">{error}<button type="button" onClick={() => setRetry(value => value + 1)}>Tentar novamente</button></div>}
-    <div className="overview-period-bar"><span>Semana de <b>{fullDay.format(dateOf(first))}</b> a <b>{fullDay.format(dateOf(last))}</b></span><div className="overview-week-controls"><button type="button" aria-label="Semana anterior" onClick={() => shiftWeek(-1)}><ChevronLeft size={17}/></button><button type="button" onClick={() => setSelectedDay(data.today)}>Hoje</button><button type="button" aria-label="Próxima semana" onClick={() => shiftWeek(1)}><ChevronRight size={17}/></button></div></div>
-    <section className="overview-metrics" aria-label="Indicadores da programação">
-      {metrics.map(({label,value,detail,icon:Icon,tone,action}) => <button type="button" className="overview-card overview-metric overview-kpi" data-tone={tone} key={label} onClick={action}>
-        <span className="overview-icon" data-tone={tone}><Icon size={20} aria-hidden="true"/></span><div><h2>{label}</h2><strong>{value}</strong><small>{detail}</small></div><RightArrow className="overview-kpi-arrow" size={16}/>
+    <div className="overview-period-bar"><span>Semana de <b>{shortDay.format(dateOf(first))} a {fullDay.format(dateOf(last))}</b></span><div className="overview-week-controls"><button type="button" aria-label="Semana anterior" onClick={() => shiftWeek(-1)}><ChevronLeft size={17}/></button><button type="button" onClick={() => setSelectedDay(data.today)}>Hoje</button><button type="button" aria-label="Próxima semana" onClick={() => shiftWeek(1)}><ChevronRight size={17}/></button></div></div>
+    <section className="overview-metrics overview-summary" aria-label="Resumo da semana">
+      {metrics.map(({label,value,detail,tone,action}) => <button type="button" className="overview-card overview-metric overview-kpi" data-tone={tone} key={label} onClick={action}>
+        <div><h2>{label}</h2><strong>{value}</strong><small>{detail}</small></div><ArrowRight className="overview-kpi-arrow" size={15} aria-hidden="true"/>
       </button>)}
     </section>
     <div className="overview-dashboard">
       <section className="overview-card overview-production">
-        <div className="overview-section-head"><h2>Produção da semana</h2><div className="overview-chart-legend"><span><i/>Programadas</span><span><i/>Executadas</span></div></div>
-        <div className="overview-comparison" aria-label="Serviços programados e executados por dia">
+        <div className="overview-section-head"><h2>Programação e execução</h2><div className="overview-chart-legend"><span><i/>Programadas</span><span><i/>Executadas</span></div></div>
+        <div className="overview-chart"><div className="overview-chart-axis" aria-hidden="true">{ticks.map(tick=><span key={tick}>{number.format(tick)}</span>)}</div><div className="overview-comparison" aria-label="Serviços programados e executados por dia">
           {dailyProgress.map(day => <button type="button" key={day.date} aria-pressed={day.date===selectedDay} onClick={()=>setSelectedDay(day.date)} title={`${longDay.format(dateOf(day.date))}: ${day.count} programadas, ${day.executed} executadas`}>
-            <div className="overview-bar-pair"><div className="overview-bar-slot"><i style={{height:`${day.count/dailyMaximum*100}%`}}/><b>{number.format(day.count)}</b></div><div className="overview-bar-slot executed"><i style={{height:`${day.executed/dailyMaximum*100}%`}}/><b>{number.format(day.executed)}</b></div></div><small>{weekday.format(dateOf(day.date))}<br/>{shortDay.format(dateOf(day.date))}</small>
+            <div className="overview-bar-pair"><div className="overview-bar-slot"><i style={{height:`${day.count/dailyMaximum*100}%`}}/><b style={{bottom:`calc(${day.count/dailyMaximum*100}% + 3px)`}}>{day.count>0?number.format(day.count):''}</b></div><div className="overview-bar-slot executed"><i style={{height:`${day.executed/dailyMaximum*100}%`}}/><b style={{bottom:`calc(${day.executed/dailyMaximum*100}% + 3px)`}}>{day.executed>0?number.format(day.executed):''}</b></div></div><small>{weekday.format(dateOf(day.date))}<br/>{shortDay.format(dateOf(day.date))}</small>
           </button>)}
-        </div>
+        </div></div>
+        <div className="overview-chart-footer"><span>{longDay.format(dateOf(selectedDay))} · <b>{number.format(data.day_count)}</b> {data.day_count===1?'serviço':'serviços'}</span><button type="button" className="overview-link" onClick={()=>onOpenCalendar(selectedDay)}>Abrir calendário <ArrowRight size={15}/></button></div>
       </section>
-      <section className="overview-card overview-pending"><div className="overview-section-head"><h2><Clock3 size={17}/> Pendências</h2><button type="button" className="overview-link" onClick={onOpenPending}>Ver todas <ArrowRight size={14}/></button></div>
-        <ul>{pending.map(item=><li key={item.label}><span className="overview-pending-dot" data-tone={item.tone}/><span>{item.label}</span><strong>{number.format(item.count)}</strong></li>)}</ul>
-        <div className="overview-pending-foot"><span>Executadas na semana</span><strong>{percentFormat(data.scheduled ? data.executed/data.scheduled*100 : 0)}</strong></div>
-      </section>
-      <section className="overview-card overview-week"><div className="overview-section-head"><h2><CalendarDays size={18}/> Navegação da semana</h2></div><div className="overview-days">{dailyProgress.map(day=><button type="button" key={day.date} aria-pressed={day.date===selectedDay} onClick={()=>setSelectedDay(day.date)}><span>{weekday.format(dateOf(day.date))}</span><strong>{shortDay.format(dateOf(day.date))}</strong><small>{number.format(day.count)} serv.</small></button>)}</div><button type="button" className="overview-link" onClick={()=>onOpenCalendar(selectedDay)}>Abrir Calendário <ArrowRight size={15}/></button></section>
       <section className="overview-card overview-performance"><div className="overview-section-head"><h2>Desempenho por equipe</h2><div className="calendar-view-switch" aria-label="Período do desempenho"><button type="button" aria-pressed={teamPeriod==='week'} onClick={()=>setTeamPeriod('week')}>Semana</button><button type="button" aria-pressed={teamPeriod==='day'} onClick={()=>setTeamPeriod('day')}>Dia</button></div></div>
-        <p className="overview-period">{teamPeriod==='day'?longDay.format(dateOf(selectedDay)):'Meta acumulada nos dias com programação da equipe.'}</p>
+        <p className="overview-period">{teamPeriod==='day'?longDay.format(dateOf(selectedDay)):'Meta calculada nos dias em que a equipe tem serviços programados.'}</p>
         <div className="tablewrap overview-performance-table" tabIndex={0}><table><thead><tr><th>Equipe</th><th>Programadas</th><th>Executadas</th><th>UPS exec.</th><th>Valor produzido</th><th>Meta</th></tr></thead><tbody>{teamProgress.map(team=>{const percent=team.goal?team.cents/team.goal*100:undefined;return <tr key={team.team}><th scope="row">{team.team}</th><td>{number.format(team.scheduled)}</td><td>{number.format(team.executed)}</td><td>{team.ups===undefined?'—':upsNumber.format(team.ups)}</td><td>{brl.format(team.cents/100)}{team.excluded>0?'*':''}</td><td>{percent===undefined?'—':<div className="overview-meta" title={`Meta ${brl.format(team.goal!/100)}`}><strong data-achieved={percent>=100}>{percentFormat(percent)}</strong><span className="team-performance-track"><i data-achieved={percent>=100} style={{width:Math.min(percent,100)+'%'}}/></span></div>}</td></tr>})}</tbody><tfoot><tr><th>Total</th><td>{number.format(teamProgress.reduce((sum,t)=>sum+t.scheduled,0))}</td><td>{number.format(teamProgress.reduce((sum,t)=>sum+t.executed,0))}</td><td>{teamProgress.every(t=>t.ups!==undefined)?upsNumber.format(teamProgress.reduce((sum,t)=>sum+(t.ups??0),0)):'—'}</td><td>{brl.format(teamProgress.reduce((sum,t)=>sum+t.cents,0)/100)}</td><td>—</td></tr></tfoot></table></div>
         {teamProgress.some(t=>t.excluded>0)&&<small className="overview-period">* Serviços executados sem valor ou metragem ficam fora da soma.</small>}
       </section>
-      <section className="overview-card overview-attention"><div className="overview-section-head"><h2><AlertTriangle size={17}/> Equipes abaixo da meta</h2></div>{attention.length?<ul>{attention.slice(0,5).map(team=><li key={team.team}><span>{team.team}</span><strong>{percentFormat(team.cents/team.goal!*100)}</strong></li>)}</ul>:<p className="overview-period">Nenhuma equipe abaixo da meta no período.</p>}<button type="button" className="overview-link" onClick={()=>onOpenReports(selectedDay)}>Ver relatórios <ArrowRight size={15}/></button></section>
-      <section className="overview-card overview-services"><div className="overview-section-head"><h2><ListChecks size={17}/> Serviços do dia</h2></div><p className="overview-period">{longDay.format(dateOf(selectedDay))}</p>{data.services.length?<ul>{data.services.map(service=><li key={service.id}><div><strong>{service.order}</strong><small>{service.team}</small></div><span className="overview-status" data-tone={statusTone[service.status]}>{service.status}</span></li>)}</ul>:<p className="overview-period">Nenhum serviço programado para este dia.</p>}{data.day_count>data.services.length&&<p className="overview-period">{number.format(data.services.length)} de {number.format(data.day_count)} serviços</p>}</section>
+      <aside className="overview-rail" aria-label="Acompanhamento da operação">
+      <section className="overview-card overview-pending"><div className="overview-section-head"><h2>Pendências</h2><button type="button" className="overview-link" onClick={onOpenPending}>Ver todas <ArrowRight size={14}/></button></div>
+        <ul>{pending.map(item=><li key={item.label}><span className="overview-pending-dot" data-tone={item.tone}/><span>{item.label}</span><strong>{number.format(item.count)}</strong></li>)}</ul>
+        <div className="overview-pending-foot"><span>Execução da semana</span><strong>{percentFormat(completion)}</strong></div>
+      </section>
+      <section className="overview-card overview-attention"><div className="overview-section-head"><h2>Equipes abaixo da meta</h2></div>{attention.length?<ul>{attention.slice(0,5).map(team=><li key={team.team}><span>{team.team}</span><strong>{percentFormat(team.cents/team.goal!*100)}</strong></li>)}</ul>:<p className="overview-period">{teamProgress.some(team=>team.scheduled>0&&team.goal)?'Nenhuma equipe abaixo da meta.':'Sem equipes com meta e programação no período.'}</p>}<button type="button" className="overview-link" onClick={()=>onOpenReports(selectedDay)}>Ver relatórios <ArrowRight size={15}/></button></section>
+      <section className="overview-card overview-services"><div className="overview-section-head"><h2>Serviços do dia</h2></div><p className="overview-period">{longDay.format(dateOf(selectedDay))}</p>{data.services.length?<ul>{data.services.map(service=><li key={service.id}><div><strong>{service.order}</strong><small>{service.team}</small></div><span className="overview-status" data-tone={statusTone[service.status]}>{service.status}</span></li>)}</ul>:<p className="overview-period">Nenhum serviço programado para este dia.</p>}{data.day_count>data.services.length&&<p className="overview-period">{number.format(data.services.length)} de {number.format(data.day_count)} serviços</p>}</section>
+      </aside>
     </div>
     {data.ups_by_team && <section className="overview-card overview-ups">
-      <div className="overview-section-head"><h2><CalendarDays size={18} aria-hidden="true"/> UPS e valor por equipe</h2></div>
+      <div className="overview-section-head"><h2>UPS e valores por dia</h2></div>
       <p className="overview-period">{fullDay.format(dateOf(first))} a {fullDay.format(dateOf(last))}</p>
       <p className="overview-period">Valor de referência por programação. Preços por metro e serviços sem correspondência ficam fora da soma{data.excluded_values!==undefined?` (${number.format(data.excluded_values)} na semana)`:''}.</p>
       <TeamValuesTable data={data} selectedDay={selectedDay}/>

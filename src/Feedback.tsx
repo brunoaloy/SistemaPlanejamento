@@ -56,7 +56,7 @@ export function FeedbackButton({module}: {module:string}) {
   }
 
   return <>
-    <button type="button" className="primary feedback-trigger" onClick={()=>{
+    <button type="button" className="feedback-trigger" onClick={()=>{
       setSent(false);
       dialog.current?.showModal();
     }}><MessageSquarePlus size={16} aria-hidden="true"/> Relatar problema ou melhoria</button>
