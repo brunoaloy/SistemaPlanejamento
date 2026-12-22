@@ -2343,7 +2343,45 @@ def plausible_schedule_date(value):
  except (TypeError,ValueError): return False
  return day.isoformat()==value and 2020<=day.year<=datetime.date.today().year+2
 
-def scheduling_conflict(c,team,date,acknowledgment):
+# Rotina real: equipes T também recebem ordens PO, então essa combinação não gera aviso.
+ROUTINE_EXCEPTIONS={('PO','T')}
+DAY_LOAD_WARNING=30
+
+def schedule_warnings(c,orders,date):
+ """Situações permitidas, mas incomuns: a tela pede confirmação antes de gravar. orders: pares (equipe, ordem)."""
+ day=datetime.date.fromisoformat(date); found=[]; by_team={}
+ warn=lambda team,kind,text: found.append({'id':0,'team_code':team,'type':kind,'description':text,'observation':''})
+ if day<datetime.date.today(): warn('','Data que já passou','/'.join(reversed(date.split('-'))))
+ if day.weekday()==6: warn('','Domingo','/'.join(reversed(date.split('-'))))
+ for team,order in orders:
+  if team: by_team.setdefault(team,[]).append(order)
+ sources=latest_service_payloads(c,(order for _,order in orders))
+ for team,items in sorted(by_team.items()):
+  total=day_planning_load(c,team,date)+len(items)
+  if total>DAY_LOAD_WARNING: warn(team,'Dia muito cheio',f'{total} ordens no dia')
+  letter=re.fullmatch(r'RS-OSO-([A-Z])\d+M',team)
+  if not letter: continue
+  other={}
+  for order in items:
+   kind=str((sources.get(order) or {}).get('EQUIPE PEP') or '').strip().upper()
+   if kind in SERVICE_TYPE_TEAMS and not team_accepts_service(team,kind) and (kind,letter[1]) not in ROUTINE_EXCEPTIONS: other.setdefault(kind,[]).append(order)
+  for kind,wrong in sorted(other.items()):
+   warn(team,f'Ordem do tipo {kind} em equipe {letter[1]}',', '.join(wrong[:5])+(f' e mais {len(wrong)-5}' if len(wrong)>5 else ''))
+ return found
+
+def return_refusal(c,user,program_id,date,status,reason):
+ """Por que o retorno não pode ser gravado, ou '' quando pode."""
+ if finance_locked(c,user,'program',program_id): return 'está fechada no Financeiro. Só um administrador pode mudar o retorno.'
+ if status=='Executado' and plausible_schedule_date(date) and date>datetime.date.today().isoformat():
+  return 'está programada para '+'/'.join(reversed(date.split('-')))+'. Se já foi executada, mude a data da programação antes de lançar o retorno.'
+ if status=='Não executado' and not reason.strip(): return 'não foi executada: informe o motivo.'
+ return ''
+
+def finance_locked(c,user,kind,source_id):
+ if user.get('role')=='admin' or not c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='finance_closings'").fetchone(): return False
+ return bool(c.execute("SELECT 1 FROM finance_closings WHERE kind=? AND source_id=? AND reopened_at=''",(kind,source_id)).fetchone())
+
+def scheduling_conflict(c,team,date,acknowledgment,orders=None):
  if date and not plausible_schedule_date(date): raise InvalidRequest('Data de programação inválida. Confira o dia, o mês e o ano.')
  teams=[team] if isinstance(team,str) else sorted(set(team))
  if not teams or not date:
@@ -2354,12 +2392,14 @@ def scheduling_conflict(c,team,date,acknowledgment):
    WHERE team_code=? AND start_date<=? AND end_date>=? AND type<>'Sobreaviso'
    ORDER BY id""",(code,date,date)).fetchall()
   conflicts.extend(dict(row) for row in rows)
+ unavailable=len(conflicts)
+ if orders: conflicts.extend(schedule_warnings(c,orders,date))
  if not conflicts:
   return None
  token=hashlib.sha256(json.dumps([teams,date,conflicts]).encode()).hexdigest()
  if acknowledgment==token:
   return None
- message='Há indisponibilidades na data escolhida.' if len(teams)>1 else 'A equipe tem indisponibilidade na data escolhida.'
+ message='Confira antes de programar:' if not unavailable else 'Há indisponibilidades na data escolhida.' if len(teams)>1 else 'A equipe tem indisponibilidade na data escolhida.'
  return {'code':'schedule_unavailability','error':message,'conflicts':conflicts,'acknowledgment':token}
 
 def programming_batch(p):
@@ -3626,6 +3666,9 @@ class Handler(BaseHTTPRequestHandler):
        c.rollback()
        return
       changes={field:value for field,value in changes.items() if value!=old[field]}
+      if 'status' in changes and finance_locked(c,self.user,'extra',item_id):
+       c.rollback()
+       return send(self,409,{'error':'Uma das demandas está fechada no Financeiro. Só um administrador pode mudar o status.'})
       if not changes:
        continue
       assignments=','.join(key+'=?' for key in changes)
@@ -3642,6 +3685,7 @@ class Handler(BaseHTTPRequestHandler):
     validate_extra_schedule(data['scheduled_date'])
     allowed_status={'Executado','Pendente','Reprogramada','N/A'}
     if data['status'] not in allowed_status: data['status']='Pendente'
+    if not data['anomaly_description']: raise InvalidRequest('Descreva a anomalia da demanda extra.')
     with database() as c:
      actor=require_operator(c); now=datetime.datetime.now().isoformat(timespec='seconds')
      if self.user.get('profile') in ('planner','supervisor') and self.command=='PUT':
@@ -3679,6 +3723,16 @@ class Handler(BaseHTTPRequestHandler):
      known={r['code'] for r in c.execute('SELECT code FROM teams WHERE active=1').fetchall()}
      invalid=[t for t in teams if t not in known]
      if invalid: return send(self,400,{'error':'Equipe(s) inválida(s): '+', '.join(invalid)})
+     marks=json.dumps(teams)
+     repeated=[r[0] for r in c.execute('SELECT DISTINCT team_code FROM unavailabilities WHERE start_date=? AND end_date=? AND type=? AND team_code IN (SELECT value FROM json_each(?)) ORDER BY team_code',(start,end,kind,marks))]
+     if repeated: return send(self,409,{'error':f"{kind} já lançada nesse período para: {', '.join(repeated)}."})
+     planned=[] if kind=='Sobreaviso' else [dict(r) for r in c.execute('''SELECT 0 AS id,team_code,scheduled_date,GROUP_CONCAT(execution_order,', ') AS orders,COUNT(*) AS total FROM program_services
+      WHERE scheduled_date BETWEEN ? AND ? AND TRIM(COALESCE(status,''))='' AND team_code IN (SELECT value FROM json_each(?)) GROUP BY team_code,scheduled_date ORDER BY scheduled_date,team_code''',(start,end,marks))]
+     if planned:
+      token=hashlib.sha256(json.dumps([start,end,kind,planned]).encode()).hexdigest()
+      if p.get('unavailability_ack')!=token:
+       return send(self,409,{'code':'schedule_unavailability','error':'Já existem ordens programadas nesse período:','question':'Deseja lançar mesmo assim? As ordens continuam programadas.','acknowledgment':token,
+        'conflicts':[{'team_code':r['team_code'],'type':'/'.join(reversed(r['scheduled_date'].split('-'))),'description':f"{r['total']} {'ordem' if r['total']==1 else 'ordens'}",'observation':r['orders'] if r['total']<=5 else ', '.join(r['orders'].split(', ')[:5])+'…'} for r in planned[:15]]})
      for team in teams:
       c.execute('INSERT INTO unavailabilities(group_id,start_date,end_date,team_code,type,description,observation,created_by,created_at) VALUES(?,?,?,?,?,?,?,?,?)',(group_id,start,end,team,kind,description,observation,actor,now))
     return send(self,201,{'ok':True,'group_id':group_id,'teams':teams,'created_by':actor})
@@ -3773,6 +3827,8 @@ class Handler(BaseHTTPRequestHandler):
      ps=c.execute('SELECT * FROM program_services WHERE id=? AND execution_order=?',(program_id,os)).fetchone()
      if not ps: return send(self,404,{'error':'Agendamento não encontrado. Atualize a tela e tente novamente.'})
      if not self._teams_allowed(ps['team_code']): return
+     refusal=return_refusal(c,self.user,program_id,ps['scheduled_date'],status,reason)
+     if refusal: return send(self,409,{'error':f'A ordem {os} {refusal}'})
      now=datetime.datetime.now().isoformat(timespec='seconds')
      cur=c.execute('INSERT INTO service_return_history(execution_order,status,reason,observation,changed_by,changed_at,team_code,scheduled_date,program_service_id) VALUES(?,?,?,?,?,?,?,?,?)',(os,status,reason,observation,actor,now,ps['team_code'],ps['scheduled_date'],program_id))
      history_id=cur.lastrowid
@@ -3804,6 +3860,8 @@ class Handler(BaseHTTPRequestHandler):
        ps=c.execute('SELECT * FROM program_services WHERE id=? AND execution_order=?',(program_id,os)).fetchone()
        if not ps: raise ValueError(f'Agendamento da ordem {os} não encontrado. Atualize a tela. Nenhum retorno foi gravado.')
        if not self._teams_allowed(ps['team_code']): return
+       refusal=return_refusal(c,self.user,program_id,ps['scheduled_date'],status,reason)
+       if refusal: raise ValueError(f'A ordem {os} {refusal} Nenhum retorno foi gravado.')
        prepared.append((os,program_id,status,reason,observation,ps))
       for os,program_id,status,reason,observation,ps in prepared:
        c.execute('INSERT INTO service_return_history(execution_order,status,reason,observation,changed_by,changed_at,team_code,scheduled_date,program_service_id) VALUES(?,?,?,?,?,?,?,?,?)',(os,status,reason,observation,actor,now,ps['team_code'],ps['scheduled_date'],program_id))
@@ -3884,7 +3942,7 @@ class Handler(BaseHTTPRequestHandler):
       return send(self,409,{'error':f'Retire as ordens executadas da seleção: {orders}{suffix}. Nenhuma data foi gravada.'})
      teams={row['team_code'] for row in changed}
      if teams and not self._teams_allowed(*teams): return
-     conflict=scheduling_conflict(c,teams,date,p.get('unavailability_ack'))
+     conflict=scheduling_conflict(c,teams,date,p.get('unavailability_ack'),[(row['team_code'],row['execution_order']) for row in changed])
      if conflict: return send(self,409,conflict)
      sequence={team:c.execute('SELECT COALESCE(MAX(sequence_no),0) FROM program_services WHERE team_code=? AND scheduled_date=?',(team,date)).fetchone()[0] for team in teams}
      now=datetime.datetime.now().isoformat(timespec='seconds')
@@ -3934,7 +3992,7 @@ class Handler(BaseHTTPRequestHandler):
       wrong=[row['execution_order'] for row in rows if not team_accepts_service(team,str((payloads.get(row['execution_order']) or {}).get('EQUIPE PEP') or '').strip().upper())]
       if wrong:
        return send(self,409,{'error':f'Ordem {wrong[0]} é de outro tipo de equipe. Gere uma nova sugestão.'})
-     conflict=scheduling_conflict(c,team,date,p.get('unavailability_ack'))
+     conflict=scheduling_conflict(c,team,date,p.get('unavailability_ack'),None if capacity is not None else [(team,row['execution_order']) for row in rows])
      if conflict: return send(self,409,conflict)
      sequence=c.execute('SELECT COALESCE(MAX(sequence_no),0) FROM program_services WHERE team_code=? AND scheduled_date=?',(team,date)).fetchone()[0]
      now=datetime.datetime.now().isoformat(timespec='seconds')
@@ -3952,7 +4010,7 @@ class Handler(BaseHTTPRequestHandler):
      try:
       c.execute('BEGIN IMMEDIATE')
       actor=require_operator(c)
-      conflict=scheduling_conflict(c,team,date,p.get('unavailability_ack'))
+      conflict=scheduling_conflict(c,team,date,p.get('unavailability_ack'),[(team,order_text(item.get('execution_order',''))) for item in items])
       if conflict: return send(self,409,conflict)
       for idx,item in enumerate(items,1):
        if self.user.get('profile')=='planner' or self.user.get('profile')=='supervisor' and 'returns' not in self.user['write_modules']: item={**item,'status':'','reason':'','observation':''}
@@ -3960,6 +4018,8 @@ class Handler(BaseHTTPRequestHandler):
        if not found: raise ValueError(f'Ordem {os}: não encontrada na Base de dados.')
        state=programming_state(c,os)
        if state!='Encontrada e disponível': raise ValueError(f'Ordem {os}: {state}.')
+       refusal=return_refusal(c,self.user,0,date,normalize_return_status(str(item.get('status',''))),str(item.get('reason','')))
+       if refusal: raise ValueError(f'A ordem {os} {refusal}')
        next_seq=c.execute('SELECT COALESCE(MAX(sequence_no),0)+1 AS n FROM program_services WHERE team_code=? AND scheduled_date=?',(team,date)).fetchone()['n']
        cur=c.execute('INSERT INTO program_services(execution_order,origin,team_code,scheduled_date,authorization,status,reason,observation,created_at,updated_at,sequence_no,shutdown_mode,support_teams) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)',(os,'PLANO DE MANUTENÇÃO',team,date,str(item.get('authorization','')),str(item.get('status','')),str(item.get('reason','')),str(item.get('observation','')),now,now,next_seq,shutdown_mode(item.get('shutdown_mode','')),bulk_support_teams(c,item,team)))
        sid=cur.lastrowid
@@ -3986,7 +4046,9 @@ class Handler(BaseHTTPRequestHandler):
      try:
       team=str(p.get('team_code','')); date=str(p.get('scheduled_date',''))
       if not self._teams_allowed(team): return
-      conflict=scheduling_conflict(c,team,date,p.get('unavailability_ack'))
+      refusal=return_refusal(c,self.user,0,date,normalize_return_status(str(p.get('status',''))),str(p.get('reason','')))
+      if refusal: return send(self,409,{'error':f'A ordem {os} {refusal}'})
+      conflict=scheduling_conflict(c,team,date,p.get('unavailability_ack'),[(team,os)])
       if conflict: return send(self,409,conflict)
       next_seq=c.execute('SELECT COALESCE(MAX(sequence_no),0)+1 AS n FROM program_services WHERE team_code=? AND scheduled_date=?',(team,date)).fetchone()['n']
       cur=c.execute('INSERT INTO program_services(execution_order,origin,team_code,scheduled_date,authorization,status,reason,observation,created_at,updated_at,sequence_no,shutdown_mode) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',(os,'PLANO DE MANUTENÇÃO',team,date,str(p.get('authorization','')),str(p.get('status','')),str(p.get('reason','')),str(p.get('observation','')),now,now,next_seq,shutdown_mode(p.get('shutdown_mode',''))))
@@ -4046,6 +4108,8 @@ class Handler(BaseHTTPRequestHandler):
       existing=c.execute('SELECT team_code FROM extra_demands WHERE id=?',(int(em.group(1)),)).fetchone()
       if not existing: return send(self,404,{'error':'Demanda extra não encontrada.'})
       if not self._teams_allowed(existing['team_code'],data['team_code']): return
+     current=c.execute('SELECT status FROM extra_demands WHERE id=?',(int(em.group(1)),)).fetchone()
+     if current and current['status']!=data['status'] and finance_locked(c,self.user,'extra',int(em.group(1))): return send(self,409,{'error':'Esta demanda está fechada no Financeiro. Só um administrador pode mudar o status.'})
      if data['locality']: c.execute('INSERT OR IGNORE INTO extra_demand_cities(name) VALUES(?)',(data['locality'],))
      cur=c.execute('UPDATE extra_demands SET '+','.join(k+'=?' for k in fields)+',updated_by=?,updated_at=? WHERE id=?',tuple(data[k] for k in fields)+(actor,now,int(em.group(1))))
      if not cur.rowcount: return send(self,404,{'error':'Demanda extra não encontrada.'})
@@ -4073,9 +4137,12 @@ class Handler(BaseHTTPRequestHandler):
     ret=current_program_return(c,old['execution_order'])
     if ret and ret['status']=='Executado' and (date!=old['scheduled_date'] or team!=old['team_code']):
      return send(self,409,{'error':'Este serviço já recebeu retorno Executado. A programação está bloqueada definitivamente.'})
+    status,reason=(str(p.get(field,old[field])) for field in ('status','reason'))
+    refusal=return_refusal(c,self.user,sid,date,normalize_return_status(status),reason) if status!=old['status'] else ''
+    if refusal: return send(self,409,{'error':f"A ordem {old['execution_order']} {refusal}"})
     sequence_no=old['sequence_no']
     if team!=old['team_code'] or date!=old['scheduled_date']:
-     conflict=scheduling_conflict(c,team,date,p.get('unavailability_ack'))
+     conflict=scheduling_conflict(c,team,date,p.get('unavailability_ack'),[(team,old['execution_order'])])
      if conflict: return send(self,409,conflict)
      sequence_no=c.execute('SELECT COALESCE(MAX(sequence_no),0)+1 AS n FROM program_services WHERE team_code=? AND scheduled_date=? AND id<>?',(team,date,sid)).fetchone()['n']
     c.execute('UPDATE program_services SET team_code=?,scheduled_date=?,sequence_no=?,authorization=?,status=?,reason=?,observation=?,updated_at=?,shutdown_mode=? WHERE id=?',(team,date,sequence_no,str(p.get('authorization',old['authorization'])),str(p.get('status',old['status'])),str(p.get('reason',old['reason'])),str(p.get('observation',old['observation'])),now,shutdown_mode(p.get('shutdown_mode',old['shutdown_mode'])),sid))

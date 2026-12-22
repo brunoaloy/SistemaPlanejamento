@@ -125,17 +125,18 @@ class Person:
             self.robot.findings.add("problema", f"rotina {what} {re.sub(r'[0-9]+', 'n', str(data.get('error')))}", f"Não conseguiu {what}", f"Resposta {status}: {data.get('error', '')}", self.label)
         return data if status in expected else None
 
-    def mistake(self, key, what, method, path, body, refuse=True, question=""):
-        """Repete um erro comum. refuse=False: se for aceito, vira ponto para decidir."""
+    def mistake(self, key, what, method, path, body, confirm=False):
+        """Repete um erro comum, que deve ser recusado ou pedir confirmação. confirm=True: confirma, como a pessoa faria."""
         status, data = self.call(method, path, body)
         if status >= 500:
             return None
         if status >= 400:
-            self.robot.findings.add("seguro", key, what, f"O sistema avisa: {data.get('error', '')}", self.label)
-        elif refuse:
-            self.robot.findings.add("problema", key, f"O sistema aceitou: {what}", "Era esperado que recusasse.", self.label)
+            reasons = "; ".join(f"{item.get('type', '')} {item.get('description', '')}".strip() for item in data.get("conflicts", [])[:3])
+            self.robot.findings.add("seguro", key, what, f"O sistema avisa: {data.get('error', '')} {reasons}".strip(), self.label)
+            if confirm and data.get("acknowledgment"):
+                return self.must(f"confirmar ({what})", method, path, {**body, "unavailability_ack": data["acknowledgment"]})
         else:
-            self.robot.findings.add("decidir", key, question or f"O sistema aceita {what}. Está certo?", "Aceito pelo servidor sem aviso.", self.label)
+            self.robot.findings.add("problema", key, f"O sistema aceitou: {what}", "Era esperado que recusasse.", self.label)
         return data if status < 400 else None
 
 
@@ -359,8 +360,10 @@ class Robot:
         fixed = next((item for item in items if item["kind"] == "program" and item["id"] in self.ledger), None)
         if supervisors and fixed:
             value = self.ledger[fixed["id"]]
-            if supervisors[0].mistake("retorno depois de fechar", "", "POST", "/api/services/return", {"execution_order": value["order"], "program_service_id": fixed["id"], "status": "Não executado", "reason": "Correção"}, False,
-                                      "Uma ordem já fechada no Financeiro ainda pode ter o retorno trocado para Não executado. Pode, ou só com autorização?"):
+            change = {"execution_order": value["order"], "program_service_id": fixed["id"], "status": "Não executado", "reason": "Correção"}
+            supervisors[0].mistake("retorno depois de fechar", "trocar o retorno de uma ordem já fechada no Financeiro", "POST", "/api/services/return", change)
+            admins = self.role("admin")
+            if admins and admins[0].must("corrigir o retorno de uma ordem fechada", "POST", "/api/services/return", change):
                 value["status"] = "Não executado"
                 if not any(row["changed"] for row in person.get("/api/finance/closing", **week).get("closed", [])):
                     self.findings.add("problema", "aviso de mudança", "O Financeiro não é avisado quando o retorno de uma ordem fechada muda", "", person.label)
@@ -391,27 +394,27 @@ class Robot:
             person.mistake("equipe do colega", "programar para a equipe de outro programador", "POST", path, post(orders[1], team_code=planners[1].teams[0]))
         yesterday, sunday = (today - real.timedelta(days=3)).isoformat(), (target + real.timedelta(days=6 - target.weekday())).isoformat()
         accepted = [
-            (person.mistake("data passada", "", "POST", path, post(orders[2], scheduled_date=yesterday), False, "Dá para programar uma ordem em uma data que já passou. O programador pode fazer isso?"), yesterday, team),
-            (person.mistake("domingo", "", "POST", path, post(orders[3], scheduled_date=sunday), False, "Dá para programar no domingo sem aviso. Isso acontece na prática ou deve pedir confirmação?"), sunday, team),
-            (person.mistake("sem equipe", "salvar uma ordem com data e sem equipe", "POST", path, post(orders[4], team_code=""), False, "Dá para salvar uma ordem com data e sem equipe. Deve ser obrigatório escolher a equipe?"), day, ""),
-            (person.mistake("sem data", "", "POST", path, post(orders[5], scheduled_date=""), False, "Dá para salvar uma ordem com equipe e sem data. Deve ser obrigatório escolher a data?"), "", team)]
+            (person.mistake("data passada", "programar em uma data que já passou", "POST", path, post(orders[2], scheduled_date=yesterday), True), yesterday, team),
+            (person.mistake("domingo", "programar no domingo", "POST", path, post(orders[3], scheduled_date=sunday), True), sunday, team),
+            (person.must("deixar uma ordem na fila, sem data", "POST", path, post(orders[5], scheduled_date="")), "", team)]
+        person.mistake("sem equipe", "salvar uma ordem com data e sem equipe", "POST", path, post(orders[4], team_code=""))
         wrong = self.orders_for(person, team, 1, other_type=True)
         if wrong:
-            accepted.append((person.mistake("tipo de equipe", "", "POST", path, post(wrong[0]), False, "Dá para programar uma ordem para uma equipe de outro tipo (por exemplo, Linha Morta para a equipe T). Deve bloquear, avisar ou deixar livre?"), day, team))
+            accepted.append((person.mistake("tipo de equipe", "programar uma ordem para uma equipe de outro tipo", "POST", path, post(wrong[0]), True), day, team))
         for data, when, code in accepted:
             self.remember([data] if data else [], code, when)
-        # Dia lotado: 20 ordens para a mesma equipe.
-        crowd = self.orders_for(person, team, 20)
+        # Dia lotado: 31 ordens para a mesma equipe.
+        crowd = self.orders_for(person, team, 31)
         full = (target + real.timedelta(days=21)).isoformat()
-        data = person.mistake("dia lotado", "", "POST", path + "/bulk", {"items": [{"execution_order": order} for order in crowd], "team_code": team, "scheduled_date": full}, False, "Dá para colocar 20 ordens no mesmo dia para uma equipe. Deve existir um limite ou um aviso?")
+        data = person.mistake("dia lotado", "colocar mais de 30 ordens no mesmo dia para uma equipe", "POST", path + "/bulk", {"items": [{"execution_order": order} for order in crowd], "team_code": team, "scheduled_date": full}, True)
         self.remember((data or {}).get("services"), team, full)
         # Folga em dia que já tem programação, e programação em dia de folga.
         off = {"start_date": full, "end_date": full, "teams": [team], "type": "Folga", "description": "Turno Inteiro", "observation": "Ensaio"}
-        person.mistake("folga com programação", "", "POST", "/api/unavailabilities", off, False, "Dá para lançar folga em um dia que já tem ordens programadas. Deve avisar quais ordens ficam sem equipe?")
-        person.mistake("folga repetida", "", "POST", "/api/unavailabilities", off, False, "Dá para lançar a mesma folga duas vezes para a mesma equipe. Deve bloquear?")
+        person.mistake("folga com programação", "lançar folga em um dia que já tem ordens", "POST", "/api/unavailabilities", off, True)
+        person.mistake("folga repetida", "lançar a mesma folga duas vezes", "POST", "/api/unavailabilities", off)
         person.mistake("programar na folga", "programar em dia de folga da equipe", "POST", path, post(orders[6], scheduled_date=full))
         person.mistake("período invertido", "lançar folga com a data final antes da inicial", "POST", "/api/unavailabilities", {**off, "end_date": day})
-        person.mistake("demanda vazia", "", "POST", "/api/extra-demands", {"team_code": team}, False, "Dá para salvar uma demanda extra só com a equipe, sem local nem descrição. Quais campos devem ser obrigatórios?")
+        person.mistake("demanda vazia", "salvar uma demanda extra sem descrição", "POST", "/api/extra-demands", {"team_code": team})
         # Retornos.
         boss = supervisors[0]
         person.mistake("retorno pelo programador", "programador tentar lançar retorno", "POST", "/api/services/return", {"execution_order": orders[0], "program_service_id": (saved or {}).get("id"), "status": "Executado"})
@@ -419,13 +422,17 @@ class Robot:
         if future:
             later = (target + real.timedelta(days=14)).isoformat()
             self.remember([future], team, later)
-            if boss.mistake("retorno antecipado", "", "POST", "/api/services/return", {"execution_order": orders[7], "program_service_id": future["id"], "status": "Executado"}, False, "Dá para marcar como Executada uma ordem programada para um dia que ainda não chegou. Deve bloquear?"):
-                self.ledger[future["id"]]["status"] = "Executado"
-                fresh = self.revision(person, future["id"])
-                person.mistake("mover executada", "mudar a data de uma ordem já executada", "PUT", f"{path}/{future['id']}", {"revision": fresh.get("revision"), "team_code": team, "scheduled_date": day})
-                person.mistake("tirar executada", "tirar da programação uma ordem com retorno", "POST", path + "/unschedule", {"id": future["id"], "revision": fresh.get("revision")})
-        if saved and boss.mistake("sem motivo", "", "POST", "/api/services/return", {"execution_order": orders[0], "program_service_id": saved["id"], "status": "Não executado"}, False, "Dá para lançar Não executado sem informar o motivo. O motivo deve ser obrigatório?"):
-            self.ledger[saved["id"]]["status"] = "Não executado"
+            boss.mistake("retorno antecipado", "marcar como Executada uma ordem de um dia que ainda não chegou", "POST", "/api/services/return", {"execution_order": orders[7], "program_service_id": future["id"], "status": "Executado"})
+        done = person.must("programar uma ordem", "POST", path, post(orders[10], scheduled_date=today.isoformat()))
+        if done:
+            self.remember([done], team, today.isoformat())
+            if boss.must("lançar um retorno", "POST", "/api/services/return", {"execution_order": orders[10], "program_service_id": done["id"], "status": "Executado"}):
+                self.ledger[done["id"]]["status"] = "Executado"
+                fresh = self.revision(person, done["id"])
+                person.mistake("mover executada", "mudar a data de uma ordem já executada", "PUT", f"{path}/{done['id']}", {"revision": fresh.get("revision"), "team_code": team, "scheduled_date": day})
+                person.mistake("tirar executada", "tirar da programação uma ordem com retorno", "POST", path + "/unschedule", {"id": done["id"], "revision": fresh.get("revision")})
+        if saved:
+            boss.mistake("sem motivo", "lançar Não executado sem informar o motivo", "POST", "/api/services/return", {"execution_order": orders[0], "program_service_id": saved["id"], "status": "Não executado"})
         boss.mistake("retorno sem status", "lançar retorno sem escolher o status", "POST", "/api/services/return", {"execution_order": orders[0], "program_service_id": (saved or {}).get("id"), "status": ""})
         # Duas pessoas programam a mesma ordem no mesmo instante.
         with ThreadPoolExecutor(2) as executor:

@@ -441,6 +441,63 @@ class GoogleImportTest(unittest.TestCase):
         self.assertEqual([row["cents"] for row in self.call(query, "usuario")[1]["open"]], [99900 + 25125])
         self.assertEqual(self.call("/finance/closing?start=2026-01-01&end=2026-12-31", "admin-a")[0], 400)
 
+    def test_usage_rules_agreed_for_launch(self):
+        team = next(code for code in self.app.PRIMARY_TEAMS if "-T" in code)
+        today = datetime.now().date()
+        monday = today + timedelta(days=14 - today.weekday())
+        kinds = {"8001": "TT", "8002": "LM", "8003": "PO", **{str(order): "TT" for order in range(8100, 8140)}}
+        with closing(self.app.connect()) as db, db:
+            db.execute("PRAGMA foreign_keys=OFF")
+            for row, (order, kind) in enumerate(kinds.items(), 1):
+                db.execute("INSERT INTO services(batch_id,source_row,source_payload,execution_order,imported_at) VALUES(1,?,?,?,'2026-12-01')", (row, json.dumps({"EQUIPE PEP": kind}), order))
+        role = f"/admin/users/{self.user_ids['usuario']}/role"
+        self.assertEqual(self.call(role, "admin-a", {"role": "supervisor", "team_codes": [team]})[0], 200)
+        save = lambda order, day, **extra: self.call("/program-services", "usuario", {"execution_order": order, "team_code": team, "scheduled_date": day.isoformat(), **extra})
+
+        def confirmed(first, repeat, kind):
+            status, data = first
+            self.assertEqual((status, data.get("code")), (409, "schedule_unavailability"))
+            self.assertIn(kind, " ".join(item["type"] for item in data["conflicts"]))
+            status, saved = repeat(data["acknowledgment"])
+            self.assertEqual(status, 201)
+            return saved
+
+        # incomum: pede confirmação e depois grava
+        sunday = monday + timedelta(days=6)
+        confirmed(save("8001", sunday), lambda ack: save("8001", sunday, unavailability_ack=ack), "Domingo")
+        confirmed(save("8002", monday), lambda ack: save("8002", monday, unavailability_ack=ack), "Ordem do tipo LM")
+        yesterday = today - timedelta(days=1)
+        confirmed(save("8100", yesterday), lambda ack: save("8100", yesterday, unavailability_ack=ack), "Data que já passou")
+        # rotina: PO em equipe T não gera aviso
+        self.assertEqual(save("8003", monday)[0], 201)
+        crowd = lambda **extra: self.call("/program-services/bulk", "usuario", {"items": [{"execution_order": str(order)} for order in range(8101, 8132)], "team_code": team, "scheduled_date": monday.isoformat(), **extra})
+        confirmed(crowd(), lambda ack: crowd(unavailability_ack=ack), "Dia muito cheio")
+
+        # folga: avisa das ordens do dia e não repete
+        off = {"teams": [team], "start_date": monday.isoformat(), "end_date": monday.isoformat(), "type": "Folga", "description": "Turno Inteiro"}
+        status, data = self.call("/unavailabilities", "usuario", off)
+        self.assertEqual((status, data["conflicts"][0]["description"]), (409, "33 ordens"))
+        self.assertEqual(self.call("/unavailabilities", "usuario", {**off, "unavailability_ack": data["acknowledgment"]})[0], 201)
+        status, data = self.call("/unavailabilities", "usuario", {**off, "unavailability_ack": data["acknowledgment"]})
+        self.assertEqual((status, "já lançada" in data["error"]), (409, True))
+
+        # retornos: só depois do dia, com motivo, e travados depois do fechamento
+        with closing(self.app.connect()) as db:
+            ids = dict(db.execute("SELECT execution_order,id FROM program_services").fetchall())
+        back = lambda user, order, status, reason="": self.call("/services/return", user, {"execution_order": order, "program_service_id": ids[order], "status": status, "reason": reason})
+        self.assertIn("mude a data", back("usuario", "8003", "Executado")[1]["error"])
+        self.assertIn("motivo", back("usuario", "8100", "Não executado")[1]["error"])
+        bulk = {"items": [{"execution_order": "8100", "program_service_id": ids["8100"], "status": "Executado"}, {"execution_order": "8003", "program_service_id": ids["8003"], "status": "Executado"}]}
+        self.assertEqual(self.call("/services/return-bulk", "usuario", bulk)[0], 400)
+        self.assertEqual(save("8132", monday + timedelta(days=1), status="Executado")[0], 409)
+        self.assertEqual(back("usuario", "8100", "Executado")[0], 200)
+        self.assertEqual(self.call("/finance/close", "admin-a", {"items": [{"kind": "program", "id": ids["8100"], "cents": 5000, "manual": True}]})[0], 200)
+        self.assertIn("Financeiro", back("usuario", "8100", "Não executado", "Chuva")[1]["error"])
+        self.assertEqual(back("admin-a", "8100", "Não executado", "Chuva")[0], 200)
+
+        self.assertEqual(self.call("/extra-demands", "usuario", {"team_code": team})[0], 400)
+        self.assertEqual(self.call("/extra-demands", "usuario", {"team_code": team, "anomaly_description": "Poste"})[0], 201)
+
     def test_program_sheet_stops_at_launch(self):
         self.app.read_program_sheet = lambda sheet: []
         self.app.program_sheet_rows = lambda values: ([], [])
