@@ -880,16 +880,25 @@ def planner_handoffs(c):
   else: waiting[order]=item
  return waiting,returned
 
-def order_group(types,waiting,order):
+def shared_sides(c,types):
+ """PO é feita pelos dois lados: depois de programada, fica com o programador da última equipe."""
+ sides={}
+ for order,team in c.execute("SELECT execution_order,team_code FROM program_services WHERE team_code<>'' AND scheduled_date<>'' ORDER BY scheduled_date,id"):
+  side=next((name for name,group in PLANNER_GROUPS.items() if team_letter(team) and team_letter(team) in group['letters']),'')
+  if side and types.get(order.strip())=='PO': sides[order.strip()]=side
+ return sides
+
+def order_group(types,waiting,order,sides):
  """De quem é a ordem agora: do motivo do retorno, quando passou adiante; senão, do tipo. Vazio: dos dois."""
  if order in waiting: return 'OT'
+ if types.get(order.strip())=='PO': return sides.get(order.strip(),'')
  return next((name for name,group in PLANNER_GROUPS.items() if types.get(order.strip()) in group['types']),'')
 
 def group_filter(c,group,teams=()):
  """Função que diz se um cadastro pertence ao grupo. Serviço já programado em equipe do programador nunca some para ele."""
- types=order_types(c); waiting,_=planner_handoffs(c); letters=PLANNER_GROUPS[group]['letters']
+ types=order_types(c); waiting,_=planner_handoffs(c); sides=shared_sides(c,types); letters=PLANNER_GROUPS[group]['letters']
  def belongs(order,team):
-  owner=order_group(types,waiting,order)
+  owner=order_group(types,waiting,order,sides)
   if order in waiting: return owner==group
   return owner in (group,'') or bool(team_letter(team)) and team_letter(team) in letters
  return belongs
@@ -2260,7 +2269,7 @@ def unscheduled_map(c,user):
  programmed=[row[0] for row in c.execute('SELECT DISTINCT execution_order FROM program_services')]
  returns,latest=current_program_state_maps(c,programmed)
  show_values=not user.get('profile') or user.get('can_view_values'); prices=service_prices(c) if show_values else {}
- names={'area':{},'type':{},'service':{}}; points=[]; cents_of={}; types=order_types(c); waiting,_=planner_handoffs(c); owners=['VP','OT','']
+ names={'area':{},'type':{},'service':{}}; points=[]; cents_of={}; types=order_types(c); waiting,_=planner_handoffs(c); sides=shared_sides(c,types); owners=['VP','OT','']
  index=lambda kind,value: names[kind].setdefault(value,len(names[kind]))
  for order,source in sources:
   program=latest.get(order); result=returns.get(order) or {}; status=result.get('status')
@@ -2274,7 +2283,7 @@ def unscheduled_map(c,user):
   if show_values and service not in cents_of: cents_of[service]=(price_for(prices,service) or {}).get('program_cents')
   points.append([order,index('area',' '.join(str(source.get('CONJUNTO') or '').split()).upper() or 'SEM ÁREA'),index('type',str(source.get('EQUIPE PEP') or '').strip().upper().strip('-') or 'Sem tipo'),kind,
    round(lat,6) if lat is not None and lng is not None else None,round(lng,6) if lat is not None and lng is not None else None,str(source.get('AL') or '').strip(),index('service',service),
-   program['scheduled_date'] if program and kind else '',cents_of.get(service),owners.index(order_group(types,waiting,order))])
+   program['scheduled_date'] if program and kind else '',cents_of.get(service),owners.index(order_group(types,waiting,order,sides))])
  return {'areas':list(names['area']),'types':list(names['type']),'services':list(names['service']),'values':bool(show_values),'planners':planner_names(c),'group':planner_group(user),'points':points}
 
 def supervisor_schedule(c,user):
