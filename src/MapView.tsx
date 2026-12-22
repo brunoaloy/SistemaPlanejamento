@@ -1,7 +1,7 @@
 import {useEffect,useRef,useState} from 'react';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
-import {MapPinned,RefreshCw} from 'lucide-react';
+import {MapPinned,RefreshCw,Mountain,Map as MapIcon} from 'lucide-react';
 import {br} from './calendarDates';
 import './intelligence.css';
 
@@ -14,13 +14,20 @@ const escape=(value:string)=>value.replace(/[&<>"']/g,char=>({'&':'&amp;','<':'&
 function dateKey(date:Date){return [date.getFullYear(),String(date.getMonth()+1).padStart(2,'0'),String(date.getDate()).padStart(2,'0')].join('-')}
 function currentWeek(){const start=new Date();start.setDate(start.getDate()-(start.getDay()+6)%7);const end=new Date(start);end.setDate(start.getDate()+6);return {start:dateKey(start),end:dateKey(end)}}
 
-export default function MapView({teams}:{teams:string[]}){
- const [range,setRange]=useState(()=>{const day=dateKey(new Date());return {start:day,end:day}});
+type MapStyle = 'street' | 'terrain';
+const MAP_STYLE_KEY='planejamento.map-style';
+
+export default function MapView({teams,initialDate,initialTeam}:{teams:string[];initialDate?:string;initialTeam?:string}){
+ const [range,setRange]=useState(()=>{const day=initialDate||dateKey(new Date());return {start:day,end:day}});
+ const [mapStyle,setMapStyle]=useState<MapStyle>(()=>{
+  try{return localStorage.getItem(MAP_STYLE_KEY)==='street'?'street':'terrain'}catch{return 'terrain'}
+ });
+ const [tileError,setTileError]=useState(false);
  const [search,setSearch]=useState('');
  const [onlyPhotos,setOnlyPhotos]=useState(false);
  const divergent=(point:Point)=>sigaGroup(point.siga_status)==='concluido'&&point.status!=='Executado';
  const matches=(point:Point)=>(!sigaFilter||(sigaFilter==='divergente'?divergent(point):sigaFilter==='sem-foto'?sigaGroup(point.siga_status)==='concluido'&&!point.photos?.length:sigaGroup(point.siga_status)===sigaFilter))&&(!onlyPhotos||!!point.photos?.length)&&(!search.trim()||point.order.includes(search.trim()));
- const [team,setTeam]=useState('');
+ const [team,setTeam]=useState(initialTeam||'');
  const [sigaFilter,setSigaFilter]=useState('');
  const [viewer,setViewer]=useState<{photos:string[];index:number;title:string}|null>(null);
  useEffect(()=>{if(!viewer)return;const close=(event:KeyboardEvent)=>{if(event.key==='Escape')setViewer(null)};window.addEventListener('keydown',close);return ()=>window.removeEventListener('keydown',close)},[viewer]);
@@ -30,11 +37,19 @@ export default function MapView({teams}:{teams:string[]}){
  const element=useRef<HTMLDivElement>(null);
  const map=useRef<L.Map|null>(null);
  const layer=useRef<L.LayerGroup|null>(null);
+ const baseLayers=useRef<Record<MapStyle,L.TileLayer>|null>(null);
  const colors=Object.fromEntries(teams.map((code,index)=>[code,palette[index%palette.length]]));
  useEffect(()=>{
   if(!element.current)return;
   map.current=L.map(element.current).setView([-29.8,-50.1],9);
-  L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,referrerPolicy:'strict-origin-when-cross-origin',attribution:'&copy; OpenStreetMap'}).addTo(map.current);
+  const street=L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{
+   maxZoom:19,referrerPolicy:'strict-origin-when-cross-origin',attribution:'&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
+  });
+  const terrain=L.tileLayer('https://tile.opentopomap.org/{z}/{x}/{y}.png',{
+   maxNativeZoom:17,maxZoom:19,referrerPolicy:'strict-origin-when-cross-origin',
+   attribution:'Dados &copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>, SRTM | Estilo &copy; <a href="https://opentopomap.org/">OpenTopoMap</a> (<a href="https://creativecommons.org/licenses/by-sa/3.0/">CC BY-SA</a>)'
+  });
+  baseLayers.current={street,terrain};
   layer.current=L.layerGroup().addTo(map.current);
   const container=element.current;
   const openPhoto=(event:MouseEvent)=>{
@@ -45,8 +60,19 @@ export default function MapView({teams}:{teams:string[]}){
    setViewer({photos:links.map(item=>item.getAttribute('href')||''),index:links.indexOf(link),title:link.dataset.title||''});
   };
   container.addEventListener('click',openPhoto,true);
-  return ()=>{container.removeEventListener('click',openPhoto,true);map.current?.remove();map.current=null};
+  return ()=>{container.removeEventListener('click',openPhoto,true);map.current?.remove();map.current=null;baseLayers.current=null};
  },[]);
+ useEffect(()=>{
+  const instance=map.current;const layers=baseLayers.current;
+  if(!instance||!layers)return;
+  const active=layers[mapStyle];
+  const reportError=()=>setTileError(true);
+  setTileError(false);
+  active.on('tileerror',reportError);
+  active.addTo(instance);
+  try{localStorage.setItem(MAP_STYLE_KEY,mapStyle)}catch{/* Preferência mantida nesta sessão. */}
+  return ()=>{active.off('tileerror',reportError);if(instance.hasLayer(active))instance.removeLayer(active)};
+ },[mapStyle]);
  const fitNext=useRef(true);
  const filters=useRef({range,team});filters.current={range,team};
  const requestRef=useRef<AbortController|null>(null);
@@ -84,7 +110,7 @@ export default function MapView({teams}:{teams:string[]}){
  const shownTeams=[...new Set(data?.points.map(point=>point.team)||[])].sort();
  return <div className="intelligence-page">
   <section className="panel">
-   <div className="panelhead"><div><h2><MapPinned size={19}/> Mapa de serviços programados</h2><p>Passe o mouse ou clique em um ponto para ver a equipe e a data programada.</p></div></div>
+   <div className="panelhead map-heading"><div><h2><MapPinned size={19}/> Mapa de serviços programados</h2><p>Selecione um ponto para ver os detalhes do serviço.</p></div><div className="calendar-view-switch map-style-switch" aria-label="Visualização do mapa"><button type="button" aria-pressed={mapStyle==='street'} onClick={()=>setMapStyle('street')}><MapIcon size={15}/> Ruas</button><button type="button" aria-pressed={mapStyle==='terrain'} onClick={()=>setMapStyle('terrain')}><Mountain size={15}/> Relevo</button></div></div>
    <div className="intelligence-controls">
     <label>Data<input type="date" value={range.start} onChange={event=>setRange({start:event.target.value,end:event.target.value})}/></label>
     <label>Pesquisar ordem<input type="search" inputMode="numeric" placeholder="Ex.: 6001310442" value={search} onChange={event=>{fitNext.current=true;setSearch(event.target.value.replace(/\D/g,''))}}/></label>
@@ -94,12 +120,13 @@ export default function MapView({teams}:{teams:string[]}){
     <button className="primary" disabled={loading||!range.start} onClick={()=>void load()}><RefreshCw size={15}/> {loading?'Carregando…':'Atualizar mapa'}</button>
    </div>
    {error&&<p role="alert" className="warning">{error}</p>}
+   {tileError&&<p role="status" className="map-tile-notice">Alguns trechos do mapa não carregaram. <button type="button" onClick={()=>setMapStyle(mapStyle==='terrain'?'street':'terrain')}>Alternar para {mapStyle==='terrain'?'Ruas':'Relevo'}</button></p>}
    {data&&search.trim()&&!data.points.some(matches)&&<p role="status" className="warning">Nenhuma ordem com "{search.trim()}" programada em {br(range.start)}{sigaFilter||onlyPhotos?' com os filtros escolhidos':''}. Confira a data.</p>}
    {data&&<div className="map-summary"><b>{sigaFilter||onlyPhotos||search.trim()?data.points.filter(matches).length+' de ':''}{data.points.length} serviço(s) no mapa</b>{data.missing?<span>{data.missing} sem coordenadas</span>:null}<span>{data.points.filter(point=>point.photos?.length).length} com fotos do SIGA</span><span>{data.points.filter(divergent).length} divergências de retorno</span><span>SIGA: {data.siga_synced_at?'sincronizado às '+new Date(data.siga_synced_at).toLocaleTimeString('pt-BR'):'ainda não sincronizado'} · atualiza a cada 1 minuto</span></div>}
    <div className="map-legend"><b>Status no SIGA</b><span><i style={{background:'#fff',border:'3px solid #16a34a'}}/>Concluído</span><span><i style={{background:'#fff',border:'3px solid #f59e0b'}}/>Iniciado ou em deslocamento</span><span><i style={{background:'#fff',border:'3px solid #dc2626'}}/>Cancelado ou não concluído</span><span><i style={{background:'#fff',border:'1px solid #94a3b8'}}/>Pendente ou sem dado</span></div>
    {shownTeams.length>0&&<div className="map-legend"><b>Equipes</b>{shownTeams.map(code=><span key={code}><i style={{background:colors[code]||'#475569'}}/>{code}</span>)}</div>}
   </section>
-  <section className="panel map-panel"><div ref={element} className="services-map" role="region" aria-label="Mapa de serviços"/></section>
+  <section className="panel map-panel" data-map-style={mapStyle}><div ref={element} className="services-map" role="region" aria-label="Mapa de serviços"/></section>
   {viewer&&<div className="photo-viewer" role="dialog" aria-modal="true" aria-label="Foto do SIGA" onClick={()=>setViewer(null)}>
    <div className="photo-viewer-box" onClick={event=>event.stopPropagation()}>
     <div className="photo-viewer-head"><b>{viewer.title}</b><span>Foto {viewer.index+1} de {viewer.photos.length}</span><button type="button" onClick={()=>setViewer(null)} aria-label="Fechar">✕</button></div>

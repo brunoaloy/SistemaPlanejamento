@@ -2082,7 +2082,7 @@ class Handler(BaseHTTPRequestHandler):
  def parse_request(self):
   return super().parse_request()
  def end_headers(self):
-  self.send_header('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://*.tile.openstreetmap.org; font-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'")
+  self.send_header('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://*.tile.openstreetmap.org https://tile.opentopomap.org; font-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'")
   self.send_header('X-Frame-Options','DENY')
   self.send_header('Referrer-Policy','same-origin')
   self.send_header('Permissions-Policy','camera=(), microphone=(), geolocation=()')
