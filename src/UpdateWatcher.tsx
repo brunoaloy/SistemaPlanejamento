@@ -9,7 +9,7 @@ const OFFLINE_EVENT='planejamento:sem-conexao',OUTDATED_EVENT='vite:preloadError
 // Telas com conferências montadas por cliques, que uma recarga jogaria fora.
 const PROTECTED=new Set(['Atualizar sistema','Planejamento inteligente']);
 // Mexer em filtro ou busca não é trabalho a perder.
-const FILTERS='.search,.toolbar,.filterbar,.pending-filters,.activity-filters,.chat-returns-tools,.map-filters,.appearance-control,.overview-week-controls,.pending-pagination,.capacity-control,.calendar-legend';
+const FILTERS='.search,.svc-filters,.svc-head,.cal-bar,.toolbar,.filterbar,.pending-filters,.activity-filters,.chat-returns-tools,.map-filters,.appearance-control,.overview-week-controls,.pending-pagination,.capacity-control,.calendar-legend';
 
 const nativeFetch=window.fetch.bind(window);
 // Sem conexão, os lançamentos mostram uma mensagem clara e a faixa do topo aparece na hora.

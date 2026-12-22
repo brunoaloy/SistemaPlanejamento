@@ -1,0 +1,111 @@
+/* Carregado por último: acabamento comum e telas reorganizadas. */
+:where(main,.modal,dialog) :where(button) { border:1px solid var(--border); border-radius:8px; background:var(--surface); color:var(--text); font-family:inherit; cursor:pointer; }
+:where(main,.modal,dialog) :where(button:disabled) { opacity:.5; cursor:default; }
+.shell main button.primary, .overlay button.primary { border-color:transparent; }
+.shell main input[type=number] { border:1px solid var(--border); border-radius:8px; }
+.sr-only { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap; }
+
+/* Botões que ainda usavam o desenho do navegador */
+.pending-filters button, .pending-pagination button, .intelligence-controls button { display:inline-flex; align-items:center; gap:6px; min-height:36px; padding:0 14px; font-size:14px; font-weight:600; }
+.pending-filters { align-items:flex-end; }
+main td > button:not([class]) { min-height:32px; padding:0 12px; font-size:13px; font-weight:600; }
+.daily-count { min-width:34px; min-height:28px; padding:0 8px; color:var(--accent-text); font-weight:600; }
+.daily-count:hover, main td > button:not([class]):hover { background:var(--surface-hover); }
+main .panel > div > button.primary, .page-header button.primary { min-height:36px; padding:0 14px; }
+.bulk-launch-preview td > button { min-width:32px; padding:0; }
+
+/* Cadastro de serviços */
+.svc-head { display:flex; flex-wrap:wrap; align-items:center; gap:12px; margin-top:16px; }
+.svc-tabs { display:flex; gap:4px; }
+.svc-tabs button { padding:8px 14px; border:0; background:transparent; color:var(--muted); font-size:14px; font-weight:600; }
+.svc-tabs button[aria-pressed=true] { background:var(--info-bg); color:var(--info-text); }
+.svc-head-actions { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin-left:auto; }
+.svc-head-actions > button, .svc-head-actions .draft-resume button, .cal-bar-actions button { display:inline-flex; align-items:center; gap:7px; min-height:38px; padding:0 14px; font-size:14px; font-weight:600; }
+.shell .svc-panel { position:relative; margin-top:12px; padding:16px; }
+.shell .svc-filters { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin:0 48px 12px 0; padding:0; border:0; background:none; }
+.shell .svc-filters .search { flex:0 1 300px; min-width:200px; height:38px; min-height:38px; margin:0; }
+.shell .svc-filters .searchable-multi, .shell .cal-bar .searchable-multi { flex:none; min-width:0; }
+.shell .svc-filters .searchable-select-trigger, .shell .cal-bar .searchable-select-trigger { display:flex; align-items:center; gap:8px; width:auto; min-width:0; height:38px; min-height:38px; padding:0 12px; font-size:14px; font-weight:500; }
+.shell .searchable-select-trigger[data-active] { border-color:var(--accent-text); background:var(--info-bg); color:var(--info-text); font-weight:600; }
+.svc-clear { display:inline-flex; align-items:center; gap:5px; min-height:38px; padding:0 10px; border:0; background:transparent; color:var(--accent-text); font-size:14px; font-weight:600; }
+.shell .svc-panel .table-preferences { position:absolute; top:16px; right:16px; margin:0; z-index:12; }
+.shell .svc-panel .table-preferences summary { justify-content:center; width:38px; height:38px; padding:0; font-size:0; list-style:none; }
+.svc-panel .table-preferences summary::-webkit-details-marker { display:none; }
+.shell .svc-panel .table-preferences-panel { position:absolute; right:0; top:44px; margin:0; }
+.svc-panel .table-loading-skeleton { display:none; }
+.svc-table[aria-busy=true] { opacity:.6; }
+.shell .svc-panel .svc-table { max-height:none; margin:0; overflow:visible; border:0; border-radius:0; user-select:none; }
+.shell .svc-panel .svc-table-all { overflow:auto; max-height:calc(100vh - 250px); }
+.svc-table table { width:100%; min-width:0; border-collapse:separate; border-spacing:0; font-size:14px; font-variant-numeric:tabular-nums; }
+.svc-table-all table { width:max-content; min-width:100%; }
+.shell .svc-table :is(th,td) { height:auto; padding:11px 10px; border:0; border-bottom:1px solid var(--border); background:var(--surface); text-align:left; vertical-align:middle; }
+.shell .svc-panel[data-density=compact] .svc-table :is(th,td) { padding-block:5px; }
+.shell .svc-table thead th { position:sticky; top:0; z-index:5; color:var(--muted); font-size:13px; font-weight:600; white-space:nowrap; }
+.shell .svc-table tbody tr:hover td { background:var(--surface-hover); }
+.shell .svc-table tr[data-selected] td { background:var(--info-bg); color:var(--text); }
+.shell .svc-table .excel-cell-selected { box-shadow:inset 0 0 0 1px var(--accent-text); }
+.shell .svc-table .svc-check { width:36px; padding-inline:4px; text-align:center; }
+.svc-check input { display:block; width:16px; height:16px; margin:0 auto; cursor:pointer; }
+.svc-table .order-detail-link { padding:0; border:0; background:none; color:var(--accent-text); font-size:14px; }
+.svc-name { min-width:220px; }
+.svc-table-all .svc-name { width:300px; }
+.svc-si { max-width:240px; color:var(--muted); font-size:13px; overflow-wrap:anywhere; }
+.svc-nowrap { white-space:nowrap; }
+.svc-price { white-space:nowrap; font-weight:600; }
+.svc-status { display:inline-flex; align-items:center; gap:7px; }
+.svc-status::before { content:''; width:8px; height:8px; border-radius:50%; background:var(--border); }
+.svc-status[data-status="A programar"] { color:var(--muted); }
+.svc-status[data-status=Programado]::before { background:var(--accent-text); }
+.svc-status[data-status=Executado]::before { background:var(--positive-text); }
+.svc-status[data-status="Não executado"]::before { background:var(--negative-text); }
+.svc-status[data-status=Reprogramar]::before { background:var(--warning-text); }
+.shell .svc-table .svc-actions { width:44px; padding-inline:4px; }
+.svc-row-menu { width:36px; height:32px; padding:0; border:1px solid transparent; border-radius:8px; appearance:none; background:transparent; color:var(--muted); font-size:18px; text-align:center; text-align-last:center; cursor:pointer; }
+.svc-row-menu:is(:hover,:focus-visible) { border-color:var(--border); background:var(--surface); color:var(--text); }
+.svc-row-menu option { color:var(--text); background:var(--surface); font-size:14px; text-align:left; }
+.svc-selection { position:sticky; bottom:16px; z-index:20; display:flex; flex-wrap:wrap; align-items:center; gap:8px; width:fit-content; max-width:100%; margin:14px auto 0; padding:8px 8px 8px 18px; border:1px solid var(--border); border-radius:12px; background:var(--surface); box-shadow:0 10px 30px rgb(15 30 55 / .22); animation:rise .16s ease-out; }
+.svc-selection b { margin-right:8px; font-size:14px; }
+.svc-selection button { display:inline-flex; align-items:center; gap:7px; min-height:36px; padding:0 14px; font-size:14px; font-weight:600; }
+.svc-selection .danger { color:var(--negative-text); }
+.svc-selection .svc-selection-close { padding:0 10px; border-color:transparent; }
+.more-menu { position:relative; }
+.more-menu summary { display:grid; place-items:center; width:38px; height:38px; border:1px solid var(--border); border-radius:8px; background:var(--surface); cursor:pointer; list-style:none; }
+.more-menu summary::-webkit-details-marker { display:none; }
+.more-menu > div { position:absolute; right:0; top:44px; z-index:60; display:grid; width:270px; padding:6px; border:1px solid var(--border); border-radius:12px; background:var(--surface); box-shadow:0 12px 34px rgb(15 30 55 / .2); animation:rise .14s ease-out; }
+.more-menu > div > :is(button,label) { display:flex; align-items:center; gap:10px; min-height:40px; padding:0 12px; border:0; border-radius:8px; background:transparent; color:var(--text); font-size:14px; font-weight:500; text-align:left; cursor:pointer; }
+.more-menu > div > :is(button:not(:disabled),label):hover { background:var(--surface-hover); }
+.more-menu input { width:16px; height:16px; margin:0; }
+.more-menu hr { width:100%; margin:6px 0; border:0; border-top:1px solid var(--border); }
+
+/* Calendário: controles em uma barra, vermelho só para desligamento */
+.cal-bar { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin-top:14px; }
+.shell .cal-bar .week { display:flex; align-items:center; gap:6px; }
+.shell .cal-bar .week button { display:inline-grid; place-items:center; min-width:38px; height:38px; min-height:38px; padding:0 10px; }
+.shell .cal-bar .week b { margin:0 6px; font-size:14px; white-space:nowrap; }
+.shell .cal-bar .week b::first-letter { text-transform:uppercase; }
+.shell .cal-bar .search { flex:1 1 170px; min-width:150px; max-width:260px; height:38px; min-height:38px; margin:0; }
+.cal-bar-actions { display:flex; flex-wrap:wrap; gap:8px; margin-left:auto; }
+.shell .calendar-legend { gap:6px 16px; padding:10px 2px 8px; font-size:13px; }
+.shell .calendar-legend .legend-off { background:#7b8794; }
+.calendar-legend .calendar-capacity-control { margin-left:auto; }
+.shell .calendar .cell-unavailable { --calendar-edge:#7b8794; background:color-mix(in srgb,#7b8794 13%,var(--surface)); color:var(--text); }
+.shell .calendar .unavailability-card { color:var(--text); }
+.shell .calendar .unavailability-card b { color:var(--text); }
+.shell .calendar-cell-summary [data-tone=negative]:not(.calendar-value) { background:transparent; color:var(--muted); }
+
+/* Relatórios e entrada */
+.shell .extra-toolbar-actions, .shell .extra-panel .table-preferences { display:inline-flex; margin:0 8px 12px 0; vertical-align:top; }
+.shell .extra-panel .table-preferences summary { padding:9px 11px; font-size:12px; }
+.shell .extra-panel .table-preferences-panel { position:absolute; left:0; top:40px; }
+.auth-redesign .auth-card { padding:32px; border-radius:14px; }
+.shell .extra-panel td:first-child { min-width:220px; white-space:normal; }
+.shell .extra-actions button { min-height:32px; padding:0 12px; font-weight:600; }
+
+@keyframes rise { from { opacity:0; transform:translateY(6px); } }
+@media (prefers-reduced-motion:reduce) { .svc-selection, .more-menu > div { animation:none; } }
+@media (max-width:760px) { .svc-head-actions, .cal-bar-actions { margin-left:0; } .shell .svc-panel .svc-table { overflow:auto; } }
+
+.shell .daily-report .tablewrap table { width:100%; min-width:0; font-size:12.5px; }
+.shell .daily-report .tablewrap :is(th,td) { padding-inline:5px; }
+.shell .daily-report .tablewrap thead th { font-size:12px; white-space:normal; vertical-align:bottom; }
+@media (max-width:1300px) { .shell .svc-panel .svc-table { overflow:auto; } }
