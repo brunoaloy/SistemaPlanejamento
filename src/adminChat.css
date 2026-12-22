@@ -10,9 +10,9 @@
 /* Quem está online */
 .chat-online { display:flex; flex-wrap:wrap; align-items:center; gap:6px; justify-content:flex-end; font-size:13px; }
 .chat-online-label { color:var(--muted); font-weight:700; }
-.chat-online-person { display:inline-flex; align-items:center; gap:6px; padding:3px 10px 3px 3px; border-radius:999px; border:1px solid var(--border); background:var(--surface-muted); color:var(--text); }
-.chat-online-person > span:last-child { display:grid; line-height:1.15; }
-.chat-online-person small { color:var(--muted); font-size:12px; }
+.chat-online-person { display:inline-flex; }
+
+
 .admin-chat button.link { border:0; background:transparent; color:var(--chat-accent); text-decoration:underline; cursor:pointer; font-size:13px; padding:0; }
 
 /* Avatar: foto ou iniciais coloridas; o próprio avatar é um botão para trocar a foto */
@@ -114,4 +114,4 @@
 .chat-toast-open span span { display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; overflow-wrap:anywhere; font-size:14px; }
 .chat-toast-open small { color:var(--muted); font-size:12px; }
 .chat-toast-close { padding:10px; }
-.admin-chat .chat-sound { display:inline-flex; align-items:center; gap:5px; padding:5px 10px; border:1px solid var(--border); border-radius:999px; background:var(--surface); color:var(--muted); font-size:13px; cursor:pointer; }
+.admin-chat .chat-sound { display:inline-flex; align-items:center; padding:6px; border:0; border-radius:8px; background:transparent; color:var(--muted); cursor:pointer; }

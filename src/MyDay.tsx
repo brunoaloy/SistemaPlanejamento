@@ -1,6 +1,7 @@
 import {useEffect,useState} from 'react';
 import {ArrowRight,CalendarDays,CheckCircle2,ClipboardCheck,Inbox,MessageSquare} from 'lucide-react';
 import {br} from './calendarDates';
+import PlannerDay,{type PlannerDayData} from './PlannerDay';
 
 type Missing={id:number;execution_order:string;team_code:string;scheduled_date:string;days_late:number;siga_status:string};
 type TeamDay={team:string;total:number;returned:number};
@@ -23,6 +24,7 @@ export default function MyDay({canReturn,chatUnread,editorOpen,onNavigate,onOpen
  onNavigate:(section:string)=>void;onOpenOrder:(id:number)=>void;onReturn:(id:number)=>void;onOpenDay:(day:string)=>void;
 }){
  const [data,setData]=useState<MyDayData|null>(null);
+ const [planner,setPlanner]=useState<PlannerDayData|null>(null);
  const [error,setError]=useState('');
  const [revision,setRevision]=useState(0);
  // Atualiza a cada minuto e assim que a janela de lançamento fecha.
@@ -34,7 +36,7 @@ export default function MyDay({canReturn,chatUnread,editorOpen,onNavigate,onOpen
     const response=await fetch('/api/my-day',{signal:controller.signal});
     const result=await response.json();
     if(!response.ok)throw Error(result.error||'Não foi possível carregar o seu dia.');
-    setData(result);setError('');
+    if(result.schedule)setPlanner(result);else setData(result);setError('');
    }catch(failure){if(!controller.signal.aborted)setError(failure instanceof Error?failure.message:'Não foi possível carregar o seu dia.')}
   }
   void load();const timer=window.setInterval(()=>void load(),60000);
@@ -52,7 +54,8 @@ export default function MyDay({canReturn,chatUnread,editorOpen,onNavigate,onOpen
  return <div className="my-day">
 
   {error&&<div className="notice" role="alert">{error}<button type="button" onClick={()=>setRevision(value=>value+1)}>Tentar novamente</button></div>}
-  {!data&&!error&&<div className="my-day-numbers" role="status" aria-label="Carregando">{[0,1,2].map(item=><div key={item} className="workspace-skeleton" style={{height:116}}/>)}</div>}
+  {!data&&!planner&&!error&&<div className="my-day-numbers" role="status" aria-label="Carregando">{[0,1,2].map(item=><div key={item} className="workspace-skeleton" style={{height:116}}/>)}</div>}
+  {planner&&<PlannerDay data={planner} onOpenDay={onOpenDay} onOpenPending={()=>onNavigate('Pendências')}/>}
   {data&&<>
    <section className="my-day-numbers" aria-label="Resumo">
     <button type="button" data-tone={data.missing_total?'warning':'success'} onClick={()=>onNavigate('Pendências')}>

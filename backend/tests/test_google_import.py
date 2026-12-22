@@ -405,13 +405,22 @@ class GoogleImportTest(unittest.TestCase):
         self.assertEqual({row["team"]: (row["total"], row["returned"]) for row in data["teams"]}, {team: (2, 1), other: (1, 0)})
         self.assertEqual((data["next_date"], data["next_total"], data["unscheduled"], data["tickets"]), (following.isoformat(), 1, 1, 0))
         self.assertIn(team, data["next_empty"]); self.assertNotIn(other, data["next_empty"])
-        self.assertEqual(self.call(f"/admin/users/{self.user_ids['usuario']}/role", "admin-a", {"role": "planner", "team_codes": [team]})[0], 200)
+        self.assertEqual(self.call(f"/admin/users/{self.user_ids['usuario']}/role", "admin-a", {"role": "supervisor", "team_codes": [team]})[0], 200)
         status, scoped = self.call("/my-day", "usuario")
         self.assertEqual(status, 200)
         self.assertEqual([item["execution_order"] for item in scoped["missing"]], ["8104"])
         self.assertEqual([row["team"] for row in scoped["teams"]], [team])
         self.assertEqual((scoped["next_empty"], scoped["next_total"], scoped["tickets"]), ([team], 0, None))
         self.assertIn("avatar_version", self.call("/auth/me", "usuario")[1]["user"])
+        # o programador vê a programação por equipe, só das equipes dele, sem retornos
+        self.assertEqual(self.call(f"/admin/users/{self.user_ids['usuario']}/role", "admin-a", {"role": "planner", "team_codes": [other]})[0], 200)
+        status, planner = self.call("/my-day", "usuario")
+        self.assertEqual(status, 200)
+        self.assertNotIn("missing", planner)
+        self.assertEqual([row["team"] for row in planner["schedule"]], [other])
+        self.assertEqual((len(planner["days"]), planner["days"][:2]), (5, [today.isoformat(), following.isoformat()]))
+        self.assertEqual([day["total"] for day in planner["schedule"][0]["days"]], [1, 1, 0, 0, 0])
+        self.assertEqual(planner["unscheduled"], 0)
 
     def test_chat_unread_messages_per_admin(self):
         self.assertEqual(self.call("/admin/chat/unread", "usuario")[0], 403)

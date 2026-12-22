@@ -85,3 +85,17 @@ body { font-size:15px; }
 .restart-notice .appearance-control { display:flex; flex-wrap:wrap; align-items:center; gap:10px; }
 .restart-notice button { min-height:38px; padding:0 14px; border:1px solid var(--border); border-radius:8px; background:var(--surface); color:var(--text); font:inherit; font-size:14px; font-weight:600; cursor:pointer; }
 .restart-notice button.primary { border-color:#245cc7; background:#245cc7; color:#fff; }
+
+/* Meu dia do programador */
+.planner-week .tablewrap { border:0; max-height:none; }
+.planner-week table { width:100%; min-width:560px; border-collapse:collapse; }
+.planner-week :is(th,td) { padding:11px 10px; border:0; border-top:1px solid var(--border); background:transparent; text-align:center; font-size:15px; font-variant-numeric:tabular-nums; }
+.planner-week thead th { border-top:0; padding-block:6px; }
+.planner-week tr > th:first-child { text-align:left; font-weight:550; color:var(--text); white-space:nowrap; }
+.planner-week thead button { display:inline-grid; justify-items:center; padding:4px 10px; border:0; border-radius:8px; background:transparent; color:var(--text); font:inherit; font-size:14px; font-weight:600; cursor:pointer; }
+.planner-week thead button:hover { background:var(--surface-hover); }
+.planner-week small { display:block; color:var(--muted); font-size:12.5px; font-weight:400; }
+.planner-week tbody td { font-weight:600; font-size:17px; }
+.planner-week td[data-empty=true] { color:var(--warning-text); }
+.planner-week [data-today=true] { background:var(--surface-hover); }
+.planner-week tfoot :is(th,td) { font-weight:700; }

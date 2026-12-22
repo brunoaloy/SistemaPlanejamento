@@ -1482,7 +1482,7 @@ setProgramConflict(false);setModalDirty(false);setEditing(p);setOs(p.execution_o
   list.forEach(person=>seen.set(person.id,now));
   if(!arrived.length)return;
   const text=arrived.map(person=>`${person.name} (${person.role})`).join(', ')+(arrived.length>1?' entraram no sistema.':' entrou no sistema.');
-  setNotice(text);
+  setNotice(text);window.setTimeout(()=>setNotice(current=>current===text?'':current),5000);
   if('Notification' in window&&Notification.permission==='granted')try{new Notification('Sistema de Planejamento',{body:text})}catch{/* navegador sem suporte */}
  }
  // Mantém a presença de todos os usuários atualizada enquanto a página estiver aberta.

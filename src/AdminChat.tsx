@@ -189,9 +189,9 @@ export default function AdminChat({onOpenReports,onOpenOrder,onReturn,sound,onSo
   <header className="admin-chat-head">
    <div><p>Visível só para administradores. Clique na sua foto para trocá-la.</p></div>
    <div className="chat-online" title="Ativos no último minuto">
-    <span className="chat-online-label">Online agora · {online.length}</span>
-    {online.map(person=><span key={person.id} className="chat-online-person">{avatar(person.id,person.name,22)}<span>{person.name}<small>{person.role}</small></span></span>)}
-    <button type="button" className="chat-sound" aria-pressed={sound} title={sound?'Desligar o som das mensagens':'Ligar o som das mensagens'} onClick={()=>{onSound(!sound);if(!sound)playChatSound()}}>{sound?<Volume2 size={15}/>:<VolumeX size={15}/>} {sound?'Som ligado':'Som desligado'}</button>
+    <span className="chat-online-label">{online.length} online</span>
+    {online.map(person=><span key={person.id} className="chat-online-person" title={person.name+' · '+person.role}>{avatar(person.id,person.name,28)}</span>)}
+    <button type="button" className="chat-sound" aria-pressed={sound} aria-label={sound?'Desligar o som das mensagens':'Ligar o som das mensagens'} title={sound?'Desligar o som das mensagens':'Ligar o som das mensagens'} onClick={()=>{onSound(!sound);if(!sound)playChatSound()}}>{sound?<Volume2 size={16}/>:<VolumeX size={16}/>}</button>
     {'Notification' in window&&Notification.permission==='default'&&<button type="button" className="link" onClick={()=>void Notification.requestPermission()}>Ativar avisos na área de trabalho</button>}
    </div>
   </header>

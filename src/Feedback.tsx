@@ -26,7 +26,6 @@ export function FeedbackButton({module}: {module:string}) {
   const [description,setDescription] = useState('');
   const [busy,setBusy] = useState(false);
   const [error,setError] = useState('');
-  const [sent,setSent] = useState(false);
 
   function close() {
     if (busy || ((title.trim() || description.trim()) && !window.confirm('Descartar o relato?'))) return;
@@ -47,7 +46,6 @@ export function FeedbackButton({module}: {module:string}) {
       setTitle('');
       setDescription('');
       setKind('problem');
-      setSent(true);
     } catch (error) {
       setError((error as Error).message);
     } finally {
@@ -57,10 +55,8 @@ export function FeedbackButton({module}: {module:string}) {
 
   return <>
     <button type="button" className="feedback-trigger" onClick={()=>{
-      setSent(false);
       dialog.current?.showModal();
     }}><MessageSquarePlus size={16} aria-hidden="true"/> Relatar problema ou melhoria</button>
-    <span className="feedback-confirmation" role="status">{sent?'Relato enviado aos administradores.':''}</span>
     <dialog ref={dialog} className="feedback-dialog" aria-labelledby="feedback-title"
       onCancel={event=>{event.preventDefault();close();}}>
       <form onSubmit={submit}>

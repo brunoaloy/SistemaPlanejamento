@@ -1880,9 +1880,32 @@ def missing_returns(c):
  sync=c.execute('SELECT synced_at FROM siga_sync WHERE id=1').fetchone()
  return {'items':items,'siga_synced_at':sync['synced_at'] if sync else ''}
 
+def planner_schedule(c,user):
+ """Programação por equipe do programador: hoje e os quatro dias úteis seguintes."""
+ today=datetime.date.today(); days=[today]
+ while len(days)<5:
+  following=days[-1]+datetime.timedelta(days=1)
+  while following.weekday()>4: following+=datetime.timedelta(days=1)
+  days.append(following)
+ days=[day.isoformat() for day in days]
+ codes=json.dumps(user['team_codes'])
+ counts={(row['team_code'],row['scheduled_date']):row['total'] for row in c.execute('''SELECT team_code,scheduled_date,COUNT(*) AS total FROM program_services
+  WHERE scheduled_date BETWEEN ? AND ? AND team_code IN (SELECT value FROM json_each(?)) GROUP BY team_code,scheduled_date''',(days[0],days[-1],codes))}
+ off={}
+ for row in c.execute('''SELECT team_code,type,start_date,end_date FROM unavailabilities
+  WHERE start_date<=? AND end_date>=? AND team_code IN (SELECT value FROM json_each(?))''',(days[-1],days[0],codes)):
+  for day in days:
+   if row['start_date']<=day<=row['end_date']: off[(row['team_code'],day)]=row['type']
+ order={team:index for index,team in enumerate(PRIMARY_TEAMS)}
+ teams=sorted(user['team_codes'],key=lambda team:(order.get(team,999),team))
+ unscheduled=c.execute('SELECT COUNT(*) FROM program_services p WHERE '+PENDING_FILTERS['unassigned']+' AND p.team_code IN (SELECT value FROM json_each(?))',(codes,)).fetchone()[0]
+ return {'today':days[0],'days':days,'unscheduled':unscheduled,
+  'schedule':[{'team':team,'days':[{'total':counts.get((team,day),0),'off':off.get((team,day),'')} for day in days]} for team in teams]}
+
 def my_day(c,user):
  """Tela inicial: o que precisa de ação hoje, dentro das equipes da conta."""
- scoped=user.get('profile') in ('planner','supervisor')
+ if user.get('profile')=='planner': return planner_schedule(c,user)
+ scoped=user.get('profile')=='supervisor'
  allowed=lambda team: not scoped or team in user['team_codes']
  today=datetime.date.today()
  following=today+datetime.timedelta(days=1)
@@ -1909,7 +1932,7 @@ def my_day(c,user):
   'teams':[{'team':team,'total':values[0],'returned':values[1]} for team,values in sorted(teams.items(),key=lambda pair:(order.get(pair[0],999),pair[0]))],
   'next_date':next_day,'next_total':sum(next_teams.values()),
   'next_empty':[team for team in PRIMARY_TEAMS if allowed(team) and team not in next_teams and team not in off.get(next_day,{})],
-  'unscheduled':sum(not team.strip() or allowed(team) for team in unscheduled),
+  'unscheduled':sum(allowed(team) for team in unscheduled),
   'unavailable':[{'team':team,'type':kind} for team,kind in sorted(off.get(day,{}).items())],
   'tickets':c.execute("SELECT COUNT(*) FROM user_feedback WHERE status<>'resolved'").fetchone()[0] if user.get('role')=='admin' else None}
 
@@ -2987,10 +3010,11 @@ class Handler(BaseHTTPRequestHandler):
     p=self._json()
     with database() as c:
      c.execute('BEGIN IMMEDIATE')
-     if path.endswith('/photos'): return send(self,200,{'ok':True,'saved':save_siga_photo(c,p)})
-     if path.endswith('/checked'):
-      mark_siga_checked(c,p); return send(self,200,{'ok':True})
-     return send(self,200,{'ok':True,'saved':save_siga_activities(c,p.get('activities'),p.get('captured_at'))})
+     # Só responde depois de sair do bloco, com a gravação concluída.
+     if path.endswith('/photos'): result={'ok':True,'saved':save_siga_photo(c,p)}
+     elif path.endswith('/checked'): mark_siga_checked(c,p); result={'ok':True}
+     else: result={'ok':True,'saved':save_siga_activities(c,p.get('activities'),p.get('captured_at'))}
+    return send(self,200,result)
    except InvalidRequest as error: return send(self,400,{'error':str(error)})
    except Exception: return self._internal_error()
   if not self._valid_origin(): return
@@ -3337,6 +3361,7 @@ class Handler(BaseHTTPRequestHandler):
        c.execute("UPDATE app_users SET status='active' WHERE id=?",(uid,))
       else:
        c.execute("UPDATE app_users SET status='inactive' WHERE id=?",(uid,)); c.execute('DELETE FROM app_sessions WHERE user_id=?',(uid,))
+      c.commit()
       return send(self,200,{'ok':True})
      if action=='role':
       requested=str(p.get('role',''))
@@ -3444,6 +3469,7 @@ class Handler(BaseHTTPRequestHandler):
       if not self._teams_allowed(existing['team_code'],data['team_code']): return
      if data['locality']: c.execute('INSERT OR IGNORE INTO extra_demand_cities(name) VALUES(?)',(data['locality'],))
      cur=c.execute('INSERT INTO extra_demands('+','.join(fields)+',created_by,created_at,updated_by,updated_at) VALUES('+','.join('?' for _ in range(len(fields)+4))+')',tuple(data[k] for k in fields)+(actor,now,actor,now))
+     c.commit()
      return send(self,201,{'ok':True,'id':cur.lastrowid,'created_by':actor})
    if path=='/api/extra-demands/cities':
     name=str(p.get('name','')).strip()
@@ -3452,6 +3478,7 @@ class Handler(BaseHTTPRequestHandler):
      require_operator(c)
      try: c.execute('INSERT INTO extra_demand_cities(name) VALUES(?)',(name,))
      except sqlite3.IntegrityError: pass
+     c.commit()
      return send(self,201,{'ok':True,'name':name})
    if path=='/api/unavailabilities':
     start=str(p.get('start_date','')).strip(); end=str(p.get('end_date','')).strip()
@@ -3785,7 +3812,9 @@ class Handler(BaseHTTPRequestHandler):
      sid=cur.lastrowid
      if p.get('scheduled_date') and p.get('team_code'): add_history(c,sid,p['team_code'],p['scheduled_date'],p.get('status',''),p.get('reason',''),actor,'Cadastro')
      refresh_current_return(c,os)
-     return send(self,201,out(c,c.execute('SELECT * FROM program_services WHERE id=?',(sid,)).fetchone()))
+     created=out(c,c.execute('SELECT * FROM program_services WHERE id=?',(sid,)).fetchone())
+     c.commit()
+     return send(self,201,created)
    return send(self,404,{'error':'Rota não encontrada.'})
   except InvalidRequest as e: return send(self,400,{'error':str(e)})
   except Exception: return self._internal_error()
