@@ -1818,6 +1818,19 @@ def avatar_versions():
  if not AVATAR_DIR.is_dir(): return {}
  return {int(p.stem):int(p.stat().st_mtime) for p in AVATAR_DIR.glob('*.jpg') if p.stem.isdigit()}
 
+def ensure_chat_reads(c):
+ ensure_admin_chat(c)
+ c.execute('CREATE TABLE IF NOT EXISTS admin_chat_reads(user_id INTEGER PRIMARY KEY,last_id INTEGER NOT NULL)')
+
+def chat_unread(c,user_id):
+ """Mensagens que este administrador ainda não viu, sem contar as dele."""
+ ensure_chat_reads(c)
+ seen=c.execute('SELECT last_id FROM admin_chat_reads WHERE user_id=?',(user_id,)).fetchone()
+ params=(seen['last_id'] if seen else 0,user_id)
+ total=c.execute('SELECT COUNT(*) FROM admin_chat WHERE id>? AND user_id<>?',params).fetchone()[0]
+ latest=c.execute('SELECT id,author,substr(text,1,160) AS text FROM admin_chat WHERE id>? AND user_id<>? ORDER BY id DESC LIMIT 1',params).fetchone()
+ return {'unread':total,'latest':dict(latest) if latest else None}
+
 def chat_notice(c,text,feedback_id=None):
  """Mensagem automática do sistema no chat dos administradores (user_id 0)."""
  ensure_admin_chat(c)
@@ -2348,6 +2361,9 @@ class Handler(BaseHTTPRequestHandler):
   if path=='/api/admin/siga/status':
    if not self._require_admin(): return
    with database() as c: return send(self,200,siga_photo_status(c))
+  if path=='/api/admin/chat/unread':
+   if not self._require_admin(): return
+   with database() as c: return send(self,200,chat_unread(c,self.user['id']))
   if path=='/api/admin/chat/returns':
    if not self._require_admin(): return
    with database() as c: return send(self,200,missing_returns(c))
@@ -2986,6 +3002,16 @@ class Handler(BaseHTTPRequestHandler):
    if not self._authorize() or not self._profile_access('POST',path): return
    if path=='/api/presence/offline':
     LAST_SEEN.pop(self.user['id'],None); return send(self,200,{'ok':True})
+   if path=='/api/admin/chat/read':
+    if not self._require_admin(): return
+    last_id=p.get('last_id')
+    if type(last_id) is not int or last_id<0: raise InvalidRequest('Mensagem inválida.')
+    with database() as c:
+     ensure_chat_reads(c)
+     # Nunca marca além da última mensagem existente nem volta para trás.
+     c.execute('''INSERT INTO admin_chat_reads(user_id,last_id) VALUES(?,MIN(?,(SELECT COALESCE(MAX(id),0) FROM admin_chat)))
+      ON CONFLICT(user_id) DO UPDATE SET last_id=MAX(last_id,excluded.last_id)''',(self.user['id'],last_id))
+    return send(self,200,{'ok':True})
    if path=='/api/admin/chat/clear':
     if not self._require_admin(): return
     with database() as c:

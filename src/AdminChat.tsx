@@ -1,5 +1,6 @@
 import {useEffect,useRef,useState} from 'react';
-import {Bot,Camera,ClipboardCheck,ClipboardList,MessageSquare,Send} from 'lucide-react';
+import {Bot,Camera,ClipboardCheck,ClipboardList,MessageSquare,Send,Volume2,VolumeX} from 'lucide-react';
+import {playChatSound} from './ChatNotifier';
 import MissingReturns from './MissingReturns';
 import './adminChat.css';
 
@@ -33,7 +34,7 @@ async function squareJpeg(file:File){
 }
 
 // Chat interno dos administradores, com a caixa de chamados ao lado.
-export default function AdminChat({onOpenReports,onOpenOrder,onReturn,editorOpen=false,online:appOnline}:{onOpenReports?:()=>void;onReturn:(id:number)=>void;onOpenOrder:(id:number)=>void;editorOpen?:boolean;online?:Person[]}){
+export default function AdminChat({onOpenReports,onOpenOrder,onReturn,sound,onSound,editorOpen=false,online:appOnline}:{sound:boolean;onSound:(on:boolean)=>void;onOpenReports?:()=>void;onReturn:(id:number)=>void;onOpenOrder:(id:number)=>void;editorOpen?:boolean;online?:Person[]}){
  const [panel,setPanel]=useState<'tickets'|'returns'>('tickets');
  const [missing,setMissing]=useState<number|null>(null);
  const [messages,setMessages]=useState<Message[]>([]);
@@ -85,6 +86,14 @@ export default function AdminChat({onOpenReports,onOpenOrder,onReturn,editorOpen
   }catch{/* tenta de novo na próxima atualização */}
  }
  useEffect(()=>{void load();void loadBoard();const timer=window.setInterval(()=>void load(),3000);const boardTimer=window.setInterval(()=>void loadBoard(),30000);return ()=>{window.clearInterval(timer);window.clearInterval(boardTimer)}},[]);
+ // Marca como lidas as mensagens carregadas, só com a página visível.
+ useEffect(()=>{
+  const newest=messages[messages.length-1]?.id;
+  if(!newest)return;
+  const markRead=()=>{if(document.visibilityState==='visible')void fetch('/api/admin/chat/read',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({last_id:newest})}).catch(()=>undefined)};
+  markRead();document.addEventListener('visibilitychange',markRead);
+  return ()=>document.removeEventListener('visibilitychange',markRead);
+ },[messages]);
  useEffect(()=>{if(stick.current&&list.current)list.current.scrollTop=list.current.scrollHeight},[messages]);
 
  async function send(){
@@ -182,6 +191,7 @@ export default function AdminChat({onOpenReports,onOpenOrder,onReturn,editorOpen
    <div className="chat-online" title="Ativos no último minuto">
     <span className="chat-online-label">Online agora · {online.length}</span>
     {online.map(person=><span key={person.id} className="chat-online-person">{avatar(person.id,person.name,22)}<span>{person.name}<small>{person.role}</small></span></span>)}
+    <button type="button" className="chat-sound" aria-pressed={sound} title={sound?'Desligar o som das mensagens':'Ligar o som das mensagens'} onClick={()=>{onSound(!sound);if(!sound)playChatSound()}}>{sound?<Volume2 size={15}/>:<VolumeX size={15}/>} {sound?'Som ligado':'Som desligado'}</button>
     {'Notification' in window&&Notification.permission==='default'&&<button type="button" className="link" onClick={()=>void Notification.requestPermission()}>Ativar avisos na área de trabalho</button>}
    </div>
   </header>

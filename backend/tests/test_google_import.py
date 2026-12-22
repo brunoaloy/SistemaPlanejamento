@@ -371,6 +371,29 @@ class GoogleImportTest(unittest.TestCase):
         self.assertEqual((status or "",history),("",0))
         with closing(self.app.connect()) as db:
             self.assertEqual(db.execute("SELECT status FROM siga_activities WHERE aid='901'").fetchone()[0],"concluído")
+    def test_chat_unread_messages_per_admin(self):
+        self.assertEqual(self.call("/admin/chat/unread", "usuario")[0], 403)
+        self.assertEqual(self.call("/admin/chat/read", "usuario", {"last_id": 1})[0], 403)
+        def unread(user):
+            status, data = self.call("/admin/chat/unread", user)
+            self.assertEqual(status, 200)
+            return data["unread"]
+        start = unread("admin-b")
+        self.call("/admin/chat", "admin-a", {"text": "Primeira"})
+        last = self.call("/admin/chat", "admin-a", {"text": "Segunda"})[1]["id"]
+        data = self.call("/admin/chat/unread", "admin-b")[1]
+        self.assertEqual((data["unread"], data["latest"]["text"], data["latest"]["author"]), (start + 2, "Segunda", "admin-a"))
+        self.assertEqual(unread("admin-a"), start)
+        self.assertEqual(self.call("/admin/chat/read", "admin-b", {"last_id": 999999})[0], 200)
+        self.assertEqual(unread("admin-b"), 0)
+        # marcar uma mensagem antiga não volta atrás, e o que chega depois conta
+        self.assertEqual(self.call("/admin/chat/read", "admin-b", {"last_id": last - 1})[0], 200)
+        self.assertEqual(unread("admin-b"), 0)
+        self.call("/admin/chat", "admin-a", {"text": "Terceira"})
+        self.assertEqual(unread("admin-b"), 1)
+        for wrong in ("1", -1, None, True):
+            self.assertEqual(self.call("/admin/chat/read", "admin-b", {"last_id": wrong})[0], 400)
+
     def test_missing_returns_in_admin_chat(self):
         team = self.app.PRIMARY_TEAMS[0]
         today = datetime.now().date()

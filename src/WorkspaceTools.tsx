@@ -6,9 +6,9 @@ type SearchResult={id:number;execution_order:string;team_code:string;scheduled_d
 type Destination={label:string;section:string};
 const normalize=(value:string)=>value.normalize('NFD').replace(/\p{Diacritic}/gu,'').toLowerCase();
 
-export function WorkspaceTools({destinations,onNavigate,onOpenOrder,admin,feedbackCount,expanded,onExpand}:{
+export function WorkspaceTools({destinations,onNavigate,onOpenOrder,admin,feedbackCount,chatUnread,expanded,onExpand}:{
  destinations:Destination[];onNavigate:(section:string)=>void;onOpenOrder:(id:number)=>void;
- admin:boolean;feedbackCount:number;expanded:boolean;onExpand:()=>void;
+ admin:boolean;feedbackCount:number;chatUnread:number;expanded:boolean;onExpand:()=>void;
 }){
  const searchDialog=useRef<HTMLDialogElement>(null);
  const notifications=useRef<HTMLDialogElement>(null);
@@ -30,7 +30,7 @@ export function WorkspaceTools({destinations,onNavigate,onOpenOrder,admin,feedba
   void check();const timer=window.setInterval(check,60000);
   return ()=>{active=false;controller.abort();window.clearInterval(timer)}
  },[]);
- const notificationCount=(admin?feedbackCount:0)+pendingCount;
+ const notificationCount=(admin?feedbackCount+chatUnread:0)+pendingCount;
  function openSearch(){setSearchOpen(true);searchDialog.current?.showModal();searchInput.current?.focus()}
  useEffect(()=>{
   const listener=(event:KeyboardEvent)=>{
@@ -73,6 +73,7 @@ export function WorkspaceTools({destinations,onNavigate,onOpenOrder,admin,feedba
   </dialog>
   <dialog ref={notifications} className="workspace-dialog notification-dialog">
    <div className="workspace-dialog-heading"><h2>Notificações</h2><button type="button" aria-label="Fechar notificações" onClick={()=>notifications.current?.close()}><X size={18}/></button></div>
+   {admin&&<button className="notification-line" onClick={()=>{notifications.current?.close();onNavigate('Chat dos admins')}}><Bell size={19}/><span><b>{chatUnread===1?'1 mensagem não lida':chatUnread+' mensagens não lidas'}</b><small>Chat dos administradores</small></span><ArrowRight size={16}/></button>}
    {admin&&<button className="notification-line" onClick={()=>{notifications.current?.close();onNavigate('Relatos')}}><Bell size={19}/><span><b>{feedbackCount} relato(s) pendente(s)</b><small>Gestão de problemas e melhorias</small></span><ArrowRight size={16}/></button>}
    <button className="notification-line" onClick={()=>{notifications.current?.close();onNavigate('Meus relatos')}}><span><b>Meus relatos</b><small>Acompanhar respostas e atualizações</small></span><ArrowRight size={16}/></button>
    <button className="notification-line" onClick={()=>{notifications.current?.close();onNavigate('Pendências')}}><span><b>{pendingCount} programação(ões) sem retorno</b><small>Acompanhar pendências de execução</small></span><ArrowRight size={16}/></button>
