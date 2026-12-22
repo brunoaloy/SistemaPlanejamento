@@ -1880,6 +1880,97 @@ def missing_returns(c):
  sync=c.execute('SELECT synced_at FROM siga_sync WHERE id=1').fetchone()
  return {'items':items,'siga_synced_at':sync['synced_at'] if sync else ''}
 
+def ensure_finance(c):
+ c.execute('''CREATE TABLE IF NOT EXISTS finance_closings(id INTEGER PRIMARY KEY AUTOINCREMENT,kind TEXT NOT NULL CHECK(kind IN ('program','extra')),source_id INTEGER NOT NULL,
+  execution_order TEXT NOT NULL,team_code TEXT NOT NULL,service_date TEXT NOT NULL,service TEXT NOT NULL,quantity TEXT NOT NULL,unit_cents INTEGER,total_cents INTEGER NOT NULL CHECK(total_cents>=0),
+  charged INTEGER NOT NULL,note TEXT NOT NULL,closed_by TEXT NOT NULL,closed_at TEXT NOT NULL,reopened_by TEXT NOT NULL DEFAULT '',reopened_at TEXT NOT NULL DEFAULT '',reopen_reason TEXT NOT NULL DEFAULT '')''')
+ # Uma ordem só pode ter um fechamento válido; os reabertos ficam guardados como histórico.
+ c.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_finance_active ON finance_closings(kind,source_id) WHERE reopened_at=''")
+ c.execute('CREATE INDEX IF NOT EXISTS idx_finance_date ON finance_closings(service_date)')
+
+FINANCE_EXTRA_DATE="COALESCE(NULLIF(TRIM(e.completion_date),''),e.scheduled_date)"
+def finance_open(c,start='',end='',program_ids=None,extra_ids=None):
+ """Ordens executadas ainda sem fechamento, com o valor calculado e os motivos para conferir."""
+ chosen=program_ids is not None
+ programs=c.execute("SELECT p.id,TRIM(p.execution_order) AS execution_order,p.team_code,p.scheduled_date AS day,'program' AS kind FROM program_services p WHERE TRIM(p.status)='Executado' AND "
+  +('p.id IN (SELECT value FROM json_each(?))' if chosen else 'p.scheduled_date BETWEEN ? AND ?')
+  +" AND NOT EXISTS(SELECT 1 FROM finance_closings f WHERE f.kind='program' AND f.source_id=p.id AND f.reopened_at='') ORDER BY day,p.team_code,p.id",
+  (json.dumps(program_ids),) if chosen else (start,end)).fetchall()
+ extras=c.execute(f"SELECT e.id,TRIM(e.execution_order) AS execution_order,e.team_code,{FINANCE_EXTRA_DATE} AS day,'extra' AS kind,e.anomaly_description,e.defect_qty FROM extra_demands e WHERE TRIM(e.status)='Executado' AND "
+  +('e.id IN (SELECT value FROM json_each(?))' if chosen else FINANCE_EXTRA_DATE+' BETWEEN ? AND ?')
+  +" AND NOT EXISTS(SELECT 1 FROM finance_closings f WHERE f.kind='extra' AND f.source_id=e.id AND f.reopened_at='') ORDER BY day,e.team_code,e.id",
+  (json.dumps(extra_ids or []),) if chosen else (start,end)).fetchall()
+ prices=service_prices(c); sources=latest_service_payloads(c,(row['execution_order'] for row in programs))
+ orders=json.dumps(sorted({row['execution_order'] for row in (*programs,*extras) if any(char.isdigit() for char in row['execution_order'])}))
+ repeated={}
+ for row in c.execute(f'''SELECT 'program' AS kind,p.id,TRIM(p.execution_order) AS execution_order,p.team_code,p.scheduled_date AS day FROM program_services p WHERE TRIM(p.status)='Executado' AND TRIM(p.execution_order) IN (SELECT value FROM json_each(?))
+  UNION ALL SELECT 'extra',e.id,TRIM(e.execution_order),e.team_code,{FINANCE_EXTRA_DATE} FROM extra_demands e WHERE TRIM(e.status)='Executado' AND TRIM(e.execution_order) IN (SELECT value FROM json_each(?))''',(orders,orders)):
+  repeated.setdefault(row['execution_order'],[]).append(row)
+ closed={(row['kind'],row['source_id']) for row in c.execute("SELECT kind,source_id FROM finance_closings WHERE reopened_at=''")}
+ result=[]
+ for row in (*programs,*extras):
+  extra=row['kind']=='extra'; source={} if extra else sources.get(row['execution_order'],{})
+  service=str((row['anomaly_description'] if extra else source.get('DESCRIÇÃO DA AÇÃO P/ DEF')) or '').strip()
+  amount=str((row['defect_qty'] if extra else source.get('qtd_def')) or '').strip()
+  price=price_for(prices,service); unit=service_price_cents(price['amount']) if price else None
+  by_meter=bool(price) and price['program_cents'] is None
+  quantity=str(int(amount)) if re.fullmatch(r'\d{1,6}',amount) and int(amount)>0 else '1'
+  reasons=[]
+  if extra: reasons.append('Demanda extra: confirme o serviço e o valor.')
+  if not price: reasons.append('Serviço sem preço no catálogo: informe o valor.')
+  elif by_meter: reasons.append('Cobrada por metro: informe a metragem.')
+  elif quantity!='1': reasons.append(f'A base indica quantidade {quantity}: confirme quantos serão cobrados.')
+  for other in repeated.get(row['execution_order'],[]):
+   if (other['kind'],other['id'])==(row['kind'],row['id']): continue
+   day='/'.join(reversed((other['day'] or '').split('-'))) or 'sem data'
+   reasons.append(f"Também consta como executada em {day} ({other['team_code'] or 'sem equipe'})"+(', já fechada.' if (other['kind'],other['id']) in closed else '.'))
+  result.append({'key':f"{row['kind']}-{row['id']}",'kind':row['kind'],'id':row['id'],'order':row['execution_order'] or 'Sem ordem','team':row['team_code'] or '','date':row['day'] or '','service':service,
+   'unit':price['unit'] if price else '','unit_cents':unit,'by_meter':by_meter,'quantity':'' if by_meter else quantity,
+   'cents':unit if price and not reasons else None,'reasons':reasons})
+ return result
+
+def finance_closing(c,start,end):
+ ensure_finance(c)
+ closed=[{'id':row['id'],'kind':row['kind'],'order':row['execution_order'],'team':row['team_code'],'date':row['service_date'],'service':row['service'],'quantity':row['quantity'],
+  'unit_cents':row['unit_cents'],'cents':row['total_cents'],'charged':bool(row['charged']),'note':row['note'],'closed_by':row['closed_by'],'closed_at':row['closed_at'],'changed':row['current']!='Executado'}
+  for row in c.execute('''SELECT f.*,TRIM(COALESCE(CASE f.kind WHEN 'program' THEN (SELECT status FROM program_services WHERE id=f.source_id) ELSE (SELECT status FROM extra_demands WHERE id=f.source_id) END,'')) AS current
+   FROM finance_closings f WHERE f.reopened_at='' AND f.service_date BETWEEN ? AND ? ORDER BY f.closed_at DESC,f.id DESC''',(start,end))]
+ return {'start':start,'end':end,'open':finance_open(c,start,end),'closed':closed}
+
+def finance_close(c,items,actor):
+ """Grava os fechamentos; o valor é sempre recalculado aqui e precisa bater com o que a pessoa viu."""
+ if not isinstance(items,list) or not 1<=len(items)<=3000: raise InvalidRequest('Selecione as ordens do fechamento.')
+ wanted={}
+ for item in items:
+  if not isinstance(item,dict) or item.get('kind') not in ('program','extra') or type(item.get('id')) is not int or type(item.get('cents')) is not int: raise InvalidRequest('Fechamento inválido.')
+  wanted[(item['kind'],item['id'])]=item
+ if len(wanted)!=len(items): raise InvalidRequest('A mesma ordem foi enviada duas vezes.')
+ found={(row['kind'],row['id']):row for row in finance_open(c,program_ids=[key[1] for key in wanted if key[0]=='program'],extra_ids=[key[1] for key in wanted if key[0]=='extra'])}
+ now=datetime.datetime.now().isoformat(timespec='seconds')
+ for key,item in wanted.items():
+  row=found.get(key)
+  if not row: raise FinanceConflict('Uma das ordens já foi fechada ou não está mais como Executado. A lista foi atualizada.')
+  note=str(item.get('note') or '').strip()[:300]; charged=True; unit=row['unit_cents']; quantity=''
+  if item.get('skip') is True:
+   if not note: raise InvalidRequest('Informe por que a ordem não será cobrada.')
+   charged=False; cents=0; unit=None
+  elif item.get('manual') is True:
+   cents=item['cents']; unit=None
+   if not 0<cents<=10_000_000_00: raise InvalidRequest('Informe um valor maior que zero.')
+  elif 'quantity' in item:
+   quantity=str(item['quantity'])
+   if unit is None or not re.fullmatch(r'\d{1,6}(\.\d{1,3})?' if row['by_meter'] else r'\d{1,6}',quantity) or Decimal(quantity)<=0: raise InvalidRequest('Informe uma quantidade maior que zero.')
+   cents=int((Decimal(unit)*Decimal(quantity)).quantize(Decimal(1),rounding=ROUND_HALF_UP))
+  else:
+   if row['reasons']: raise FinanceConflict(f"A ordem {row['order']} precisa ser conferida antes de fechar.")
+   cents=unit; quantity='1'
+  if cents!=item['cents']: raise FinanceConflict(f"O valor da ordem {row['order']} mudou. Confira de novo antes de fechar.")
+  c.execute('INSERT INTO finance_closings(kind,source_id,execution_order,team_code,service_date,service,quantity,unit_cents,total_cents,charged,note,closed_by,closed_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)',
+   (*key,row['order'],row['team'],row['date'],row['service'],quantity,unit,cents,charged,note,actor,now))
+ return len(wanted)
+
+class FinanceConflict(Exception): pass
+
 def planner_schedule(c,user):
  """Programação por equipe do programador: hoje e os quatro dias úteis seguintes."""
  today=datetime.date.today(); days=[today]
@@ -2358,12 +2449,13 @@ class Handler(BaseHTTPRequestHandler):
   if not profile or self.user['role']=='admin': return True
   allowed=False
   if method=='GET':
-   allowed=(path in PROFILE_READ or (profile in ('planner','supervisor') and 'planning' in self.user['write_modules'] and path=='/api/planning/suggestions') or (self.user['can_view_values'] and path in PROFILE_FINANCE_READ)
+   allowed=(path in PROFILE_READ or (profile=='finance' and path=='/api/finance/closing') or (profile in ('planner','supervisor') and 'planning' in self.user['write_modules'] and path=='/api/planning/suggestions') or (self.user['can_view_values'] and path in PROFILE_FINANCE_READ)
     or (profile=='supervisor' and path in PROFILE_SUPERVISOR_READ)
     or (profile=='supervisor' and self.user['can_export'] and self.user['can_view_values'] and path=='/api/services/export')
     or bool(re.fullmatch(r'/api/program-services/[0-9]+',path)) or bool(re.fullmatch(r'/api/siga/photos/[0-9]+',path)) or bool(re.fullmatch(r'/api/avatars/[0-9]{1,9}',path)))
   elif method=='POST':
    allowed=(path in ('/api/feedback','/api/account/avatar','/api/presence/offline','/api/auth/change-password','/api/program-services/selection')
+    or (profile=='finance' and path=='/api/finance/close')
     or (profile in ('planner','supervisor') and path in PROFILE_PLANNING_WRITE)
     or (profile=='supervisor' and path in ('/api/services/return','/api/services/return-bulk'))
     or (profile=='supervisor' and self.user['can_export'] and path=='/api/elisandro/export'))
@@ -2386,6 +2478,10 @@ class Handler(BaseHTTPRequestHandler):
   if teams and all(team in self.user['team_codes'] for team in teams): return True
   send(self,403,{'error':'A ação só pode ser realizada nas equipes vinculadas à sua conta.'})
   return False
+
+ def _require_finance(self):
+  if self.user.get('role')=='admin' or self.user.get('profile')=='finance' and self.user['can_view_values']: return True
+  send(self,403,{'error':'Acesso restrito ao financeiro.'}); return False
 
  def _require_admin(self):
   if not self.user or self.user.get('role')!='admin':
@@ -2431,6 +2527,14 @@ class Handler(BaseHTTPRequestHandler):
     with database() as c:
      return send(self,200,activity_page(c,self.user,order,q.get('category',[''])[0],q.get('team',[''])[0],q.get('start',[''])[0],q.get('end',[''])[0],int(q.get('limit',['25'])[0]),int(q.get('offset',['0'])[0])))
    except ValueError as error: return send(self,400,{'error':str(error)})
+  if path=='/api/finance/closing':
+   if not self._require_finance(): return
+   try:
+    start,end=(datetime.date.fromisoformat(q.get(name,[''])[0]) for name in ('start','end'))
+    if not 0<=(end-start).days<=92: raise ValueError
+   except ValueError: return send(self,400,{'error':'Informe um período de até 3 meses.'})
+   with database() as c: result=finance_closing(c,start.isoformat(),end.isoformat())
+   return send(self,200,result)
   if path=='/api/my-day':
    with database() as c: return send(self,200,my_day(c,self.user))
   if path=='/api/operations/pending':
@@ -3090,6 +3194,23 @@ class Handler(BaseHTTPRequestHandler):
    if not self._authorize() or not self._profile_access('POST',path): return
    if path=='/api/presence/offline':
     LAST_SEEN.pop(self.user['id'],None); return send(self,200,{'ok':True})
+   if path=='/api/finance/close':
+    if not self._require_finance(): return
+    try:
+     with database() as c:
+      ensure_finance(c); c.commit(); c.execute('BEGIN IMMEDIATE')
+      total=finance_close(c,p.get('items'),self.user['display_name'])
+    except FinanceConflict as error: return send(self,409,{'error':str(error)})
+    return send(self,200,{'closed':total})
+   if path=='/api/finance/reopen':
+    if not self._require_admin(): return
+    reason=str(p.get('reason') or '').strip()[:300]
+    if type(p.get('id')) is not int or not reason: raise InvalidRequest('Informe o motivo da reabertura.')
+    with database() as c:
+     ensure_finance(c)
+     changed=c.execute("UPDATE finance_closings SET reopened_by=?,reopened_at=?,reopen_reason=? WHERE id=? AND reopened_at=''",(self.user['display_name'],datetime.datetime.now().isoformat(timespec='seconds'),reason,p['id'])).rowcount
+    if not changed: return send(self,409,{'error':'Este fechamento já foi reaberto.'})
+    return send(self,200,{'ok':True})
    if path=='/api/admin/restart-notice':
     if not self._require_admin(): return
     minutes=p.get('minutes')

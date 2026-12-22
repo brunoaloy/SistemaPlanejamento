@@ -15,7 +15,7 @@ import {FeedbackButton, FeedbackAdmin, MyFeedback} from './Feedback';
 import {Fragment,useEffect,useMemo,useRef,useState} from 'react';
 import {createPortal} from 'react-dom';
 import {normalizeReturnBulkStatus, parseReturnBulkGrid, RETURN_BULK_STATUSES, serializeReturnBulkGrid} from './returnBulkGrid';
-import {MapPinned,LayoutDashboard,CalendarDays,CalendarX,Database,Calculator,ClipboardList,Users,FileText,Settings,ChevronLeft,ChevronRight,ChevronDown,Layers,Bell,FolderOpen,Plus,Upload,Search,Download,CheckCircle2,AlertCircle,X,FileSpreadsheet,HardDrive,RefreshCw,Save,Trash2,Copy,Eye,EyeOff,Clock3,PanelLeftClose,PanelLeftOpen,MessageSquare,Sun} from 'lucide-react';
+import {MapPinned,LayoutDashboard,CalendarDays,CalendarX,Database,Calculator,ClipboardList,Users,FileText,Settings,ChevronLeft,ChevronRight,ChevronDown,Layers,Bell,FolderOpen,Plus,Upload,Search,Download,CheckCircle2,AlertCircle,X,FileSpreadsheet,HardDrive,RefreshCw,Save,Trash2,Copy,Eye,EyeOff,Clock3,PanelLeftClose,PanelLeftOpen,MessageSquare,Sun,Wallet} from 'lucide-react';
 import {readWorkbook,ImportedRow} from './importWorkbook';
 import { goalPercent, goalStatus } from './teamGoals';
 import WeeklyReports from './WeeklyReports';
@@ -25,6 +25,7 @@ import EmergencyCalendar from './EmergencyCalendar';
 import ServiceValues from './ServiceValues';
 import ProductionSheet from './ProductionSheet';
 import ServiceBudget from './ServiceBudget';
+import FinanceClosing from './FinanceClosing';
 import { DAYS, br, iso, isoWeekInfo, monday, todayISO } from './calendarDates';
 const API='';
 type ThemePreference='system'|'light'|'dark';
@@ -429,6 +430,7 @@ function sectionLabel(name:string){return name==='Elisandro'?'SIPROG':name==='De
 function profileSectionAllowed(user:AuthUser|null,section:string){
  if(section==='Atualizar sistema')return user?.role==='admin';
  if(section==='Chat dos admins')return user?.role==='admin';
+ if(section==='Fechamento')return user?.role==='admin'||user?.profile==='finance'&&!!user.can_view_values;
  if(!user?.profile)return true;
  if(['Meu dia','Pendências','Mapa','Calendário','Cadastro de serviços','Indisponibilidades','Agenda de emergências','Demandas Extras','Equipes','Configurações','Meus relatos','Versões','Atividades'].includes(section))return true;
  if(['Visão Geral','Valores','Inteligência operacional','Apresentação'].includes(section))return !!user.can_view_values;
@@ -1167,7 +1169,7 @@ export default function App(){
   void poll(true);
   return ()=>{stopped=true;window.clearTimeout(timer);refreshRequest.current?.abort();};
  },[authMode,section,calendarScope,cadastroView]);
- async function handleAuthenticated(user:AuthUser){setCurrentUser(user);setOperatorName(user.display_name);setAuthMode('app');setSection('Meu dia')}
+ async function handleAuthenticated(user:AuthUser){setCurrentUser(user);setOperatorName(user.display_name);setAuthMode('app');setSection(user.profile==='finance'&&user.can_view_values?'Fechamento':'Meu dia')}
  async function logout(){if(!allowCalendarClose())return;setCalendarCell(null);setRouteDirty(false);try{await fetch(`${API}/api/auth/logout`,{method:'POST'})}finally{setCurrentUser(null);setTimelineOrder('');setOperatorName('');setPendingPrograms([]);setCadastroResult(null);setReturnBulkSelectedIds([]);setReturnBulkTargets([]);setCalendarData({start:'',services:[]});setAuthMode('login');setSection('Meu dia')}}
  async function lookupOS(){setLookup(null);setLookupMsg('');if(!os.trim())return;try{const r=await fetch(`${API}/api/program-services/lookup?os=${encodeURIComponent(os.trim())}`);const d=await r.json();if(!r.ok)throw Error(d.error);setLookup(d);setLookupMsg(!d.found?'Ordem não encontrada na Base de dados.':d.state==='Já finalizada'?'Já finalizada':d.state==='Já programada'?'Já programada':'Encontrada e disponível. Campos E até J serão preenchidos automaticamente.')}catch(e){setLookupMsg(e instanceof Error?e.message:'Falha na consulta.')}}
  function openNew(){setModalDirty(false);if(!operatorName){setSection('Configurações');setNotice('Configure primeiro o nome do programador.');return}setEditing(null);setOs('');setTeam(PRIMARY[0]);setDate('');setAuth('');setIntervention('');setStatus('');setReason('');setObs('');setLookup(null);setLookupMsg('');setShowAdd(true)}
@@ -1439,7 +1441,8 @@ setProgramConflict(false);setModalDirty(false);setEditing(p);setOs(p.execution_o
  const dailyItems=[['Meu dia',Sun],['Calendário',CalendarDays],['Cadastro de serviços',ClipboardList],['Pendências',AlertCircle],['Mapa',MapPinned],...(currentUser?.role==='admin'?[['Chat dos admins',MessageSquare] as const]:[])] as const;
  const navigationGroups=[
   {id:'planejar',label:'Planejar',icon:Layers,items:[['Planejamento inteligente',ClipboardList],['Demandas Extras',FileSpreadsheet],['Agenda de emergências',Bell],['Indisponibilidades',CalendarX],['Elisandro',FileSpreadsheet]]},
-  {id:'resultados',label:'Resultados',icon:LayoutDashboard,items:[['Visão Geral',LayoutDashboard],['Produção',Calculator],['Relatórios',FileText],['Inteligência operacional',LayoutDashboard],['Valores',Calculator],['Orçamento',ClipboardList],['Apresentação',LayoutDashboard]]},
+  {id:'resultados',label:'Resultados',icon:LayoutDashboard,items:[['Visão Geral',LayoutDashboard],['Relatórios',FileText],['Inteligência operacional',LayoutDashboard],['Apresentação',LayoutDashboard]]},
+  {id:'financeiro',label:'Financeiro',icon:Wallet,items:[['Fechamento',CheckCircle2],['Orçamento',ClipboardList],['Valores',Calculator],['Produção',Calculator]]},
   {id:'consultas',label:'Consultas',icon:FolderOpen,items:[['Base de dados',Database],['Equipes',Users],['Atividades',Clock3]]},
   ...(currentUser?.role==='admin'?[{id:'administracao',label:'Administração',icon:Settings,items:[['Usuários',Users],['Relatos',ClipboardList],['Atualizar sistema',RefreshCw],['Central operacional',LayoutDashboard],['Agente moderador',Settings]]} as const]:[]),
  ] as const;
@@ -1639,6 +1642,7 @@ setProgramConflict(false);setModalDirty(false);setEditing(p);setOs(p.execution_o
  {section==='Meu dia'&&<MyDay canReturn={canReturn} chatUnread={chatUnread} editorOpen={showAdd||!!returning} onNavigate={setSection} onOpenOrder={id=>void openProgramById(id)} onReturn={id=>void openReturnById(id)} onOpenDay={openCalendarDay}/>}
  {section==='Visão Geral'&&profileSectionAllowed(currentUser,section)&&<Overview onOpenCalendar={openCalendarDay} onOpenPending={()=>setSection('Pendências')} onOpenReports={day=>{setWeek(monday(new Date(`${day}T12:00:00`)));setSection('Relatórios')}}/>}
  {section==='Agenda de emergências'&&<EmergencyCalendar/>}
+ {section==='Fechamento'&&profileSectionAllowed(currentUser,section)&&<FinanceClosing admin={currentUser.role==='admin'} allowExport={!currentUser.profile||!!currentUser.can_export} onNotice={setNotice}/>}
  {section==='Valores'&&<ServiceValues/>}
  {section==='Produção'&&<ProductionSheet/>}
  {section==='Orçamento'&&<ServiceBudget allowExport={!currentUser.profile||!!currentUser.can_export} teamCodes={teams.map(team=>team.code)}/>}
@@ -1724,7 +1728,7 @@ setProgramConflict(false);setModalDirty(false);setEditing(p);setOs(p.execution_o
  {section==='Agente moderador'&&currentUser.role==='admin'&&<AgentPanel/>}
  {section==='Usuários'&&currentUser.role==='admin'?<UserAdminPanel onNotice={setNotice} teams={teams}/>:null}
  {section==='Configurações'?<AccountSettings user={currentUser} onLogout={logout} onNotice={setNotice}/>:null}
- {!['Meu dia','Apresentação','Atividades','Atualizar sistema','Pendências','Visão Geral','Calendário','Agenda de emergências','Indisponibilidades','Demandas Extras','Cadastro de serviços','Base de dados','Serviços Executados','Ordens excluídas','Equipes','Configurações','Elisandro','Usuários','Relatos','Meus relatos','Versões','Chat dos admins','Central operacional','Inteligência operacional','Planejamento inteligente','Agente moderador','Mapa','Relatórios','Valores','Produção','Orçamento'].includes(section)?<section className="panel empty"><Settings/><b>{section}</b><span>Área prevista para etapa futura.</span></section>:null}
+ {!['Meu dia','Apresentação','Atividades','Atualizar sistema','Pendências','Visão Geral','Calendário','Agenda de emergências','Indisponibilidades','Demandas Extras','Cadastro de serviços','Base de dados','Serviços Executados','Ordens excluídas','Equipes','Configurações','Elisandro','Usuários','Relatos','Meus relatos','Versões','Chat dos admins','Central operacional','Inteligência operacional','Planejamento inteligente','Agente moderador','Mapa','Relatórios','Valores','Produção','Orçamento','Fechamento'].includes(section)?<section className="panel empty"><Settings/><b>{section}</b><span>Área prevista para etapa futura.</span></section>:null}
  <footer>
   <div>© 2026 Sistema de Planejamento V1.3.0. Todos os direitos reservados.</div>
   <div>Desenvolvido por Gilmar Armichi e Bruno Aloy.</div>

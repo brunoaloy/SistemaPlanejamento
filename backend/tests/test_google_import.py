@@ -371,6 +371,58 @@ class GoogleImportTest(unittest.TestCase):
         self.assertEqual((status or "",history),("",0))
         with closing(self.app.connect()) as db:
             self.assertEqual(db.execute("SELECT status FROM siga_activities WHERE aid='901'").fetchone()[0],"concluído")
+    def test_finance_closing(self):
+        team, day = self.app.PRIMARY_TEAMS[0], "2026-12-10"
+        services = {"9001": ("Serviço A", "1"), "9002": ("Serviço A", "4"), "9003": ("Serviço M", "1"), "9004": ("Sem preço", "1"), "9005": ("Serviço A", "1")}
+        with closing(self.app.connect()) as db, db:
+            db.execute("PRAGMA foreign_keys=OFF")
+            for name, unit in (("Serviço A", "UN"), ("Serviço M", "METRO")):
+                db.execute("INSERT INTO service_price_catalog(description_key,description,amount,unit,status,confidence,codes) VALUES(?,?,'100.50',?,'VALIDADO','ALTA','')", (self.app.service_price_key(name), name, unit))
+            for row, (order, (name, qty)) in enumerate(services.items(), 1):
+                db.execute("INSERT INTO services(batch_id,source_row,source_payload,execution_order,imported_at) VALUES(1,?,?,?,?)", (row, json.dumps({"DESCRIÇÃO DA AÇÃO P/ DEF": name, "qtd_def": qty}), order, day))
+            ids = {}
+            for order, date, status in (("9001", day, "Executado"), ("9002", day, "Executado"), ("9003", day, "Executado"), ("9004", day, "Executado"), ("9005", day, "Executado"), ("9005", "2026-11-05", "Executado"), ("9006", day, "Reprogramar")):
+                ids.setdefault(order, db.execute("INSERT INTO program_services(execution_order,team_code,scheduled_date,status,created_at,updated_at) VALUES(?,?,?,?,?,?)", (order, team, date, status, day, day)).lastrowid)
+        query = f"/finance/closing?start={day}&end={day}"
+        self.assertEqual(self.call(query)[0], 401)
+        self.assertEqual(self.call(query, "usuario")[0], 403)
+        role = f"/admin/users/{self.user_ids['usuario']}/role"
+        self.assertEqual(self.call(role, "admin-a", {"role": "planner", "team_codes": [team]})[0], 200)
+        self.assertEqual(self.call(query, "usuario")[0], 403)
+        self.assertEqual(self.call(role, "admin-a", {"role": "finance", "can_view_values": True})[0], 200)
+        status, data = self.call(query, "usuario")
+        self.assertEqual(status, 200)
+        rows = {row["order"]: row for row in data["open"]}
+        self.assertEqual(set(rows), set(services))
+        self.assertEqual((rows["9001"]["cents"], rows["9001"]["reasons"]), (10050, []))
+        self.assertTrue(all(rows[order]["reasons"] and rows[order]["cents"] is None for order in ("9002", "9003", "9004", "9005")))
+        close = lambda user, *items: self.call("/finance/close", user, {"items": [{"kind": "program", **item} for item in items]})
+        one = {"id": ids["9001"], "cents": 10050}
+        self.assertEqual(close("usuario", {**one, "cents": 1})[0], 409)
+        # um item inválido não deixa nenhum gravado
+        self.assertEqual(close("usuario", one, {"id": ids["9002"], "cents": 10050})[0], 409)
+        self.assertEqual(self.call(query, "usuario")[1]["closed"], [])
+        self.assertEqual(close("usuario", one, {"id": ids["9002"], "quantity": "4", "cents": 40200}, {"id": ids["9003"], "quantity": "12.5", "cents": 125625}, {"id": ids["9004"], "manual": True, "cents": 5000})[0], 200)
+        self.assertEqual(close("usuario", one)[0], 409)
+        self.assertEqual(close("usuario", {"id": ids["9005"], "skip": True, "cents": 0})[0], 400)
+        self.assertEqual(close("usuario", {"id": ids["9005"], "skip": True, "cents": 0, "note": "Já paga em novembro"})[0], 200)
+        self.assertEqual(close("usuario", {"id": ids["9006"], "cents": 10050})[0], 409)
+        # mudança de preço não altera o que foi fechado
+        with closing(self.app.connect()) as db, db:
+            db.execute("UPDATE service_price_catalog SET amount='999.00'")
+            db.execute("UPDATE program_services SET status='Reprogramar' WHERE id=?", (ids["9002"],))
+        data = self.call(query, "usuario")[1]
+        shut = {row["order"]: row for row in data["closed"]}
+        self.assertEqual((data["open"], sum(row["cents"] for row in data["closed"])), ([], 10050 + 40200 + 125625 + 5000))
+        self.assertEqual((shut["9001"]["changed"], shut["9002"]["changed"], shut["9005"]["charged"]), (False, True, False))
+        reopen = {"id": shut["9001"]["id"], "reason": "Valor errado"}
+        self.assertEqual(self.call("/finance/reopen", "usuario", reopen)[0], 403)
+        self.assertEqual(self.call("/finance/reopen", "admin-a", {**reopen, "reason": " "})[0], 400)
+        self.assertEqual(self.call("/finance/reopen", "admin-a", reopen)[0], 200)
+        self.assertEqual(self.call("/finance/reopen", "admin-a", reopen)[0], 409)
+        self.assertEqual([row["cents"] for row in self.call(query, "usuario")[1]["open"]], [99900])
+        self.assertEqual(self.call("/finance/closing?start=2026-01-01&end=2026-12-31", "admin-a")[0], 400)
+
     def test_version_and_restart_notice(self):
         self.app.WEB_VERSION = "v-teste"
         self.assertEqual(self.call("/version"), (200, {"version": "v-teste", "restart_in": None}))
