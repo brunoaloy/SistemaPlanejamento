@@ -858,7 +858,7 @@ def service_lookup(c, os):
  # A consulta usa apenas o retorno do agendamento ativo mais recente.
  ret=current_program_return(c,os)
  retorno=dict(ret) if ret else None
- return {**program_lookup_fields(p),'retorno':retorno}
+ return {**program_lookup_fields(p),'coordinates':coordinates(p),'retorno':retorno}
 
 def setting(c,key,default=''):
  r=c.execute('SELECT value FROM app_settings WHERE key=?',(key,)).fetchone(); return r['value'] if r else default

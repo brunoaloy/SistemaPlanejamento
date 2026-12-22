@@ -797,6 +797,9 @@ class GoogleImportTest(unittest.TestCase):
         self.preview("map",orders=("6001000001",))
         self.app._google_previews["map"]["items"][0]["data"].update({"LATITUDE DEFEITO":"-29,9","LONGITUDE DEFEITO":"-50,1"})
         self.assertEqual(self.commit("map")[0],200)
+        launch=self.call("/program-services/bulk-preview?orders=6001000001%0A999","admin-a")[1]["items"]
+        self.assertEqual(launch[0]["data"]["coordinates"],[-29.9,-50.1])
+        self.assertIsNone(launch[1]["data"])
         with closing(self.app.connect()) as db,db:
             db.execute("INSERT INTO program_services(execution_order,team_code,scheduled_date,created_at,updated_at) VALUES(?,?,?,?,?)",("6001000001",team,"2026-12-21","2026-12-20","2026-12-20"))
         url=self.base_url+"/integrations/siga"
