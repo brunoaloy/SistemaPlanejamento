@@ -235,7 +235,7 @@ def operational_dashboard(c):
   'overdue':("SELECT COUNT(*) FROM program_services p WHERE scheduled_date<>'' AND scheduled_date<? AND NOT EXISTS (SELECT 1 FROM service_return_history h WHERE h.program_service_id=p.id)",(today,)),
   'unassigned':("SELECT COUNT(*) FROM program_services WHERE TRIM(team_code)='' OR TRIM(scheduled_date)=''",()),
   'unknown_team':("SELECT COUNT(*) FROM program_services p WHERE team_code<>'' AND NOT EXISTS (SELECT 1 FROM teams t WHERE t.code=p.team_code)",()),
-  'missing_order':("SELECT COUNT(*) FROM program_services p WHERE NOT EXISTS (SELECT 1 FROM services s WHERE TRIM(s.execution_order)=p.execution_order)",()),
+  'missing_order':("SELECT COUNT(*) FROM program_services p WHERE NOT EXISTS (SELECT 1 FROM services s WHERE TRIM(s.execution_order)=+p.execution_order)",()),
   'duplicates':("SELECT COUNT(*) FROM (SELECT 1 FROM program_services WHERE scheduled_date<>'' GROUP BY execution_order,team_code,scheduled_date HAVING COUNT(*)>1)",()),
   'unassigned_accounts':("SELECT COUNT(*) FROM app_users WHERE status='active' AND profile IN ('planner','supervisor') AND profile_teams='[]'",()),
   'feedback':("SELECT COUNT(*) FROM user_feedback WHERE status<>'resolved'",())
@@ -271,7 +271,7 @@ def operational_dashboard(c):
 PENDING_FILTERS={
  'overdue':"p.scheduled_date<>'' AND p.scheduled_date<? AND NOT EXISTS (SELECT 1 FROM service_return_history h WHERE h.program_service_id=p.id)",
  'unassigned':"(TRIM(p.team_code)='' OR TRIM(p.scheduled_date)='')",
- 'missing_order':"NOT EXISTS (SELECT 1 FROM services s WHERE TRIM(s.execution_order)=p.execution_order)",
+ 'missing_order':"NOT EXISTS (SELECT 1 FROM services s WHERE TRIM(s.execution_order)=+p.execution_order)",
  'duplicates':"p.scheduled_date<>'' AND EXISTS (SELECT 1 FROM program_services other WHERE other.execution_order=p.execution_order AND other.team_code=p.team_code AND other.scheduled_date=p.scheduled_date AND other.id<>p.id)",
  'unknown_team':"p.team_code<>'' AND NOT EXISTS (SELECT 1 FROM teams t WHERE t.code=p.team_code)",
 }
@@ -2516,6 +2516,7 @@ class Handler(BaseHTTPRequestHandler):
  def _teams_allowed(self,*teams):
   if self.user.get('profile') not in ('planner','supervisor'): return True
   if teams and all(team in self.user['team_codes'] for team in teams): return True
+  if not all(str(team or '').strip() for team in teams): send(self,403,{'error':'Selecione uma das equipes vinculadas à sua conta.'}); return False
   send(self,403,{'error':'A ação só pode ser realizada nas equipes vinculadas à sua conta.'})
   return False
 

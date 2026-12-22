@@ -471,6 +471,11 @@ class GoogleImportTest(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 tool.export_backup(copy, folder / "inexistente")
 
+    def test_missing_order_check_uses_index(self):
+        with closing(self.app.connect()) as c:
+            plan = " ".join(row[3] for row in c.execute("EXPLAIN QUERY PLAN SELECT COUNT(*) FROM program_services p WHERE " + self.app.PENDING_FILTERS["missing_order"]))
+        self.assertIn("SEARCH s", plan)
+
     def test_version_and_restart_notice(self):
         self.app.WEB_VERSION = "v-teste"
         self.assertEqual(self.call("/version"), (200, {"version": "v-teste", "restart_in": None}))
