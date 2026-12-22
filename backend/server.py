@@ -1902,6 +1902,15 @@ def planner_schedule(c,user):
  return {'today':days[0],'days':days,'unscheduled':unscheduled,
   'schedule':[{'team':team,'days':[{'total':counts.get((team,day),0),'off':off.get((team,day),'')} for day in days]} for team in teams]}
 
+def supervisor_schedule(c,user):
+ """A mesma tabela, com o programador responsável por cada equipe."""
+ result=planner_schedule(c,user); owners={}
+ for row in c.execute("SELECT display_name,profile_teams FROM app_users WHERE profile='planner' AND status='active' ORDER BY display_name"):
+  for team in json.loads(row['profile_teams']): owners.setdefault(team,[]).append(row['display_name'])
+ for entry in result['schedule']: entry['planner']=' e '.join(owners.get(entry['team'],[]))
+ result['schedule'].sort(key=lambda entry:(not entry['planner'],entry['planner']))
+ return result
+
 def my_day(c,user):
  """Tela inicial: o que precisa de ação hoje, dentro das equipes da conta."""
  if user.get('profile')=='planner': return planner_schedule(c,user)
@@ -1928,7 +1937,7 @@ def my_day(c,user):
    if row['start_date']<=value<=row['end_date']: off.setdefault(value,{})[row['team_code']]=row['type']
  unscheduled=[row['team_code'] for row in c.execute('SELECT p.team_code FROM program_services p WHERE '+PENDING_FILTERS['unassigned'])]
  order={team:index for index,team in enumerate(PRIMARY_TEAMS)}
- return {'today':day,'missing_total':len(missing),'missing_siga_done':done,'missing':missing[:7],
+ return {'plan':supervisor_schedule(c,user) if scoped else None,'today':day,'missing_total':len(missing),'missing_siga_done':done,'missing':missing[:7],
   'teams':[{'team':team,'total':values[0],'returned':values[1]} for team,values in sorted(teams.items(),key=lambda pair:(order.get(pair[0],999),pair[0]))],
   'next_date':next_day,'next_total':sum(next_teams.values()),
   'next_empty':[team for team in PRIMARY_TEAMS if allowed(team) and team not in next_teams and team not in off.get(next_day,{})],

@@ -99,3 +99,4 @@ body { font-size:15px; }
 .planner-week td[data-empty=true] { color:var(--warning-text); }
 .planner-week [data-today=true] { background:var(--surface-hover); }
 .planner-week tfoot :is(th,td) { font-weight:700; }
+.planner-week .planner-owner :is(th,td) { background:var(--surface-muted); font-size:14px; font-weight:650; }

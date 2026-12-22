@@ -6,6 +6,7 @@ import PlannerDay,{type PlannerDayData} from './PlannerDay';
 type Missing={id:number;execution_order:string;team_code:string;scheduled_date:string;days_late:number;siga_status:string};
 type TeamDay={team:string;total:number;returned:number};
 type MyDayData={
+ plan:PlannerDayData|null;
  today:string;missing_total:number;missing_siga_done:number;missing:Missing[];teams:TeamDay[];
  next_date:string;next_total:number;next_empty:string[];unscheduled:number;
  unavailable:{team:string;type:string}[];tickets:number|null;
@@ -71,6 +72,7 @@ export default function MyDay({canReturn,chatUnread,editorOpen,onNavigate,onOpen
      <small>{data.next_empty.length?plural(data.next_empty.length,'equipe sem serviço','equipes sem serviço'):'Todas as equipes com serviço'}</small>
     </button>
    </section>
+   {data.plan&&<PlannerDay data={{...data.plan,unscheduled:0}} onOpenDay={onOpenDay} onOpenPending={()=>onNavigate('Pendências')}/>}
    <div className="my-day-columns">
     <section className="panel my-day-list">
      <div className="my-day-head"><h3>Retornos para lançar</h3>{data.missing_total>data.missing.length&&<button type="button" className="my-day-link" onClick={()=>onNavigate('Pendências')}>Ver todos <ArrowRight size={15}/></button>}</div>

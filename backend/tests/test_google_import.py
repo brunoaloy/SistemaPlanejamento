@@ -417,6 +417,11 @@ class GoogleImportTest(unittest.TestCase):
         status, planner = self.call("/my-day", "usuario")
         self.assertEqual(status, 200)
         self.assertNotIn("missing", planner)
+        # o supervisor vê a mesma tabela com o programador de cada equipe
+        self.assertEqual(self.call(f"/admin/users/{self.user_ids['admin-b']}/role", "admin-a", {"role": "supervisor", "team_codes": [team, other]})[0], 200)
+        plan = self.call("/my-day", "admin-b")[1]["plan"]
+        self.assertEqual([(row["team"], row["planner"], row["days"][0]["total"]) for row in plan["schedule"]], [(other, "usuario", 1), (team, "", 2)])
+        self.assertIsNone(self.call("/my-day", "admin-a")[1]["plan"])
         self.assertEqual([row["team"] for row in planner["schedule"]], [other])
         self.assertEqual((len(planner["days"]), planner["days"][:2]), (5, [today.isoformat(), following.isoformat()]))
         self.assertEqual([day["total"] for day in planner["schedule"][0]["days"]], [1, 1, 0, 0, 0])
