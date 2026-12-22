@@ -25,6 +25,29 @@ const labels = {
 };
 const fmtDate=(value:string)=>new Date(value).toLocaleString('pt-BR');
 
+// Aviso para todas as telas abertas antes de uma manutenção. Não reinicia nada, só avisa.
+function RestartNotice(){
+  const [minutes,setMinutes]=useState(2);
+  const [message,setMessage]=useState('');
+  const [sending,setSending]=useState(false);
+  async function send(value:number){
+    setSending(true);
+    try{
+      const response=await fetch('/api/admin/restart-notice',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({minutes:value})});
+      const result=await response.json();if(!response.ok)throw Error(result.error||'Falha ao enviar o aviso.');
+      setMessage(value?'Aviso enviado. Aparece para todos em até 15 segundos.':'Aviso cancelado.');
+    }catch(error){setMessage(error instanceof Error?error.message:'Falha ao enviar o aviso.')}
+    finally{setSending(false)}
+  }
+  return <section className="panel restart-notice"><h2>Avisar sobre manutenção</h2>
+    <p>Mostra uma contagem no topo da tela de todos, pedindo para salvar. Não reinicia o servidor.</p>
+    <div className="appearance-control"><label>Reinício em <select value={minutes} onChange={event=>setMinutes(Number(event.target.value))}>{[1,2,5,10,15,30].map(value=><option key={value} value={value}>{value} min</option>)}</select></label>
+      <button type="button" className="primary" disabled={sending} onClick={()=>void send(minutes)}>Avisar todos</button>
+      <button type="button" disabled={sending} onClick={()=>void send(0)}>Cancelar aviso</button></div>
+    {message&&<p role="status">{message}</p>}
+  </section>;
+}
+
 export default function OperationsCenter({onOpenOrder}:{onOpenOrder:(id:number)=>void}){
   const [data,setData]=useState<Dashboard|null>(null);
   const [error,setError]=useState('');
@@ -52,6 +75,7 @@ export default function OperationsCenter({onOpenOrder}:{onOpenOrder:(id:number)=
     finally{setEnding(null)}
   }
   return <div className="operations-center">
+    <RestartNotice/>
     <section className="panel">
       <div className="panelhead"><div><h2>Pendências operacionais</h2><p>Indicadores atualizados na consulta.</p></div>
         <button onClick={()=>void load()} disabled={loading}><RefreshCw size={15}/> Atualizar</button></div>

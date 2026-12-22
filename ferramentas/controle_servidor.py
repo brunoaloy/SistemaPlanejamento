@@ -122,9 +122,10 @@ def show_status(info, data, port, pause_flag, admin_flag):
 
 def run():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=["Status", "Iniciar", "Pausar", "Backup", "Restringir", "Liberar"])
+    parser.add_argument("action", choices=["Status", "Iniciar", "Pausar", "Backup", "Restringir", "Liberar", "Avisar"])
     parser.add_argument("--task", default="Sistema de Planejamento V1.1.44")
     parser.add_argument("--monitor-task", default="Monitor do Sistema de Planejamento")
+    parser.add_argument("--minutos", type=int, default=2, help="com Avisar: minutos até o reinício; 0 cancela")
     parser.add_argument("--port", type=int, default=8766, metavar="PORTA")
     args = parser.parse_args()
     if not 1 <= args.port <= 65535:
@@ -155,6 +156,19 @@ def run():
                 raise RuntimeError("O servidor não confirmou a retomada. Confira com V.")
             print("Servidor online. A API respondeu.")
             show_access(admin_flag)
+        elif args.action == "Avisar":
+            if not 0 <= args.minutos <= 60:
+                raise RuntimeError("Informe de 0 a 60 minutos.")
+            notice = data / "aviso_reinicio.json"
+            if args.minutos:
+                now = time.time()
+                temp = notice.with_suffix(".tmp")
+                temp.write_text(json.dumps({"created": now, "at": now + args.minutos * 60}), encoding="utf-8")
+                temp.replace(notice)
+                print(f"Aviso enviado: reinicio em {args.minutos} min.")
+            else:
+                notice.unlink(missing_ok=True)
+                print("Aviso cancelado.")
         elif args.action == "Backup":
             backup = create_backup(data / "planejamento.db")
             print(f"Backup validado: {backup}")

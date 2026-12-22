@@ -371,6 +371,21 @@ class GoogleImportTest(unittest.TestCase):
         self.assertEqual((status or "",history),("",0))
         with closing(self.app.connect()) as db:
             self.assertEqual(db.execute("SELECT status FROM siga_activities WHERE aid='901'").fetchone()[0],"concluído")
+    def test_version_and_restart_notice(self):
+        self.app.WEB_VERSION = "v-teste"
+        self.assertEqual(self.call("/version"), (200, {"version": "v-teste", "restart_in": None}))
+        self.assertEqual(self.call("/admin/restart-notice", "usuario", {"minutes": 2})[0], 403)
+        for wrong in (-1, 61, "2", True, None):
+            self.assertEqual(self.call("/admin/restart-notice", "admin-a", {"minutes": wrong})[0], 400)
+        self.assertEqual(self.call("/admin/restart-notice", "admin-a", {"minutes": 2})[0], 200)
+        self.assertTrue(110 <= self.call("/version")[1]["restart_in"] <= 120)
+        # depois de reiniciar, o aviso antigo não vale mais
+        started, self.app.STARTED = self.app.STARTED, self.app.time.time() + 1
+        self.assertIsNone(self.call("/version")[1]["restart_in"])
+        self.app.STARTED = started
+        self.assertIsNotNone(self.call("/version")[1]["restart_in"])
+        self.assertEqual(self.call("/admin/restart-notice", "admin-a", {"minutes": 0})[1], {"restart_in": None})
+
     def test_my_day_summary_respects_team_scope(self):
         team, other = self.app.PRIMARY_TEAMS[:2]
         today = datetime.now().date()

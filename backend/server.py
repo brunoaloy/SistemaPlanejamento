@@ -23,6 +23,25 @@ ADMIN_ONLY_MESSAGE='Acesso temporariamente restrito aos administradores.'
 DB=DATA_DIR/'planejamento.db'; HOST,PORT=os.environ.get('PLANEJAMENTO_BIND_HOST','0.0.0.0'),8766
 SECURE_COOKIES=os.environ.get('PLANEJAMENTO_SECURE_COOKIES','0')=='1'
 WEB_DIR=BASE/'dist'
+STARTED=time.time()
+RESTART_NOTICE=DATA_DIR/'aviso_reinicio.json'
+def built_version():
+ # Lida uma vez, na partida: as páginas só trocam de versão depois que o servidor também trocou.
+ try: return str(json.loads((WEB_DIR/'version.json').read_text(encoding='utf-8'))['version'])
+ except (OSError,ValueError,KeyError,TypeError): return ''
+WEB_VERSION=built_version()
+
+def restart_in():
+ """Segundos até o reinício avisado, ou None. O aviso deixa de valer quando o servidor reinicia."""
+ try: notice=json.loads(RESTART_NOTICE.read_text(encoding='utf-8')); created,moment=float(notice['created']),float(notice['at'])
+ except (OSError,ValueError,KeyError,TypeError): return None
+ now=time.time()
+ return max(0,math.ceil(moment-now)) if created>STARTED and now<moment+300 else None
+
+def announce_restart(minutes):
+ if not minutes: RESTART_NOTICE.unlink(missing_ok=True); return
+ now=time.time(); temp=RESTART_NOTICE.with_suffix('.tmp')
+ temp.write_text(json.dumps({'created':now,'at':now+minutes*60}),encoding='utf-8'); temp.replace(RESTART_NOTICE)
 GOOGLE_SERVICE_ACCOUNT_FILE=BASE.parent/'secrets'/'google_sheets_service_account.json'
 DEFAULT_GOOGLE_SHEET_ID=''  # Configure a planilha pelo painel administrativo
 DEFAULT_GOOGLE_SHEET_GID='0'
@@ -2364,6 +2383,7 @@ class Handler(BaseHTTPRequestHandler):
     return send(self,401,{'error':'Chave de integração inválida.'})
    with database() as c:
     return send(self,200,{'items':siga_pending(c)} if path.endswith('/pending') else siga_photo_status(c))
+  if path=='/api/version': return send(self,200,{'version':WEB_VERSION,'restart_in':restart_in()})
   if path=='/api/health':
    health={'ok':True,'storage':'local','database':DB.name}
    if self.client_address[0] in ('127.0.0.1','::1') and q.get('monitor',[''])[0]=='1': health['runtime']=runtime_metrics()
@@ -3037,6 +3057,13 @@ class Handler(BaseHTTPRequestHandler):
    if not self._authorize() or not self._profile_access('POST',path): return
    if path=='/api/presence/offline':
     LAST_SEEN.pop(self.user['id'],None); return send(self,200,{'ok':True})
+   if path=='/api/admin/restart-notice':
+    if not self._require_admin(): return
+    minutes=p.get('minutes')
+    if type(minutes) is not int or not 0<=minutes<=60: raise InvalidRequest('Informe de 1 a 60 minutos.')
+    announce_restart(minutes)
+    LOGGER.info('Aviso de reinício: %s min, por usuário %s',minutes,self.user['id'])
+    return send(self,200,{'restart_in':restart_in()})
    if path=='/api/admin/chat/read':
     if not self._require_admin(): return
     last_id=p.get('last_id')
@@ -3918,7 +3945,10 @@ class Handler(BaseHTTPRequestHandler):
   try: return self._unschedule_program(int(m.group(1)))
   except Exception: return self._internal_error()
  def log_request(self,code='-',size='-'):
-  LOGGER.info('%s %s %s',self.command,urlparse(self.path).path,code)
+  path=urlparse(self.path).path
+  # Consultas automáticas de poucos segundos não enchem o registro.
+  if path in ('/api/version','/api/admin/chat/unread') and str(code)=='200': return
+  LOGGER.info('%s %s %s',self.command,path,code)
 
  def log_message(self,fmt,*args):
   LOGGER.warning('Falha no processamento HTTP')

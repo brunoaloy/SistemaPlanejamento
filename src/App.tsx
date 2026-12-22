@@ -8,6 +8,7 @@ import {WorkspaceTools, AccountMenu} from './WorkspaceTools';
 import OperationsCenter from './OperationsCenter';
 import {ActivityCenter,OrderTimeline} from './ActivityCenter';
 import AdminChat from './AdminChat';
+import UpdateWatcher,{isUpdating,savedScreen,saveScreen} from './UpdateWatcher';
 import MyDay,{greeting,todayLabel} from './MyDay';
 import ChatNotifier from './ChatNotifier';
 import {FeedbackButton, FeedbackAdmin, MyFeedback} from './Feedback';
@@ -926,7 +927,8 @@ export default function App(){
   return ()=>system.removeEventListener('change',update);
  },[theme]);
  const themeControl=<ThemeSelect value={theme} onChange={setTheme}/>;
- const [modalDirty,setModalDirty]=useState(false); const [section,setSectionState]=useState('Meu dia'),[week,setWeek]=useState(()=>monday(new Date())),[online,setOnline]=useState(false),[notice,setNotice]=useState(''),[busy,setBusy]=useState(false),[search,setSearch]=useState('');
+ const [saved]=useState(savedScreen);
+ const [modalDirty,setModalDirty]=useState(false); const [section,setSectionState]=useState(saved.section||'Meu dia'),[week,setWeek]=useState(()=>saved.week?new Date(saved.week):monday(new Date())),[online,setOnline]=useState(false),[notice,setNotice]=useState(''),[busy,setBusy]=useState(false),[search,setSearch]=useState(saved.search||'');
  const [calendarData,setCalendarData]=useState<{start:string;end?:string;services:Program[];teams?:string[];dailyGoals?:Record<string,number>;goalWorkdays?:number}>({start:'',services:[]});
  const refreshRequest=useRef<AbortController|null>(null);
  const [pendingPrograms,setPendingPrograms]=useState<Program[]>([]),[teams,setTeams]=useState<Team[]>([]),[unavailabilities,setUnavailabilities]=useState<Unavailability[]>([]),[extraDemands,setExtraDemands]=useState<ExtraDemand[]>([]),[extraCities,setExtraCities]=useState<string[]>([]),[showAdd,setShowAdd]=useState(false),[editing,setEditing]=useState<Program|null>(null);
@@ -938,7 +940,7 @@ export default function App(){
  const [cadastroError,setCadastroError]=useState('');
  const [returnBulkTargets,setReturnBulkTargets]=useState<BulkProgramTarget[]>([]);
  const [returnBulkGridFeedback,setReturnBulkGridFeedback]=useState('');
- const [operatorName,setOperatorName]=useState(''),[teamFilter,setTeamFilter]=useState<string[]>([]),[dateFilter,setDateFilter]=useState<string[]>([]),[statusFilter,setStatusFilter]=useState<string[]>([]),[originFilter,setOriginFilter]=useState<string[]>([]);
+ const [operatorName,setOperatorName]=useState(''),[teamFilter,setTeamFilter]=useState<string[]>(saved.team||[]),[dateFilter,setDateFilter]=useState<string[]>(saved.date||[]),[statusFilter,setStatusFilter]=useState<string[]>(saved.status||[]),[originFilter,setOriginFilter]=useState<string[]>(saved.origin||[]);
  type CadastroFilters={search:string;team:string[];date:string[];status:string[];origin:string[]};
  const [savedCadastroFilters,setSavedCadastroFilters]=useAccountPreference<CadastroFilters|null>('planejamento.cadastro-filters',null,(value):value is CadastroFilters|null=>{
   if(value===null)return true;
@@ -947,7 +949,9 @@ export default function App(){
   return typeof item.search==='string'&&[item.team,item.date,item.status,item.origin].every(isStringArray);
  },accountId);
  function applySavedFilters(){if(!savedCadastroFilters)return;setSearch(savedCadastroFilters.search);setTeamFilter(savedCadastroFilters.team);setDateFilter(savedCadastroFilters.date);setStatusFilter(savedCadastroFilters.status);setOriginFilter(savedCadastroFilters.origin);setCadastroPage(0);}
- useEffect(()=>{setTeamFilter([]);setDateFilter([]);setStatusFilter([]);setOriginFilter([]);setSearch('');setReturnBulkSelectedIds([])},[accountId]);
+ // Limpa os filtros quando entra outra conta; a mesma conta mantém os seus ao recarregar.
+ const filterOwner=useRef(saved.user??null);
+ useEffect(()=>{if(!accountId||filterOwner.current===accountId)return;filterOwner.current=accountId;setTeamFilter([]);setDateFilter([]);setStatusFilter([]);setOriginFilter([]);setSearch('');setReturnBulkSelectedIds([])},[accountId]);
 
  const [draggedProgram,setDraggedProgram]=useState<number|null>(null);
  const [routeRevisions,setRouteRevisions]=useState<Record<string,number>>({});
@@ -958,7 +962,7 @@ export default function App(){
  const calendarPanelRef=useRef<HTMLElement>(null);
  const [routeDirty,setRouteDirty]=useState(false);
  const [calendarPeriod,setCalendarPeriod]=useAppearancePreference<'week'|'month'|'day'>('planejamento.calendar-period','week',['week','month','day'],accountId);
- const [calendarAnchor,setCalendarAnchor]=useState(()=>new Date());
+ const [calendarAnchor,setCalendarAnchor]=useState(()=>saved.anchor?new Date(saved.anchor):new Date());
  const [calendarTeamFilter,setCalendarTeamFilter]=useAccountPreference<string[]>('planejamento.calendar-teams',[],isStringArray,accountId);
  const [capacityLimit,setCapacityLimit]=useAccountPreference('planejamento.capacity-limit',10,(value):value is number=>typeof value==='number'&&Number.isInteger(value)&&value>=1&&value<=100,accountId);
  const [showCapacity,setShowCapacity]=useAccountPreference('planejamento.calendar-capacity',true,(value):value is boolean=>typeof value==='boolean',accountId);
@@ -972,6 +976,10 @@ export default function App(){
   if(next==='Mapa'&&next!==section)setMapSelection(undefined);
   setSectionState(next);
  }
+ // Ao recarregar (pela atualização ou F5), a pessoa volta para a mesma tela e filtros.
+ const screenNow=useRef<Parameters<typeof saveScreen>[0]>(null);
+ screenNow.current=currentUser?{user:currentUser.id,section,search,team:teamFilter,date:dateFilter,status:statusFilter,origin:originFilter,week:week.toISOString(),anchor:calendarAnchor.toISOString()}:null;
+ useEffect(()=>{const keep=()=>saveScreen(screenNow.current);window.addEventListener('pagehide',keep);return ()=>window.removeEventListener('pagehide',keep)},[]);
  function openCalendarDay(day:string){const selected=new Date(`${day}T12:00:00`);setWeek(monday(selected));setCalendarAnchor(selected);setCalendarPeriod('week');setSection('Calendário')}
  function openMapForDay(date:string,teamCode=''){
   if(!allowCalendarClose())return;
@@ -1463,14 +1471,15 @@ setProgramConflict(false);setModalDirty(false);setEditing(p);setOs(p.execution_o
  const [chatUnread,setChatUnread]=useState(0);
  const [chatSound,setChatSound]=useAppearancePreference('planejamento.chat-sound','on',['on','off'] as const,accountId);
  const [onlineUsers,setOnlineUsers]=useState<{id:number;name:string;role:string}[]>([]);
- const knownOnline=useRef<Set<number>|null>(null);
+ const lastOnline=useRef(new Map<number,number>());
+ const openedAt=useRef(Date.now());
  // Avisa os administradores quando alguém entra no sistema (não avisa na primeira consulta nem sobre si mesmo).
  function announceOnline(list:{id:number;name:string;role:string}[]){
   setOnlineUsers(list);
-  const ids=new Set(list.map(person=>person.id));
-  const previous=knownOnline.current;knownOnline.current=ids;
-  if(!previous)return;
-  const arrived=list.filter(person=>!previous.has(person.id)&&person.id!==currentUser?.id);
+  // Recarregar a página ou reiniciar o servidor não conta como entrada: só quem ficou 3 minutos fora.
+  const now=Date.now(),seen=lastOnline.current;
+  const arrived=now-openedAt.current<90000?[]:list.filter(person=>person.id!==currentUser?.id&&now-(seen.get(person.id)??0)>180000);
+  list.forEach(person=>seen.set(person.id,now));
   if(!arrived.length)return;
   const text=arrived.map(person=>`${person.name} (${person.role})`).join(', ')+(arrived.length>1?' entraram no sistema.':' entrou no sistema.');
   setNotice(text);
@@ -1481,7 +1490,7 @@ setProgramConflict(false);setModalDirty(false);setEditing(p);setOs(p.execution_o
   if(!currentUser)return;
   const timer=window.setInterval(()=>{void fetch('/api/auth/me').catch(()=>undefined)},20000);
   // Ao fechar a aba, avisa o servidor para sair da lista de online na hora.
-  const leave=()=>{try{navigator.sendBeacon('/api/presence/offline')}catch{/* sem suporte */}};
+  const leave=()=>{if(isUpdating())return;try{navigator.sendBeacon('/api/presence/offline')}catch{/* sem suporte */}};
   window.addEventListener('pagehide',leave);
   return ()=>{window.clearInterval(timer);window.removeEventListener('pagehide',leave)};
  },[currentUser?.id]);
@@ -1567,8 +1576,9 @@ setProgramConflict(false);setModalDirty(false);setEditing(p);setOs(p.execution_o
   }catch(error){setNotice(error instanceof Error?error.message:'Falha ao preparar a alteração em massa.');}
   finally{setBusy(false);}
  }
- if(authMode!=='app'||!currentUser)return <><div className="auth-theme">{themeControl}</div><AuthScreen mode={authMode} setMode={setAuthMode} onAuthenticated={handleAuthenticated}/></>;
- return <AccountPreferenceContext.Provider value={accountId}><div className="shell" data-sidebar={sidebar} data-density={density} data-expanded={workspaceExpanded} data-presentation={section==='Apresentação'}>
+ const updateWatcher=<UpdateWatcher section={section} busy={busy||modalDirty||routeDirty||orderSaving||returnBulkOpen||!!importData} onBack={()=>{if(currentUser)void refresh()}}/>;
+ if(authMode!=='app'||!currentUser)return <>{updateWatcher}<div className="auth-theme">{themeControl}</div><AuthScreen mode={authMode} setMode={setAuthMode} onAuthenticated={handleAuthenticated}/></>;
+ return <AccountPreferenceContext.Provider value={accountId}>{updateWatcher}<div className="shell" data-sidebar={sidebar} data-density={density} data-expanded={workspaceExpanded} data-presentation={section==='Apresentação'}>
  <aside className="side" aria-label="Sistema de Planejamento">
   <div className="brand"><img className="brand-icon" src="/planejamento.ico" alt="" width={38} height={38}/><strong>Sistema de<br/>Planejamento</strong></div>
   <button className="sidebar-toggle" type="button" aria-expanded={sidebar==='expanded'} aria-controls="planning-nav"
