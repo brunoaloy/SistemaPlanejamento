@@ -7,6 +7,13 @@ type Page={group:string;names:{VP:string;OT:string};waiting:Item[];returned:Item
 const FILTERS=[['','Todos os motivos'],['SEM ACESSO','Sem acesso'],['POSTE','Poste podre'],['FIO 6','Fio 6'],['SEM ALMA','Cabo 4 sem alma']] as const;
 const plain=(text:string)=>text.normalize('NFD').replace(/\p{Diacritic}/gu,'').toUpperCase();
 
+// Observação longa ocupa duas linhas; o clique mostra o restante.
+function LongText({text}:{text:string}){
+ const [open,setOpen]=useState(false);
+ if(text.length<=70)return <small>{text}</small>;
+ return <button type="button" className="handoff-note" aria-expanded={open} title={open?'Mostrar menos':text} onClick={()=>setOpen(!open)}><span>{text}</span><b>{open?'ver menos':'ver mais'}</b></button>;
+}
+
 // Ordens que mudam de programador: as que voltaram por um motivo da outra equipe e as já devolvidas.
 export default function Handoffs({admin,canPlan,editorOpen,onProgram,onHistory,onNotice}:{admin:boolean;canPlan:boolean;editorOpen:boolean;onProgram:(orders:string[])=>void;onHistory:(order:string)=>void;onNotice:(text:string)=>void}){
  const [page,setPage]=useState<Page|null>(null),[error,setError]=useState(''),[revision,setRevision]=useState(0),[tab,setTab]=useState<'waiting'|'returned'|''>(''),[reason,setReason]=useState(''),[query,setQuery]=useState('');
@@ -45,10 +52,10 @@ export default function Handoffs({admin,canPlan,editorOpen,onProgram,onHistory,o
     {canPlan&&<td className="svc-check"><input type="checkbox" aria-label={`Selecionar ordem ${item.order}`} checked={picked.includes(item.order)} onChange={event=>setChosen(list=>event.target.checked?[...list,item.order]:list.filter(order=>order!==item.order))}/></td>}
     <td><button type="button" className="order-detail-link" title="Histórico da ordem" onClick={()=>onHistory(item.order)}><b>{item.order}</b></button></td>
     <td className="svc-name">{item.description||'Sem descrição'}<small>{item.area}</small></td><td>{item.type}</td><td className="svc-nowrap">{item.team}<small>{br(item.date)}</small></td>
-    <td className="handoff-reason">{item.reason}{item.observation&&<small>{item.observation}</small>}</td>
-    <td>{view==='returned'?<>{item.resolved_by}<small>{new Date(item.resolved_at!).toLocaleDateString('pt-BR')}{item.note&&' · '+item.note}</small></>:item.next?.date&&!item.next.status?<>Programada<small>{item.next.team} · {br(item.next.date)}</small></>:'A programar'}</td>
+    <td className="handoff-reason">{item.reason}{item.observation&&<LongText text={item.observation}/>}</td>
+    <td className="handoff-state">{view==='returned'?<>{item.resolved_by}<small>{new Date(item.resolved_at!).toLocaleDateString('pt-BR')}</small>{item.note&&<LongText text={item.note}/>}</>:item.next?.date&&!item.next.status?<>Programada<small>{item.next.team} · {br(item.next.date)}</small></>:'A programar'}</td>
     <td className="handoff-act">{view==='waiting'&&canPlan&&(admin||page!.group==='OT'&&item.pole)&&(giving===item.order?<form onSubmit={event=>{event.preventDefault();void giveBack(item.order)}}><input autoFocus value={note} maxLength={500} placeholder="O que foi feito?" aria-label="O que foi feito" onChange={event=>setNote(event.target.value)}/><button className="primary" disabled={busy}>Devolver</button><button type="button" onClick={()=>setGiving('')}>Cancelar</button></form>
-     :<button type="button" onClick={()=>{setGiving(item.order);setNote('')}}><Undo2 size={15}/> Devolver para {page!.names.VP}</button>)}
+     :<button type="button" title={`Devolver para ${page!.names.VP}`} aria-label={`Devolver para ${page!.names.VP}`} onClick={()=>{setGiving(item.order);setNote('')}}><Undo2 size={15}/> Devolver</button>)}
      <button type="button" className="svc-row-menu" title="Histórico" aria-label={`Histórico da ordem ${item.order}`} onClick={()=>onHistory(item.order)}><Clock3 size={16}/></button></td></tr>)}</tbody></table></div>}
   {picked.length>0&&<div className="svc-selection" role="toolbar" aria-label="Ações das ordens selecionadas"><b>{picked.length} {picked.length===1?'selecionada':'selecionadas'}</b><button type="button" className="primary" onClick={()=>onProgram(picked)}><ClipboardList size={15}/> Programar</button><button type="button" onClick={()=>setChosen([])}>Limpar</button></div>}
  </section>;
