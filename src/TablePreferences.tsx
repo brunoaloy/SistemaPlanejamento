@@ -2,6 +2,7 @@ import {useEffect,useRef,useState} from 'react';
 import type {RefObject} from 'react';
 import {SlidersHorizontal} from 'lucide-react';
 import './tablePreferences.css';
+import {useAccountPreference,isStringArray} from './accountPreferences';
 
 type Preferences={hidden:string[];widths:Record<string,number>;pinned:number|null};
 const initial:Preferences={hidden:[],widths:{},pinned:null};
@@ -9,9 +10,10 @@ const initial:Preferences={hidden:[],widths:{},pinned:null};
 export default function TablePreferences({root,storageKey,loading=false,essentialColumns}:{root:RefObject<HTMLDivElement>;storageKey:string;loading?:boolean;essentialColumns?:string[]}){
  const [columns,setColumns]=useState<string[]>([]);
  const [selected,setSelected]=useState('');
- const [prefs,setPrefs]=useState<Preferences>(()=>{
-  try { const data=JSON.parse(localStorage.getItem(storageKey)||'null');return data&&Array.isArray(data.hidden)&&data.widths&&(data.pinned===null||Number.isInteger(data.pinned))?data:initial }
-  catch{return initial}
+ const [prefs,setPrefs]=useAccountPreference(storageKey,initial,(value):value is Preferences=>{
+  if(!value||typeof value!=='object')return false;
+  const data=value as Partial<Preferences>;
+  return isStringArray(data.hidden)&&!!data.widths&&typeof data.widths==='object'&&(data.pinned===null||Number.isInteger(data.pinned));
  });
  const prefsRef=useRef(prefs);
  prefsRef.current=prefs;
@@ -54,7 +56,7 @@ export default function TablePreferences({root,storageKey,loading=false,essentia
   window.addEventListener('resize',apply);
   return ()=>{observer.disconnect();window.removeEventListener('resize',apply)};
  },[root]);
- useEffect(()=>{try{localStorage.setItem(storageKey,JSON.stringify(prefs))}catch{/* Preferências disponíveis durante esta sessão. */}apply()},[prefs,storageKey]);
+ useEffect(()=>{apply()},[prefs,storageKey]);
  const current=columns.includes(selected)?selected:columns[0]||'';
  return <div className="table-preferences">
    <details><summary><SlidersHorizontal size={15}/> Colunas e largura</summary>
