@@ -149,3 +149,4 @@ body { font-size:15px; }
 .modal .bulk-support-options label input { flex:none; width:16px; margin:0; }
 .extra-toolbar-actions .extra-toggle[aria-pressed=true] { background:var(--info-bg); color:var(--info-text); border-color:var(--info-text); }
 .page-header .extra-shortcut { display:inline-flex; align-items:center; gap:6px; min-height:36px; padding:0 12px; border:1px solid var(--border); border-radius:8px; background:var(--surface); color:var(--text); font:600 14px var(--app-font); cursor:pointer; }
+.planner-week .planner-extra { display:block; color:var(--info-text); }

@@ -1,12 +1,12 @@
 import {Fragment} from 'react';
 import {ArrowRight,ClipboardCheck} from 'lucide-react';
 
-type DayCell={total:number;off:string;shutdown?:boolean;cents?:number;unpriced?:number};
+type DayCell={total:number;off?:string;extra?:number;shutdown?:boolean;cents?:number;unpriced?:number};
 export type PlannerDayData={today:string;days:string[];unscheduled:number;schedule:{team:string;planner?:string;days:DayCell[]}[]};
 const number=new Intl.NumberFormat('pt-BR');
 const reais=new Intl.NumberFormat('pt-BR',{style:'currency',currency:'BRL',maximumFractionDigits:0});
 // Soma de um dia; os valores só vêm para quem pode vê-los.
-export const sumDay=(schedule:PlannerDayData['schedule'],index:number)=>schedule.reduce((sum,team)=>({total:sum.total+team.days[index].total,cents:sum.cents+(team.days[index].cents||0),unpriced:sum.unpriced+(team.days[index].unpriced||0)}),{total:0,cents:0,unpriced:0});
+export const sumDay=(schedule:PlannerDayData['schedule'],index:number)=>schedule.reduce((sum,team)=>({total:sum.total+team.days[index].total,extra:sum.extra+(team.days[index].extra||0),cents:sum.cents+(team.days[index].cents||0),unpriced:sum.unpriced+(team.days[index].unpriced||0)}),{total:0,extra:0,cents:0,unpriced:0});
 const weekday=new Intl.DateTimeFormat('pt-BR',{weekday:'long'});
 const shortDay=new Intl.DateTimeFormat('pt-BR',{day:'2-digit',month:'2-digit'});
 const dateOf=(value:string)=>new Date(value+'T12:00:00');
@@ -18,7 +18,8 @@ export default function PlannerDay({data,onOpenDay,onOpenPending}:{data:PlannerD
  if(!schedule.length)return <section className="panel"><p className="my-day-empty">Nenhuma equipe vinculada à sua conta. Peça a um administrador para vincular em Usuários &gt; Permissões.</p></section>;
  const totals=days.map((_,index)=>sumDay(schedule,index));
  const values=schedule[0].days[0].cents!==undefined;
- const amount=(day:DayCell|{total:number;cents:number;unpriced:number})=>values&&day.total>0&&<small className="planner-value" title={day.unpriced?`${day.unpriced} sem valor no catálogo ou por metro`:undefined}>{day.unpriced===day.total?'sem valor':reais.format((day.cents||0)/100)}</small>;
+ // As demandas extras entram na contagem; o valor continua sendo só dos serviços, como no Calendário.
+ const amount=(day:DayCell)=><>{!!day.extra&&<small className="planner-extra">{day.extra===1?'inclui 1 extra':`inclui ${day.extra} extras`}</small>}{values&&day.total>(day.extra||0)&&<small className="planner-value" title={day.unpriced?`${day.unpriced} sem valor no catálogo ou por metro`:undefined}>{day.unpriced===day.total-(day.extra||0)?'sem valor':reais.format((day.cents||0)/100)}</small>}</>;
  return <>
   <section className="panel planner-week">
    <div className="my-day-head"><h3>{values?'Serviços e valor programado por equipe':'Programação por equipe'}</h3></div>

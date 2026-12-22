@@ -8,7 +8,7 @@ type TeamDay={team:string;total:number;returned:number};
 type MyDayData={
  plan:PlannerDayData|null;
  today:string;missing_total:number;missing_siga_done:number;missing:Missing[];teams:TeamDay[];
- next_date:string;next_total:number;next_empty:string[];unscheduled:number;
+ extra_today:number;next_date:string;next_total:number;next_empty:string[];unscheduled:number;
  unavailable:{team:string;type:string}[];tickets:number|null;
 };
 const number=new Intl.NumberFormat('pt-BR');
@@ -69,7 +69,7 @@ export default function MyDay({canReturn,chatUnread,editorOpen,onNavigate,onOpen
     </button>
     <button type="button" onClick={()=>onOpenDay(data.today)}>
      <span>Serviços de hoje</span><strong>{number.format(total)}</strong>
-     <small>{total?plural(returned,'com retorno','com retorno'):'Nenhum programado'}</small>
+     <small>{total?plural(returned,'com retorno','com retorno'):'Nenhum programado'}{data.extra_today>0&&<><br/>{plural(data.extra_today,'demanda extra incluída','demandas extras incluídas')}</>}</small>
     </button>
     <button type="button" onClick={()=>onOpenDay(data.next_date)}>
      <span>Programados para {nextName}</span><strong>{number.format(data.next_total)}</strong>

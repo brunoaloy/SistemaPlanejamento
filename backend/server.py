@@ -2063,6 +2063,16 @@ def shutdowns_today(c,user):
  items=[group for group in shutdown_groups(c,today,today,True) if mine.intersection(group['teams'])] if user.get('profile') in ('planner','supervisor') else []
  return {'date':today,'items':items}
 
+def extra_day_counts(c,start,end):
+ """Demandas extras por (equipe, dia): [total, com retorno], na data do calendário.
+ A ordem que também está no Cadastro, na mesma equipe e dia, já foi contada lá."""
+ counts={}
+ for row in c.execute("""SELECT TRIM(team_code) AS team,COALESCE(NULLIF(scheduled_date,''),completion_date) AS day,status FROM extra_demands e
+  WHERE COALESCE(NULLIF(scheduled_date,''),completion_date) BETWEEN ? AND ? AND TRIM(team_code)<>'' AND NOT EXISTS(
+   SELECT 1 FROM program_services p WHERE p.execution_order=TRIM(e.execution_order) AND p.team_code=TRIM(e.team_code) AND p.scheduled_date=COALESCE(NULLIF(e.scheduled_date,''),e.completion_date))""",(start,end)):
+  entry=counts.setdefault((row['team'],row['day']),[0,0]); entry[0]+=1; entry[1]+=row['status']!='Pendente'
+ return counts
+
 def planner_schedule(c,user):
  """Programação por equipe do programador: hoje e os quatro dias úteis seguintes."""
  today=datetime.date.today(); days=[today]
@@ -2082,9 +2092,10 @@ def planner_schedule(c,user):
  order={team:index for index,team in enumerate(PRIMARY_TEAMS)}
  teams=sorted(user['team_codes'],key=lambda team:(order.get(team,999),team))
  unscheduled=c.execute('SELECT COUNT(*) FROM program_services p WHERE '+PENDING_FILTERS['unassigned']+' AND p.team_code IN (SELECT value FROM json_each(?))',(codes,)).fetchone()[0]
+ extras=extra_day_counts(c,days[0],days[-1])
  outages={(team,group['date']) for group in shutdown_groups(c,days[0],days[-1],True) for team in group['teams']}
  return {'today':days[0],'days':days,'unscheduled':unscheduled,
-  'schedule':[{'team':team,'days':[{'total':counts.get((team,day),0),'off':off.get((team,day),''),**({'shutdown':True} if (team,day) in outages else {})} for day in days]} for team in teams]}
+  'schedule':[{'team':team,'days':[{'total':counts.get((team,day),0)+extras.get((team,day),(0,))[0],'off':off.get((team,day),''),**({'extra':extras[(team,day)][0]} if (team,day) in extras else {}),**({'shutdown':True} if (team,day) in outages else {})} for day in days]} for team in teams]}
 
 def supervisor_schedule(c,user):
  """A mesma tabela, com o programador responsável por cada equipe."""
@@ -2127,6 +2138,11 @@ def my_day(c,user):
   if row['scheduled_date']==day:
    entry=teams.setdefault(row['team_code'],[0,0]); entry[0]+=1; entry[1]+=row['returned']
   else: next_teams[row['team_code']]=next_teams.get(row['team_code'],0)+1
+ extra_today=0
+ for (team,value),(total,returned) in extra_day_counts(c,day,next_day).items():
+  if not allowed(team): continue
+  if value==day: entry=teams.setdefault(team,[0,0]); entry[0]+=total; entry[1]+=returned; extra_today+=total
+  elif value==next_day: next_teams[team]=next_teams.get(team,0)+total
  off={}
  for row in c.execute('SELECT team_code,type,start_date,end_date FROM unavailabilities WHERE start_date<=? AND end_date>=?',(next_day,day)):
   if not allowed(row['team_code']): continue
@@ -2137,7 +2153,7 @@ def my_day(c,user):
  next_shutdown={team for group in shutdown_groups(c,next_day,next_day,True) for team in group['teams']}
  return {'plan':supervisor_schedule(c,user) if scoped else None,'today':day,'missing_total':len(missing),'missing_siga_done':done,'missing':missing[:7],
   'teams':[{'team':team,'total':values[0],'returned':values[1]} for team,values in sorted(teams.items(),key=lambda pair:(order.get(pair[0],999),pair[0]))],
-  'next_date':next_day,'next_total':sum(next_teams.values()),
+  'extra_today':extra_today,'next_date':next_day,'next_total':sum(next_teams.values()),
   'next_empty':[team for team in PRIMARY_TEAMS if allowed(team) and team not in next_teams and team not in next_shutdown and team not in off.get(next_day,{})],
   'unscheduled':sum(allowed(team) for team in unscheduled),
   'unavailable':[{'team':team,'type':kind} for team,kind in sorted(off.get(day,{}).items())],

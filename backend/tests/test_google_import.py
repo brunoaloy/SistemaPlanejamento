@@ -607,6 +607,14 @@ class GoogleImportTest(unittest.TestCase):
         self.assertEqual([bulk(batch,other),bulk(foreign,mine),bulk(batch,mine)],[403,403,200])
         ready={x["id"] for x in self.call("/extra-demands","usuario")[1]["items"] if (x["team_code"],x["scheduled_date"])==(mine,day)}
         self.assertTrue({loose,batch}<=ready)
+        # Meu dia: conta as extras do dia; ordem repetida no Cadastro conta uma vez.
+        today=datetime.now().date().isoformat()
+        new(team_code=mine,scheduled_date=today); new(team_code=mine,completion_date=today,status="Executado",execution_order="700"); new(team_code=other,scheduled_date=today)
+        with closing(self.app.connect()) as db,db: db.execute("INSERT INTO program_services(execution_order,team_code,scheduled_date,created_at,updated_at) VALUES('700',?,?,'2026-12-20','2026-12-20')",(mine,today))
+        cell=self.call("/my-day","usuario")[1]["schedule"][0]["days"][0]
+        self.assertEqual((cell["total"],cell["extra"]),(2,1))
+        whole=self.call("/my-day","admin-a")[1]
+        self.assertEqual((whole["extra_today"],[(x["team"],x["total"],x["returned"]) for x in whole["teams"]]),(2,[(mine,2,0),(other,1,0)]))
         role(["planning"])
         self.assertEqual(self.call("/extra-demands","usuario",{"team_code":mine,"anomaly_description":"Poste"})[0],403)
 
