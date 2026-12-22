@@ -1685,7 +1685,7 @@ setProgramConflict(false);setModalDirty(false);setEditing(p);setOs(p.execution_o
 {section==='Chat dos admins'&&currentUser.role==='admin'&&<AdminChat online={onlineUsers} onOpenReports={()=>setSection('Relatos')}/>}
  {section==='Inteligência operacional'&&profileSectionAllowed(currentUser,section)&&<OperationalIntelligence/>}
  {section==='Planejamento inteligente'&&profileSectionAllowed(currentUser,section)&&<SmartPlanning teams={teams.filter(team=>team.category==='primaria'&&(!currentUser.profile||currentUser.team_codes?.includes(team.code))).map(team=>team.code)} onChanged={()=>void refresh()}/>}
- {section==='Mapa'&&<MapView teams={Array.from(new Set([...teams.filter(team=>team.category==='primaria').map(team=>team.code),...(mapSelection?.team?[mapSelection.team]:[])]))} initialDate={mapSelection?.date} initialTeam={mapSelection?.team}/>}
+ {section==='Mapa'&&<MapView teams={Array.from(new Set([...teams.filter(team=>team.category==='primaria').map(team=>team.code),...(mapSelection?.team?[mapSelection.team]:[])]))} initialDate={mapSelection?.date} initialTeam={mapSelection?.team} canPlan={canPlan}/>}
  {section==='Agente moderador'&&currentUser.role==='admin'&&<AgentPanel/>}
  {section==='Usuários'&&currentUser.role==='admin'?<UserAdminPanel onNotice={setNotice} teams={teams}/>:null}
  {section==='Configurações'?<AccountSettings user={currentUser} onLogout={logout} onNotice={setNotice}/>:null}

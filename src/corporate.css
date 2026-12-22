@@ -540,3 +540,6 @@ body { font-size: 14px; line-height: 1.45; }
 .map-heading { align-items:center; }
 .map-tile-notice { display:flex; align-items:center; gap:8px; flex-wrap:wrap; font-size:12px; color:var(--warning-text); }
 .map-tile-notice button { background:transparent; border:0; color:var(--accent-text); font:inherit; text-decoration:underline; cursor:pointer; }
+.map-route-number { display:grid; place-items:center; color:white; background:#25599b; border:2px solid white; border-radius:50%; font-weight:700; font-size:12px; box-shadow:0 1px 3px #0004; }
+.map-route-summary { display:flex; align-items:center; flex-wrap:wrap; gap:10px; padding:9px 12px; margin:8px 0; border:1px solid var(--border); border-radius:6px; background:var(--surface-muted); font-size:12px; }
+.map-route-summary button { margin-left:auto; display:inline-flex; align-items:center; gap:5px; }

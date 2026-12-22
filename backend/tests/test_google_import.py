@@ -293,11 +293,12 @@ class GoogleImportTest(unittest.TestCase):
             statuses=list(pool.map(lambda path:self.call(path,"admin-a")[0],paths*6))
         self.assertEqual(statuses,[200]*len(statuses))
 
-    def test_topographic_tiles_are_allowed_only_as_images(self):
+    def test_map_tiles_are_allowed_only_as_images(self):
         with urlopen(self.base_url + "/health", timeout=6) as response:
             policy = response.headers["Content-Security-Policy"]
         directives = {part.strip().split()[0]: part.strip().split()[1:] for part in policy.split(";") if part.strip()}
-        self.assertIn("https://tile.opentopomap.org", directives["img-src"])
+        self.assertIn("https://*.tile.openstreetmap.org", directives["img-src"])
+        self.assertNotIn("https://tile.opentopomap.org", directives["img-src"])
         self.assertEqual(directives["script-src"], ["'self'"])
         self.assertEqual(directives["connect-src"], ["'self'"])
 
