@@ -124,3 +124,7 @@ body { font-size:15px; }
 .guide-topics ol { margin:0 0 12px; padding-left:28px; display:grid; gap:6px; line-height:1.5; }
 .guide-topics details button { margin:0 0 14px 4px; }
 .guide-dialog > .notification-line { justify-content:flex-start; gap:10px; }
+.draft-tag { padding:1px 8px; border-radius:99px; background:var(--info-bg); color:var(--info-text); font-size:12px; }
+.draft-resume { display:inline-flex; gap:4px; }
+.draft-note { margin:0; padding:8px 12px; border-radius:8px; background:var(--info-bg); color:var(--info-text); }
+.draft-note button { border:0; background:none; color:inherit; font:inherit; font-weight:600; text-decoration:underline; cursor:pointer; }
