@@ -1,0 +1,37 @@
+SISTEMA DE PLANEJAMENTO - INSTALADOR PARA CADA COMPUTADOR
+=========================================================
+
+O QUE ESTE INSTALADOR FAZ
+- Cria um icone "Sistema de Planejamento" na area de trabalho.
+- Ao clicar, o sistema abre em uma janela propria (sem a barra do navegador),
+  direto na tela de login. Cada pessoa entra com o seu usuario e senha.
+- Nao instala nenhum banco de dados na maquina. Tudo continua no computador
+  servidor. As atualizacoes chegam sozinhas, sem reinstalar.
+
+ANTES DE COMECAR
+- Este instalador funciona dentro da REDE DA EMPRESA (a mesma rede do servidor).
+- O computador servidor (DESKTOP-BLANF4U) precisa estar LIGADO, com o Windows
+  aberto e com internet. Se ele desligar, o sistema para para todos.
+- Precisa ter Microsoft Edge ou Google Chrome instalado (o Edge ja vem no Windows).
+
+COMO INSTALAR
+1. Copie a pasta "instalador" inteira para o computador (pen drive ou rede).
+2. De dois cliques em "Instalar Planejamento.bat".
+3. Se aparecer "O Windows protegeu o computador", clique em "Mais informacoes"
+   e depois em "Executar assim mesmo". Isso acontece porque o programa e interno,
+   sem assinatura paga; nao ha risco.
+4. Pronto: use o icone na area de trabalho.
+
+PARA REMOVER
+- De dois cliques em "Desinstalar Planejamento.bat". Isso tira so o icone deste
+  computador; o sistema e os dados no servidor nao sao tocados.
+
+SE O ENDERECO DO SERVIDOR MUDAR
+- O endereco esta na primeira parte do arquivo "Instalar.ps1":
+      $Endereco = 'http://192.168.45.152:8766'
+- Troque o endereco ali, salve, e rode o instalador de novo em cada maquina.
+
+ACESSO DE FORA DA EMPRESA
+- Este instalador, sozinho, abre o sistema apenas dentro da rede da empresa.
+- Para usar de casa ou da rua com seguranca, o caminho e uma VPN autorizada
+  pela TI ate o servidor. Fale com a TI antes de liberar acesso externo.
