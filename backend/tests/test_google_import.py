@@ -173,6 +173,50 @@ class GoogleImportTest(unittest.TestCase):
             self.assertEqual(db.execute("SELECT COUNT(*) FROM services WHERE execution_order='501'").fetchone()[0],1)
             self.assertEqual(db.execute("SELECT COUNT(*) FROM schedule_history WHERE program_service_id=? AND change_type='Desprogramação'",(ids[0],)).fetchone()[0],1)
 
+    def test_quick_edit_and_bulk_removal(self):
+        team,other,third=self.app.PRIMARY_TEAMS[:3]
+        self.assertEqual(self.call(f"/admin/users/{self.user_ids['usuario']}/role","admin-a",{"role":"planner","team_codes":[team,other],"write_modules":["planning"]})[0],200)
+        monday=datetime.now().date()+timedelta(days=7-datetime.now().weekday())
+        day,after=monday.isoformat(),(monday+timedelta(days=1)).isoformat()
+        with closing(self.app.connect()) as db,db:
+            ids=[db.execute("INSERT INTO program_services(execution_order,team_code,scheduled_date,authorization,created_at,updated_at) VALUES(?,?,?,?,?,?)",(order,code,date,"SI-0","2026-12-20","2026-12-20")).lastrowid
+                 for order,code,date in (("801",team,day),("802",team,after),("803",third,day),("804",team,day))]
+            db.execute("INSERT INTO service_return_history(execution_order,status,changed_by,changed_at,team_code,scheduled_date,program_service_id) VALUES('804','Executado','x','2026-12-20',?,?,?)",(team,day,ids[3]))
+        def items(*wanted):
+            with closing(self.app.connect()) as db:
+                return [{"id":i,"revision":db.execute("SELECT revision FROM program_services WHERE id=?",(i,)).fetchone()[0]} for i in wanted]
+        def state(i):
+            with closing(self.app.connect()) as db: return tuple(db.execute("SELECT team_code,scheduled_date,authorization FROM program_services WHERE id=?",(i,)).fetchone())
+        edit=lambda user,data: self.call("/program-services/bulk-edit",user,data)
+        stale=items(ids[0])
+        self.assertEqual(edit("usuario",{"items":items(*ids[:2]),"team_code":other,"authorization":"SI-9"})[1].get("updated"),2)
+        self.assertEqual([state(i) for i in ids[:2]],[(other,day,"SI-9"),(other,after,"SI-9")])
+        self.assertEqual(edit("usuario",{"items":stale,"scheduled_date":after})[1]["code"],"program_version_conflict")
+        self.assertEqual(edit("usuario",{"items":items(ids[0]),"team_code":third})[0],403)
+        self.assertEqual(edit("usuario",{"items":items(ids[2]),"authorization":"x"})[0],403)
+        for bad in ({},{"scheduled_date":""},{"scheduled_date":"0206-12-19"},{"team_code":""},{"team_code":"NADA"},{"authorization":None}):
+            self.assertEqual(edit("admin-a",{"items":items(ids[0]),**bad})[0],400,bad)
+        self.assertEqual(edit("admin-a",{"items":items(ids[0],ids[3]),"scheduled_date":after})[0],409)
+        self.assertEqual(state(ids[0]),(other,day,"SI-9"))
+        self.assertEqual(edit("admin-a",{"items":items(ids[3]),"authorization":"SI-4"})[0],200)
+        self.assertEqual(edit("admin-a",{"items":items(ids[0]),"authorization":""})[0],200)
+        self.assertEqual(state(ids[0]),(other,day,""))
+        # Duas datas com aviso: uma única confirmação precisa bastar.
+        with closing(self.app.connect()) as db,db: db.execute("INSERT INTO unavailabilities(group_id,start_date,end_date,team_code,type,description,observation,created_by,created_at) VALUES('a1',?,?,?,'Folga','Turno Inteiro','','x','2026-12-20')",(day,after,team))
+        move={"items":items(*ids[:2]),"team_code":team}
+        status,warning=edit("admin-a",move)
+        self.assertEqual((status,len(warning["conflicts"])),(409,2))
+        self.assertEqual(edit("admin-a",{**move,"unavailability_ack":warning["acknowledgment"]})[0],200)
+        remove=lambda user,*wanted: self.call("/program-services/unschedule",user,{"items":items(*wanted)})
+        self.assertEqual(remove("usuario",ids[0],ids[2])[0],403)
+        self.assertEqual(remove("admin-a",ids[0],ids[3])[0],409)
+        self.assertEqual(state(ids[0])[:2],(team,day))
+        self.assertEqual(remove("usuario",*ids[:2])[1].get("updated"),2)
+        self.assertEqual([state(i)[:2] for i in ids[:2]],[("","")]*2)
+        self.assertEqual(remove("admin-a",*ids[:2])[0],409)
+        operations=[batch["operation"] for batch in self.call("/bulk-change-audit","admin-a")[1]["batches"]]
+        self.assertIn("Edição de serviços",operations); self.assertIn("Remoção da programação",operations)
+
     def test_intelligence_planning_and_agent(self):
         user_id=self.user_ids["usuario"]
         profile=f"/admin/users/{user_id}/role"

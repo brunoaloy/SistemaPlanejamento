@@ -149,7 +149,7 @@ PROFILE_SUPERVISOR_READ={'/api/services','/api/services/schema','/api/services/f
 PROFILE_FINANCE_READ={'/api/service-prices','/api/reports/daily','/api/reports/weekly',
  '/api/overview','/api/measurement/production','/api/measurement/budget','/api/intelligence'}
 PROFILE_PLANNING_WRITE={
- '/api/program-services','/api/program-services/bulk','/api/program-services/change-dates',
+ '/api/program-services','/api/program-services/bulk','/api/program-services/change-dates','/api/program-services/bulk-edit',
  '/api/program-services/schedule-pending','/api/program-services/unschedule','/api/calendar/reorder','/api/unavailabilities',
  '/api/extra-demands','/api/extra-demands/cities','/api/extra-demands/bulk'
 }
@@ -2415,7 +2415,7 @@ def scheduling_conflict(c,team,date,acknowledgment,orders=None):
  message='Confira antes de programar:' if not unavailable else 'Há indisponibilidades na data escolhida.' if len(teams)>1 else 'A equipe tem indisponibilidade na data escolhida.'
  return {'code':'schedule_unavailability','error':message,'conflicts':conflicts,'acknowledgment':token}
 
-def programming_batch(p):
+def programming_items(p):
  items=p.get('items')
  if not isinstance(items,list) or not items:
   raise InvalidRequest('Selecione ao menos uma ordem.')
@@ -2424,6 +2424,26 @@ def programming_batch(p):
   if not isinstance(item,dict) or type(item.get('id')) is not int or type(item.get('revision')) is not int or item['id']<=0 or item['revision']<=0 or item['id'] in revisions:
    raise InvalidRequest('Seleção de ordens inválida.')
   revisions[item['id']]=item['revision']
+ return revisions
+
+def moves_conflict(c,moves,acknowledgment):
+ """Avisos de várias mudanças juntas. moves: (equipe, data, ordem). Uma confirmação vale para todas as datas."""
+ by_date={}
+ for team,date,order in moves: by_date.setdefault(date,[]).append((team,order))
+ found=[]
+ for date,orders in sorted(by_date.items()):
+  conflict=scheduling_conflict(c,{team for team,_ in orders},date,None,orders)
+  if not conflict: continue
+  if len(by_date)>1:
+   for item in conflict['conflicts']: item['description']='/'.join(reversed(date.split('-')))+': '+item['description']
+  found.append(conflict)
+ if not found: return None
+ token=hashlib.sha256(json.dumps([item['acknowledgment'] for item in found]).encode()).hexdigest()
+ if acknowledgment==token: return None
+ return {**found[0],'conflicts':[x for item in found for x in item['conflicts']],'acknowledgment':token}
+
+def programming_batch(p):
+ revisions=programming_items(p)
  date=p.get('scheduled_date')
  try:
   if datetime.date.fromisoformat(date).isoformat()!=date: raise ValueError()
@@ -3398,7 +3418,7 @@ class Handler(BaseHTTPRequestHandler):
     if not isinstance(ids,list) or not ids or any(type(value) is not int or not 0<value<2**63 for value in ids):
      return send(self,400,{'error':'Seleção de programações inválida.'})
     with database() as c:
-     rows=c.execute('''SELECT p.id,p.execution_order,p.scheduled_date,p.revision,p.team_code
+     rows=c.execute('''SELECT p.id,p.execution_order,p.scheduled_date,p.revision,p.team_code,p.authorization
       FROM json_each(?) selected JOIN program_services p ON p.id=selected.value ORDER BY selected.key''',(json.dumps(ids),)).fetchall()
     if len(rows)!=len(ids): return send(self,409,{'error':'A seleção mudou. Atualize a lista e tente novamente.'})
     return send(self,200,{'services':[dict(row) for row in rows]},compress=True)
@@ -3930,10 +3950,49 @@ class Handler(BaseHTTPRequestHandler):
     self.wfile.write(workbook)
     return
    if path=='/api/program-services/unschedule':
+    if 'items' in p: return self._unschedule_programs(programming_items(p))
     sid=p.get('id'); revision=p.get('revision')
     if type(sid) is not int or type(revision) is not int:
      return send(self,400,{'error':'Informe a programação e sua revisão.'})
-    return self._unschedule_program(sid,revision)
+    return self._unschedule_programs({sid:revision})
+   if path=='/api/program-services/bulk-edit':
+    revisions=programming_items(p)
+    # Só os campos enviados mudam; data e equipe não podem ficar vazias por aqui (para isso existe a desprogramação).
+    changes={field:p[field].strip() if isinstance(p[field],str) else None for field in ('scheduled_date','team_code','authorization') if field in p}
+    if not changes: raise InvalidRequest('Informe a data, a equipe ou a SI.')
+    if None in changes.values() or len(changes.get('authorization',''))>500: raise InvalidRequest('Confira os campos informados.')
+    if 'scheduled_date' in changes and not plausible_schedule_date(changes['scheduled_date']): raise InvalidRequest('Informe uma data de programação válida.')
+    with database() as c:
+     c.execute('BEGIN IMMEDIATE')
+     actor=require_operator(c)
+     if 'team_code' in changes and not c.execute('SELECT 1 FROM teams WHERE active=1 AND code=?',(changes['team_code'],)).fetchone():
+      raise InvalidRequest('Selecione uma equipe ativa.')
+     changed=[]
+     for sid,revision in revisions.items():
+      row=c.execute('SELECT * FROM program_services WHERE id=?',(sid,)).fetchone()
+      if not row or row['revision']!=revision:
+       return send(self,409,{'code':'program_version_conflict','error':'Uma ordem da seleção mudou. Atualize o cadastro e revise antes de salvar.'})
+      if not self._teams_allowed(row['team_code'],changes.get('team_code',row['team_code'])): return
+      diff={field:value for field,value in changes.items() if value!=(row[field] or '')}
+      if diff: changed.append((row,diff))
+     moved=[(row,diff) for row,diff in changed if 'scheduled_date' in diff or 'team_code' in diff]
+     returns,_=current_program_state_maps(c,[row['execution_order'] for row,_ in moved])
+     blocked=list(dict.fromkeys(row['execution_order'] for row,_ in moved if (returns.get(row['execution_order']) or {}).get('status')=='Executado'))
+     if blocked:
+      suffix=f' e mais {len(blocked)-8}' if len(blocked)>8 else ''
+      return send(self,409,{'error':f"Ordens já executadas não mudam de data nem de equipe: {', '.join(blocked[:8])}{suffix}. Nada foi gravado."})
+     conflict=moves_conflict(c,[(diff.get('team_code',row['team_code']),diff.get('scheduled_date',row['scheduled_date']),row['execution_order']) for row,diff in moved if diff.get('scheduled_date',row['scheduled_date'])],p.get('unavailability_ack'))
+     if conflict: return send(self,409,conflict)
+     now=datetime.datetime.now().isoformat(timespec='seconds'); batch=uuid.uuid4().hex
+     for row,diff in changed:
+      team=diff.get('team_code',row['team_code']); date=diff.get('scheduled_date',row['scheduled_date']); sequence=row['sequence_no']
+      if 'team_code' in diff or 'scheduled_date' in diff:
+       sequence=c.execute('SELECT COALESCE(MAX(sequence_no),0)+1 FROM program_services WHERE team_code=? AND scheduled_date=? AND id<>?',(team,date,row['id'])).fetchone()[0]
+       add_history(c,row['id'],team,date,row['status'],row['reason'],actor,'Alteração de planejamento')
+      c.execute('UPDATE program_services SET team_code=?,scheduled_date=?,authorization=?,sequence_no=?,updated_at=? WHERE id=?',(team,date,diff.get('authorization',row['authorization']),sequence,now,row['id']))
+      record_bulk_change(c,batch,'Edição de serviços',actor,now,row,diff)
+     for order in dict.fromkeys(row['execution_order'] for row,_ in moved): refresh_current_return(c,order)
+    return send(self,200,{'ok':True,'updated':len(changed)})
    if path=='/api/program-services/change-dates':
     revisions,date=programming_batch(p)
     with database() as c:
@@ -4169,21 +4228,31 @@ class Handler(BaseHTTPRequestHandler):
   except InvalidRequest as e: return send(self,400,{'error':str(e)})
   except Exception: return self._internal_error()
 
- def _unschedule_program(self,sid,revision=None):
+ def _unschedule_programs(self,items):
+  """Devolve programações à fila, todas ou nenhuma. items: id -> revisão esperada (None aceita qualquer uma)."""
   with database() as c:
    c.execute('BEGIN IMMEDIATE')
-   old=c.execute('SELECT * FROM program_services WHERE id=?',(sid,)).fetchone()
-   if not old: return send(self,404,{'error':'Programação não encontrada.'})
-   if not self._teams_allowed(old['team_code']): return
-   if revision is not None and old['revision']!=revision: return send(self,409,{'error':'A programação mudou. Atualize a tela.'})
-   if old['status'] or c.execute('SELECT 1 FROM service_return_history WHERE program_service_id=? LIMIT 1',(sid,)).fetchone():
-    return send(self,409,{'error':'Programação com retorno registrado. Utilize a reprogramação ou solicite revisão administrativa.'})
-   if not old['scheduled_date'] and not old['team_code']: return send(self,409,{'error':'A ordem já está na fila a programar.'})
-   actor=require_operator(c)
-   add_history(c,sid,old['team_code'],old['scheduled_date'],old['status'],'',actor,'Desprogramação')
-   c.execute("UPDATE program_services SET scheduled_date='',team_code='',sequence_no=0,support_teams='',updated_at=? WHERE id=?",(datetime.datetime.now().isoformat(timespec='seconds'),sid))
-   refresh_current_return(c,old['execution_order'])
-  return send(self,200,{'ok':True})
+   rows=[]; returned=[]
+   for sid,revision in items.items():
+    old=c.execute('SELECT * FROM program_services WHERE id=?',(sid,)).fetchone()
+    if not old: return send(self,404,{'error':'Programação não encontrada.'})
+    if not old['scheduled_date'] and not old['team_code'] and len(items)>1: continue
+    if not self._teams_allowed(old['team_code']): return
+    if revision is not None and old['revision']!=revision: return send(self,409,{'error':'A programação mudou. Atualize a tela.'})
+    if old['status'] or c.execute('SELECT 1 FROM service_return_history WHERE program_service_id=? LIMIT 1',(sid,)).fetchone(): returned.append(old['execution_order'])
+    rows.append(old)
+   if returned:
+    if len(items)==1: return send(self,409,{'error':'Programação com retorno registrado. Utilize a reprogramação ou solicite revisão administrativa.'})
+    suffix=f' e mais {len(returned)-8}' if len(returned)>8 else ''
+    return send(self,409,{'error':f"Retire da seleção as ordens com retorno registrado: {', '.join(returned[:8])}{suffix}. Nada foi removido."})
+   if not any(row['scheduled_date'] or row['team_code'] for row in rows): return send(self,409,{'error':'A ordem já está na fila a programar.' if len(items)==1 else 'As ordens selecionadas já estão na fila a programar.'})
+   actor=require_operator(c); now=datetime.datetime.now().isoformat(timespec='seconds'); batch=uuid.uuid4().hex
+   for old in rows:
+    add_history(c,old['id'],old['team_code'],old['scheduled_date'],old['status'],'',actor,'Desprogramação')
+    c.execute("UPDATE program_services SET scheduled_date='',team_code='',sequence_no=0,support_teams='',updated_at=? WHERE id=?",(now,old['id']))
+    if len(items)>1: record_bulk_change(c,batch,'Remoção da programação',actor,now,old,{'scheduled_date':'','team_code':''})
+   for order in dict.fromkeys(row['execution_order'] for row in rows): refresh_current_return(c,order)
+  return send(self,200,{'ok':True,'updated':len(rows)})
  def do_DELETE(self):
   if not self._valid_origin(): return
   if not self._authorize() or not self._profile_access('DELETE',urlparse(self.path).path): return
@@ -4233,7 +4302,7 @@ class Handler(BaseHTTPRequestHandler):
    except Exception: return self._internal_error()
   m=re.fullmatch(r'/api/program-services/(\d+)',urlparse(self.path).path)
   if not m: return send(self,404,{'error':'Rota não encontrada.'})
-  try: return self._unschedule_program(int(m.group(1)))
+  try: return self._unschedule_programs({int(m.group(1)):None})
   except Exception: return self._internal_error()
  def log_request(self,code='-',size='-'):
   path=urlparse(self.path).path
