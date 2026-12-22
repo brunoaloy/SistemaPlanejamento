@@ -1,4 +1,5 @@
 import {useState} from 'react';
+import {programSheetActive} from './launch';
 import {RefreshCw,CheckCircle2,AlertTriangle,Database,ClipboardList,CalendarX} from 'lucide-react';
 
 type BaseChange={execution_order:string;kind:string;differences?:Record<string,{old:string;new:string}>};
@@ -39,7 +40,7 @@ export default function SyncCenter({onSynced}:{onSynced:()=>Promise<void>}){
  }
  async function synchronize(){
   if(!base&&!ancillary)return;
-  if(!window.confirm('Confirmar a importação das novas linhas, das alterações selecionadas e das programações compatíveis? Conflitos serão mantidos para revisão.'))return;
+  if(!window.confirm('Confirmar a importação das novas linhas, das alterações selecionadas'+(programSheetActive()?' e das programações compatíveis':'')+'? Conflitos serão mantidos para revisão.'))return;
   const done:string[]=[];setError('');setResults([]);setProgress('Atualizando Base de Dados…');
   try{
    if(base&&(base.counts.new_count||selectedBase.length)){
@@ -47,7 +48,7 @@ export default function SyncCenter({onSynced}:{onSynced:()=>Promise<void>}){
     done.push('Base de Dados: '+result.inserted+' novas ordens · '+result.updated+' atualizadas.');setBase(null);
    }else if(base)done.push('Base de Dados: nenhuma alteração selecionada.');
    setResults([...done]);
-   if(base){
+   if(base&&programSheetActive()){
     setProgress('Conferindo programação e retornos…');
     const plan=await post<ProgramPreview>('program-sync/preview');
     const result=await post<{inserted:number;updated:number;review:number}>('program-sync/commit',{token:plan.token});
@@ -68,7 +69,7 @@ export default function SyncCenter({onSynced}:{onSynced:()=>Promise<void>}){
   <section className="panel"><div className="panelhead"><div><h2><RefreshCw size={19}/> Atualizar dados da manutenção</h2><p>Consulte as alterações das planilhas oficiais antes de sincronizar.</p></div><button className="primary" disabled={busy} onClick={()=>void preview()}><RefreshCw size={15}/> Buscar alterações</button></div>
    <div className="sync-sources">
     <div><Database size={18}/><b>Base de Dados</b><small>{base?base.counts.new_count+' novas · '+baseUpdates.length+' diferenças':'Aguardando consulta'}</small></div>
-    <div><ClipboardList size={18}/><b>Cadastro de serviços</b><small>Sincronização após a Base de Dados</small></div>
+    <div><ClipboardList size={18}/><b>Cadastro de serviços</b><small>{programSheetActive()?'Sincronização após a Base de Dados, até 03/01/2027':'Programação feita só no sistema'}</small></div>
     <div><CalendarX size={18}/><b>Indisponibilidades e demandas extras</b><small>{ancillary?ancillary.changes.filter(item=>item.action==='insert').length+' novas · '+others.length+' diferenças':'Aguardando consulta'}</small></div>
    </div>
    {progress&&<p role="status" className="notice"><RefreshCw size={16}/>{progress}</p>}

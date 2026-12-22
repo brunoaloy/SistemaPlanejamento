@@ -441,6 +441,22 @@ class GoogleImportTest(unittest.TestCase):
         self.assertEqual([row["cents"] for row in self.call(query, "usuario")[1]["open"]], [99900 + 25125])
         self.assertEqual(self.call("/finance/closing?start=2026-01-01&end=2026-12-31", "admin-a")[0], 400)
 
+    def test_program_sheet_stops_at_launch(self):
+        self.app.read_program_sheet = lambda sheet: []
+        self.app.program_sheet_rows = lambda values: ([], [])
+        today = datetime.now().date()
+        self.app.PROGRAM_SHEET_END = today + timedelta(days=1)
+        status, preview = self.call("/google-sheets/program-sync/preview", "admin-a", {})
+        self.assertEqual(status, 200)
+        # uma prévia aberta antes da virada também não pode ser aplicada depois
+        self.app.PROGRAM_SHEET_END = today
+        for action, body in (("preview", {}), ("commit", {"token": preview["token"]})):
+            status, data = self.call("/google-sheets/program-sync/" + action, "admin-a", body)
+            self.assertEqual((status, "só no sistema" in data["error"]), (409, True))
+        # a Base de Dados continua disponível
+        self.preview("base", orders=("7001",))
+        self.assertEqual(self.commit("base")[0], 200)
+
     def test_version_and_restart_notice(self):
         self.app.WEB_VERSION = "v-teste"
         self.assertEqual(self.call("/version"), (200, {"version": "v-teste", "restart_in": None}))

@@ -90,6 +90,8 @@ MEASUREMENT_PRODUCTION_GID=1548040447
 _measurement_lock=threading.Lock()
 _measurement_cache={}
 _program_sync_previews={}
+# Lançamento oficial: a partir desta data a programação é feita só no sistema (ver src/launch.ts).
+PROGRAM_SHEET_END=datetime.date(2027,1,4)
 # SQLite prepara o conjunto dos executados uma vez, usando o índice por status.
 EXECUTED_ORDER_PREDICATE="""COALESCE(TRIM(s.execution_order) IN (
  SELECT TRIM(execution_order) FROM service_returns WHERE status='Executado'
@@ -3448,6 +3450,8 @@ class Handler(BaseHTTPRequestHandler):
     with _google_previews_lock:
      if _ancillary_previews.get(self.user['id'],[None])[0]==token: _ancillary_previews.pop(self.user['id'],None)
     return send(self,200,{'inserted':inserted,'updated':updated,'review':len(issues)})
+   if path.startswith('/api/google-sheets/program-sync/') and datetime.date.today()>=PROGRAM_SHEET_END:
+    return send(self,409,{'error':'A programação agora é feita só no sistema. A planilha não altera mais o Cadastro de Serviços.'})
    if path=='/api/google-sheets/program-sync/preview':
     with database() as c: sheet=google_sheet_config(c)['spreadsheet_id']
     prepared=program_sheet_rows(read_program_sheet(sheet))
