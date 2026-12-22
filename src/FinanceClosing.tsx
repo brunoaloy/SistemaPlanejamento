@@ -1,10 +1,11 @@
 import {useEffect,useMemo,useState} from 'react';
-import {Download,RotateCcw,Search} from 'lucide-react';
+import {Download,Plus,RotateCcw,Search} from 'lucide-react';
 import {br} from './calendarDates';
+import FinanceServices,{addedTotal,type AddedService} from './FinanceServices';
 import './finance.css';
 
-type OpenItem={key:string;kind:'program'|'extra';id:number;order:string;team:string;date:string;service:string;unit:string;unit_cents:number|null;by_meter:boolean;quantity:string;cents:number|null;reasons:string[]};
-type ClosedItem={id:number;kind:string;order:string;team:string;date:string;service:string;quantity:string;unit_cents:number|null;cents:number;charged:boolean;note:string;closed_by:string;closed_at:string;changed:boolean};
+type OpenItem={key:string;kind:'program'|'extra';id:number;order:string;team:string;date:string;service:string;unit:string;unit_cents:number|null;by_meter:boolean;quantity:string;cents:number|null;reasons:string[];added:AddedService[]};
+type ClosedItem={id:number;kind:string;order:string;team:string;date:string;service:string;quantity:string;unit_cents:number|null;cents:number;charged:boolean;note:string;closed_by:string;closed_at:string;changed:boolean;added:AddedService[]};
 type Closing={open:OpenItem[];closed:ClosedItem[]};
 type Draft={quantity?:string;value?:string;note?:string};
 type Tab='ready'|'review'|'closed';
@@ -65,6 +66,7 @@ export default function FinanceClosing({admin,allowExport,onNotice}:{admin:boole
  const [selected,setSelected]=useState<Set<string>>(new Set());
  const [drafts,setDrafts]=useState<Record<string,Draft>>({});
  const [busy,setBusy]=useState(false);
+ const [adding,setAdding]=useState('');
  const [reopening,setReopening]=useState<{id:number;reason:string}|null>(null);
 
  useEffect(()=>{
@@ -100,6 +102,8 @@ export default function FinanceClosing({admin,allowExport,onNotice}:{admin:boole
  },[view]);
  const list=view[tab],pages=Math.max(1,Math.ceil(list.length/PAGE)),current=Math.min(page,pages-1);
  const slice=<T,>(items:T[])=>items.slice(current*PAGE,(current+1)*PAGE);
+ const servicesOf=data?.open.find(item=>item.key===adding);
+ const mainOf=(item:OpenItem)=>item.reasons.length?draftCents(item,drafts[item.key]||{}):item.unit_cents;
  const chosen=view.ready.filter(item=>selected.has(item.key));
 
  async function run(action:()=>Promise<string>){
@@ -118,8 +122,9 @@ export default function FinanceClosing({admin,allowExport,onNotice}:{admin:boole
  function closeReviewed(item:OpenItem,charge:boolean){
   const draft=drafts[item.key]||{},note=(draft.note||'').trim();
   if(!charge&&!note){setError(`Escreva na observação por que a ordem ${item.order} não será cobrada.`);return}
-  const cents=charge?draftCents(item,draft):0;
-  if(cents===null)return;
+  const main=charge?draftCents(item,draft):0;
+  if(main===null)return;
+  const cents=charge?main+addedTotal(item.added):0;
   if(!charge&&!window.confirm(`Encerrar a ordem ${item.order} sem cobrar?`))return;
   void run(async()=>{
    await post('/api/finance/close',{items:[{kind:item.kind,id:item.id,cents,note,...(!charge?{skip:true}:draft.value?.trim()?{manual:true}:{quantity:(draft.quantity??item.quantity).trim().replace(',','.')})}]});
@@ -136,16 +141,19 @@ export default function FinanceClosing({admin,allowExport,onNotice}:{admin:boole
    const {utils,writeFile}=await import('xlsx');
    const book=utils.book_new();
    utils.book_append_sheet(book,utils.aoa_to_sheet([
-    ['Data','Equipe','Ordem','Origem','Serviço','Quantidade','Valor unitário','Total','Situação','Observação','Fechada por','Fechada em'],
-    ...view.closed.map(item=>[br(item.date),item.team,item.order,item.kind==='extra'?'Demanda extra':'Programação',item.service,item.quantity.replace('.',','),item.unit_cents===null?'':item.unit_cents/100,item.cents/100,item.charged?'Fechada':'Não cobrada',item.note,item.closed_by,new Date(item.closed_at).toLocaleString('pt-BR')]),
-    [],['Total','','','','','','',sum(view.closed)/100],
+    ['Data','Equipe','Ordem','Origem','Serviço','Quantidade','Valor unitário','Serviços adicionados','Total','Situação','Observação','Fechada por','Fechada em'],
+    ...view.closed.map(item=>[br(item.date),item.team,item.order,item.kind==='extra'?'Demanda extra':'Programação',item.service,item.quantity.replace('.',','),item.unit_cents===null?'':item.unit_cents/100,addedTotal(item.added)/100,item.cents/100,item.charged?'Fechada':'Não cobrada',item.note,item.closed_by,new Date(item.closed_at).toLocaleString('pt-BR')]),
+    [],['Total','','','','','','','',sum(view.closed)/100],
    ]),'Fechamento');
+   const added=view.closed.flatMap(item=>item.added.map(service=>[br(item.date),item.team,item.order,service.service,Number(service.quantity),service.unit_cents/100,service.cents/100]));
+   if(added.length)utils.book_append_sheet(book,utils.aoa_to_sheet([['Data','Equipe','Ordem','Serviço adicionado','Quantidade','Valor unitário','Total'],...added]),'Serviços adicionados');
    utils.book_append_sheet(book,utils.aoa_to_sheet([['Equipe','Valor fechado'],...byTeam.map(([name,row])=>[name,row.closed/100])]),'Por equipe');
    writeFile(book,`Fechamento-${dates.start}-a-${dates.end}${team?'-'+team:''}.xlsx`);
   }catch(failure){setError(failure instanceof Error?failure.message:'Falha ao exportar o fechamento.')}
  }
  const change=(key:string,update:Draft)=>setDrafts(previous=>({...previous,[key]:{...previous[key],...update}}));
- const what=(item:{service:string;kind:string})=><>{item.service||'Sem descrição'}{item.kind==='extra'&&<small>Demanda extra</small>}</>;
+ const what=(item:{service:string;kind:string;added:AddedService[]})=><>{item.service||'Sem descrição'}{item.kind==='extra'&&<small>Demanda extra</small>}{item.added.map(service=><small key={service.id} className="finance-added">+ {service.service} · {service.quantity.replace('.',',')} × {money(service.unit_cents)} = {money(service.cents)}</small>)}</>;
+ const addButton=(item:OpenItem)=><button type="button" onClick={()=>setAdding(item.key)} aria-label={'Adicionar serviço na ordem '+item.order}><Plus size={15}/> Adicionar serviço</button>;
 
  return <div className="finance">
   <div className="toolbar finance-filters">
@@ -155,6 +163,7 @@ export default function FinanceClosing({admin,allowExport,onNotice}:{admin:boole
    <label className="search"><Search size={16}/><input value={query} onChange={event=>setQuery(event.target.value)} placeholder="Buscar ordem ou serviço" aria-label="Buscar ordem ou serviço"/></label>
   </div>
   {error&&<div className="notice" role="alert">{error}</div>}
+  {servicesOf&&<FinanceServices key={servicesOf.key} item={servicesOf} mainCents={mainOf(servicesOf)} onChanged={()=>setRevision(value=>value+1)} onClose={()=>setAdding('')}/>}
   {!data&&!error&&<div className="workspace-skeleton" role="status" aria-label="Carregando" style={{height:260}}/>}
   {data&&<>
    <section className="my-day-numbers" aria-label="Resumo do período">
@@ -168,15 +177,15 @@ export default function FinanceClosing({admin,allowExport,onNotice}:{admin:boole
      {tab==='closed'&&allowExport&&<button type="button" disabled={!view.closed.length} onClick={()=>void exportClosed()}><Download size={16}/> Exportar para Excel</button>}
     </div>
     {!list.length?<p className="my-day-empty">{tab==='review'?'Nada para conferir neste período.':tab==='closed'?'Nenhuma ordem fechada neste período.':'Nenhuma ordem pronta neste período.'}</p>:<div className="tablewrap"><table>
-     {tab==='ready'&&<><thead><tr><th><input type="checkbox" aria-label="Selecionar todas" checked={chosen.length===view.ready.length} onChange={event=>setSelected(new Set(event.target.checked?view.ready.map(item=>item.key):[]))}/></th><th>Ordem</th><th>Serviço</th><th>Equipe</th><th>Data</th><th className="finance-money">Valor</th></tr></thead>
-      <tbody>{slice(view.ready).map(item=><tr key={item.key}><td><input type="checkbox" aria-label={'Selecionar ordem '+item.order} checked={selected.has(item.key)} onChange={()=>setSelected(previous=>{const next=new Set(previous);if(!next.delete(item.key))next.add(item.key);return next})}/></td><td><b>{item.order}</b></td><td>{what(item)}</td><td>{item.team}</td><td>{br(item.date)}</td><td className="finance-money">{money(item.cents||0)}</td></tr>)}</tbody></>}
+     {tab==='ready'&&<><thead><tr><th><input type="checkbox" aria-label="Selecionar todas" checked={chosen.length===view.ready.length} onChange={event=>setSelected(new Set(event.target.checked?view.ready.map(item=>item.key):[]))}/></th><th>Ordem</th><th>Serviço</th><th>Equipe</th><th>Data</th><th className="finance-money">Valor</th><th>Ação</th></tr></thead>
+      <tbody>{slice(view.ready).map(item=><tr key={item.key}><td><input type="checkbox" aria-label={'Selecionar ordem '+item.order} checked={selected.has(item.key)} onChange={()=>setSelected(previous=>{const next=new Set(previous);if(!next.delete(item.key))next.add(item.key);return next})}/></td><td><b>{item.order}</b></td><td>{what(item)}</td><td>{item.team}</td><td>{br(item.date)}</td><td className="finance-money">{money(item.cents||0)}</td><td className="finance-add">{addButton(item)}</td></tr>)}</tbody></>}
      {tab==='review'&&<><thead><tr><th>Ordem</th><th>Serviço e motivo</th><th>Preço</th><th>Quantidade</th><th>Valor</th><th>Observação</th><th>Ação</th></tr></thead>
-      <tbody>{slice(view.review).map(item=>{const draft=drafts[item.key]||{},cents=draftCents(item,draft);return <tr key={item.key}>
+      <tbody>{slice(view.review).map(item=>{const draft=drafts[item.key]||{},main=draftCents(item,draft),cents=main===null?null:main+addedTotal(item.added);return <tr key={item.key}>
        <td><b>{item.order}</b><small>{item.team}</small><small>{br(item.date)}</small></td>
-       <td>{what(item)}{item.reasons.map(reason=><small key={reason} className="finance-reason">{reason}</small>)}</td>
+       <td className="finance-add">{what(item)}{item.reasons.map(reason=><small key={reason} className="finance-reason">{reason}</small>)}{addButton(item)}</td>
        <td>{item.unit_cents===null?'—':<>{money(item.unit_cents)}<small>por {item.by_meter?'metro':'serviço'}</small></>}</td>
        <td><input className="finance-short" inputMode="decimal" aria-label={(item.by_meter?'Metragem':'Quantidade')+' da ordem '+item.order} placeholder={item.by_meter?'Metros':''} disabled={item.unit_cents===null} value={draft.quantity??item.quantity} onChange={event=>change(item.key,{quantity:event.target.value})}/></td>
-       <td><input className="finance-short" inputMode="decimal" aria-label={'Valor da ordem '+item.order} placeholder={cents===null?'R$':money(cents)} value={draft.value||''} onChange={event=>change(item.key,{value:event.target.value})}/></td>
+       <td><input className="finance-short" inputMode="decimal" aria-label={'Valor da ordem '+item.order} placeholder={main===null?'R$':money(main)} value={draft.value||''} onChange={event=>change(item.key,{value:event.target.value})}/></td>
        <td><input aria-label={'Observação da ordem '+item.order} maxLength={300} value={draft.note||''} onChange={event=>change(item.key,{note:event.target.value})}/></td>
        <td className="finance-actions"><button type="button" className="primary" disabled={busy||cents===null} onClick={()=>closeReviewed(item,true)}>{cents===null?'Fechar':'Fechar '+money(cents)}</button><button type="button" disabled={busy} onClick={()=>closeReviewed(item,false)}>Não cobrar</button></td>
       </tr>})}</tbody></>}

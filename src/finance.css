@@ -29,3 +29,24 @@
  .finance-list td.finance-actions > * + * { margin:6px 0 0; }
  .finance-list td.finance-actions input { width:100%; }
 }
+.finance-list td .finance-added { color:var(--accent-text); }
+.finance-list td.finance-add button { min-height:32px; padding:0 10px; font-size:13px; }
+.finance-list td.finance-add small ~ button { margin-top:7px; }
+.finance-services { width:min(620px,calc(100% - 24px)); }
+.finance-services ul { list-style:none; margin:0; padding:0; }
+.finance-services li { display:flex; align-items:center; gap:12px; padding:9px 0; border-top:1px solid var(--border); font-size:14px; }
+.finance-services li:first-child { border-top:0; }
+.finance-services li > span { flex:1; min-width:0; }
+.finance-services li small { display:block; color:var(--muted); font-size:13px; }
+.finance-services li b { font-variant-numeric:tabular-nums; }
+.finance-services .finance-services-total { font-size:16px; font-weight:650; }
+.finance-services h3 { margin:16px 0 8px; font-size:16px; }
+.finance-services select { width:100%; margin-top:8px; padding:4px; border:1px solid var(--border); border-radius:8px; background:var(--surface); color:var(--text); font:inherit; font-size:14px; }
+.finance-services option { padding:6px 8px; }
+.finance-services-add { position:sticky; bottom:-18px; display:flex; flex-wrap:wrap; align-items:center; gap:10px; margin:12px -18px -18px; padding:12px 18px; border-top:1px solid var(--border); background:var(--surface); }
+.finance-services-add label { display:inline-flex; align-items:center; gap:8px; margin-right:auto; font-size:14px; }
+.finance-services-add input { width:90px; min-height:38px; padding:0 10px; border:1px solid var(--border); border-radius:8px; background:var(--surface); color:var(--text); font:inherit; }
+.finance-services li button,.finance-services-add button { display:inline-flex; align-items:center; justify-content:center; gap:6px; min-height:38px; padding:0 13px; border:1px solid var(--border); border-radius:8px; background:var(--surface); color:var(--text); font:inherit; font-size:14px; font-weight:600; cursor:pointer; }
+.finance-services li button { min-height:34px; padding:0 9px; }
+.finance-services-add button.primary { border-color:#245cc7; background:#245cc7; color:#fff; }
+.finance-services button:disabled { opacity:.5; cursor:not-allowed; }

@@ -1887,6 +1887,13 @@ def ensure_finance(c):
  # Uma ordem só pode ter um fechamento válido; os reabertos ficam guardados como histórico.
  c.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_finance_active ON finance_closings(kind,source_id) WHERE reopened_at=''")
  c.execute('CREATE INDEX IF NOT EXISTS idx_finance_date ON finance_closings(service_date)')
+ if 'services' not in {row['name'] for row in c.execute('PRAGMA table_info(finance_closings)')}:
+  c.execute("ALTER TABLE finance_closings ADD COLUMN services TEXT NOT NULL DEFAULT '[]'")
+ # Serviços somados à ordem além do que veio com o defeito; os removidos ficam como histórico.
+ c.execute('''CREATE TABLE IF NOT EXISTS finance_services(id INTEGER PRIMARY KEY AUTOINCREMENT,kind TEXT NOT NULL CHECK(kind IN ('program','extra')),source_id INTEGER NOT NULL,
+  service TEXT NOT NULL,quantity TEXT NOT NULL,unit_cents INTEGER NOT NULL,total_cents INTEGER NOT NULL CHECK(total_cents>0),
+  added_by TEXT NOT NULL,added_at TEXT NOT NULL,removed_by TEXT NOT NULL DEFAULT '',removed_at TEXT NOT NULL DEFAULT '')''')
+ c.execute("CREATE INDEX IF NOT EXISTS idx_finance_services ON finance_services(kind,source_id) WHERE removed_at=''")
 
 FINANCE_EXTRA_DATE="COALESCE(NULLIF(TRIM(e.completion_date),''),e.scheduled_date)"
 def finance_open(c,start='',end='',program_ids=None,extra_ids=None):
@@ -1907,8 +1914,12 @@ def finance_open(c,start='',end='',program_ids=None,extra_ids=None):
   UNION ALL SELECT 'extra',e.id,TRIM(e.execution_order),e.team_code,{FINANCE_EXTRA_DATE} FROM extra_demands e WHERE TRIM(e.status)='Executado' AND TRIM(e.execution_order) IN (SELECT value FROM json_each(?))''',(orders,orders)):
   repeated.setdefault(row['execution_order'],[]).append(row)
  closed={(row['kind'],row['source_id']) for row in c.execute("SELECT kind,source_id FROM finance_closings WHERE reopened_at=''")}
+ added={}
+ for item in c.execute("SELECT id,kind,source_id,service,quantity,unit_cents,total_cents FROM finance_services WHERE removed_at='' ORDER BY id"):
+  added.setdefault((item['kind'],item['source_id']),[]).append({'id':item['id'],'service':item['service'],'quantity':item['quantity'],'unit_cents':item['unit_cents'],'cents':item['total_cents']})
  result=[]
  for row in (*programs,*extras):
+  services=added.get((row['kind'],row['id']),[])
   extra=row['kind']=='extra'; source={} if extra else sources.get(row['execution_order'],{})
   service=str((row['anomaly_description'] if extra else source.get('DESCRIÇÃO DA AÇÃO P/ DEF')) or '').strip()
   amount=str((row['defect_qty'] if extra else source.get('qtd_def')) or '').strip()
@@ -1926,16 +1937,42 @@ def finance_open(c,start='',end='',program_ids=None,extra_ids=None):
    reasons.append(f"Também consta como executada em {day} ({other['team_code'] or 'sem equipe'})"+(', já fechada.' if (other['kind'],other['id']) in closed else '.'))
   result.append({'key':f"{row['kind']}-{row['id']}",'kind':row['kind'],'id':row['id'],'order':row['execution_order'] or 'Sem ordem','team':row['team_code'] or '','date':row['day'] or '','service':service,
    'unit':price['unit'] if price else '','unit_cents':unit,'by_meter':by_meter,'quantity':'' if by_meter else quantity,
-   'cents':unit if price and not reasons else None,'reasons':reasons})
+   'cents':unit+sum(item['cents'] for item in services) if price and not reasons else None,'reasons':reasons,'added':services})
  return result
 
 def finance_closing(c,start,end):
  ensure_finance(c)
  closed=[{'id':row['id'],'kind':row['kind'],'order':row['execution_order'],'team':row['team_code'],'date':row['service_date'],'service':row['service'],'quantity':row['quantity'],
-  'unit_cents':row['unit_cents'],'cents':row['total_cents'],'charged':bool(row['charged']),'note':row['note'],'closed_by':row['closed_by'],'closed_at':row['closed_at'],'changed':row['current']!='Executado'}
+  'unit_cents':row['unit_cents'],'cents':row['total_cents'],'charged':bool(row['charged']),'note':row['note'],'closed_by':row['closed_by'],'closed_at':row['closed_at'],'changed':row['current']!='Executado','added':json.loads(row['services'])}
   for row in c.execute('''SELECT f.*,TRIM(COALESCE(CASE f.kind WHEN 'program' THEN (SELECT status FROM program_services WHERE id=f.source_id) ELSE (SELECT status FROM extra_demands WHERE id=f.source_id) END,'')) AS current
    FROM finance_closings f WHERE f.reopened_at='' AND f.service_date BETWEEN ? AND ? ORDER BY f.closed_at DESC,f.id DESC''',(start,end))]
  return {'start':start,'end':end,'open':finance_open(c,start,end),'closed':closed}
+
+def finance_quantity(value,by_meter):
+ text=str(value)
+ if not re.fullmatch(r'\d{1,6}(\.\d{1,3})?' if by_meter else r'\d{1,6}',text) or Decimal(text)<=0: raise InvalidRequest('Informe uma quantidade maior que zero.')
+ return text
+def finance_total(unit,quantity): return int((Decimal(unit)*Decimal(quantity)).quantize(Decimal(1),rounding=ROUND_HALF_UP))
+
+def finance_add_service(c,p,actor):
+ kind,source_id=p.get('kind'),p.get('id')
+ if kind not in ('program','extra') or type(source_id) is not int: raise InvalidRequest('Ordem inválida.')
+ if not finance_open(c,program_ids=[source_id] if kind=='program' else [],extra_ids=[source_id] if kind=='extra' else []):
+  raise FinanceConflict('Esta ordem já foi fechada ou não está mais como Executado.')
+ price=c.execute('SELECT description,amount,unit FROM service_price_catalog WHERE description_key=?',(str(p.get('service_id') or ''),)).fetchone()
+ if not price: raise InvalidRequest('Selecione um serviço do catálogo.')
+ quantity=finance_quantity(p.get('quantity'),'METRO' in price['unit'].upper())
+ unit=service_price_cents(price['amount']); total=finance_total(unit,quantity)
+ if total!=p.get('cents'): raise FinanceConflict('O preço deste serviço mudou. Selecione de novo.')
+ c.execute('INSERT INTO finance_services(kind,source_id,service,quantity,unit_cents,total_cents,added_by,added_at) VALUES(?,?,?,?,?,?,?,?)',
+  (kind,source_id,price['description'],quantity,unit,total,actor,datetime.datetime.now().isoformat(timespec='seconds')))
+
+def finance_remove_service(c,service_id,actor):
+ if type(service_id) is not int: raise InvalidRequest('Serviço inválido.')
+ changed=c.execute('''UPDATE finance_services SET removed_by=?,removed_at=? WHERE id=? AND removed_at='' AND NOT EXISTS(
+  SELECT 1 FROM finance_closings f WHERE f.kind=finance_services.kind AND f.source_id=finance_services.source_id AND f.reopened_at='')''',
+  (actor,datetime.datetime.now().isoformat(timespec='seconds'),service_id)).rowcount
+ if not changed: raise FinanceConflict('Este serviço já foi removido ou a ordem já está fechada.')
 
 def finance_close(c,items,actor):
  """Grava os fechamentos; o valor é sempre recalculado aqui e precisa bater com o que a pessoa viu."""
@@ -1951,22 +1988,23 @@ def finance_close(c,items,actor):
   row=found.get(key)
   if not row: raise FinanceConflict('Uma das ordens já foi fechada ou não está mais como Executado. A lista foi atualizada.')
   note=str(item.get('note') or '').strip()[:300]; charged=True; unit=row['unit_cents']; quantity=''
+  services=row['added']; extra=sum(service['cents'] for service in services)
   if item.get('skip') is True:
    if not note: raise InvalidRequest('Informe por que a ordem não será cobrada.')
-   charged=False; cents=0; unit=None
+   charged=False; cents=0; unit=None; services=[]; extra=0
   elif item.get('manual') is True:
-   cents=item['cents']; unit=None
+   cents=item['cents']-extra; unit=None
    if not 0<cents<=10_000_000_00: raise InvalidRequest('Informe um valor maior que zero.')
   elif 'quantity' in item:
-   quantity=str(item['quantity'])
-   if unit is None or not re.fullmatch(r'\d{1,6}(\.\d{1,3})?' if row['by_meter'] else r'\d{1,6}',quantity) or Decimal(quantity)<=0: raise InvalidRequest('Informe uma quantidade maior que zero.')
-   cents=int((Decimal(unit)*Decimal(quantity)).quantize(Decimal(1),rounding=ROUND_HALF_UP))
+   if unit is None: raise InvalidRequest('Informe o valor desta ordem.')
+   quantity=finance_quantity(item['quantity'],row['by_meter']); cents=finance_total(unit,quantity)
   else:
    if row['reasons']: raise FinanceConflict(f"A ordem {row['order']} precisa ser conferida antes de fechar.")
    cents=unit; quantity='1'
+  cents+=extra
   if cents!=item['cents']: raise FinanceConflict(f"O valor da ordem {row['order']} mudou. Confira de novo antes de fechar.")
-  c.execute('INSERT INTO finance_closings(kind,source_id,execution_order,team_code,service_date,service,quantity,unit_cents,total_cents,charged,note,closed_by,closed_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)',
-   (*key,row['order'],row['team'],row['date'],row['service'],quantity,unit,cents,charged,note,actor,now))
+  c.execute('INSERT INTO finance_closings(kind,source_id,execution_order,team_code,service_date,service,quantity,unit_cents,total_cents,charged,note,closed_by,closed_at,services) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+   (*key,row['order'],row['team'],row['date'],row['service'],quantity,unit,cents,charged,note,actor,now,json.dumps(services,ensure_ascii=False)))
  return len(wanted)
 
 class FinanceConflict(Exception): pass
@@ -2455,7 +2493,7 @@ class Handler(BaseHTTPRequestHandler):
     or bool(re.fullmatch(r'/api/program-services/[0-9]+',path)) or bool(re.fullmatch(r'/api/siga/photos/[0-9]+',path)) or bool(re.fullmatch(r'/api/avatars/[0-9]{1,9}',path)))
   elif method=='POST':
    allowed=(path in ('/api/feedback','/api/account/avatar','/api/presence/offline','/api/auth/change-password','/api/program-services/selection')
-    or (profile=='finance' and path=='/api/finance/close')
+    or (profile=='finance' and path in ('/api/finance/close','/api/finance/services','/api/finance/services/remove'))
     or (profile in ('planner','supervisor') and path in PROFILE_PLANNING_WRITE)
     or (profile=='supervisor' and path in ('/api/services/return','/api/services/return-bulk'))
     or (profile=='supervisor' and self.user['can_export'] and path=='/api/elisandro/export'))
@@ -3202,6 +3240,15 @@ class Handler(BaseHTTPRequestHandler):
       total=finance_close(c,p.get('items'),self.user['display_name'])
     except FinanceConflict as error: return send(self,409,{'error':str(error)})
     return send(self,200,{'closed':total})
+   if path in ('/api/finance/services','/api/finance/services/remove'):
+    if not self._require_finance(): return
+    try:
+     with database() as c:
+      ensure_finance(c); c.commit(); c.execute('BEGIN IMMEDIATE')
+      if path.endswith('/remove'): finance_remove_service(c,p.get('id'),self.user['display_name'])
+      else: finance_add_service(c,p,self.user['display_name'])
+    except FinanceConflict as error: return send(self,409,{'error':str(error)})
+    return send(self,200,{'ok':True})
    if path=='/api/finance/reopen':
     if not self._require_admin(): return
     reason=str(p.get('reason') or '').strip()[:300]

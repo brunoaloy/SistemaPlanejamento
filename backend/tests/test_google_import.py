@@ -398,11 +398,26 @@ class GoogleImportTest(unittest.TestCase):
         self.assertTrue(all(rows[order]["reasons"] and rows[order]["cents"] is None for order in ("9002", "9003", "9004", "9005")))
         close = lambda user, *items: self.call("/finance/close", user, {"items": [{"kind": "program", **item} for item in items]})
         one = {"id": ids["9001"], "cents": 10050}
+        # serviços somados à ordem entram no total e só mudam enquanto ela está aberta
+        add = {"kind": "program", "id": ids["9001"], "service_id": self.app.service_price_key("Serviço M"), "quantity": "2.5", "cents": 25125}
+        self.assertEqual(self.call("/finance/services", "admin-b", {**add, "cents": 1})[0], 409)
+        self.assertEqual(self.call("/finance/services", "admin-b", {**add, "quantity": "0"})[0], 400)
+        self.assertEqual(self.call("/finance/services", "admin-b", {**add, "service_id": "NADA"})[0], 400)
+        self.assertEqual(self.call("/finance/services", "admin-b", {**add, "id": ids["9006"]})[0], 409)
+        for _ in range(2):
+            self.assertEqual(self.call("/finance/services", "usuario", add)[0], 200)
+        row = next(row for row in self.call(query, "usuario")[1]["open"] if row["order"] == "9001")
+        self.assertEqual((row["cents"], len(row["added"])), (10050 + 2 * 25125, 2))
+        self.assertEqual(close("usuario", one)[0], 409)
+        self.assertEqual(self.call("/finance/services/remove", "usuario", {"id": row["added"][0]["id"]})[0], 200)
+        self.assertEqual(self.call("/finance/services/remove", "usuario", {"id": row["added"][0]["id"]})[0], 409)
+        self.assertEqual(self.call("/finance/services", "usuario", {**add, "id": ids["9004"]})[0], 200)
+        one["cents"] += 25125
         self.assertEqual(close("usuario", {**one, "cents": 1})[0], 409)
         # um item inválido não deixa nenhum gravado
         self.assertEqual(close("usuario", one, {"id": ids["9002"], "cents": 10050})[0], 409)
         self.assertEqual(self.call(query, "usuario")[1]["closed"], [])
-        self.assertEqual(close("usuario", one, {"id": ids["9002"], "quantity": "4", "cents": 40200}, {"id": ids["9003"], "quantity": "12.5", "cents": 125625}, {"id": ids["9004"], "manual": True, "cents": 5000})[0], 200)
+        self.assertEqual(close("usuario", one, {"id": ids["9002"], "quantity": "4", "cents": 40200}, {"id": ids["9003"], "quantity": "12.5", "cents": 125625}, {"id": ids["9004"], "manual": True, "cents": 5000 + 25125})[0], 200)
         self.assertEqual(close("usuario", one)[0], 409)
         self.assertEqual(close("usuario", {"id": ids["9005"], "skip": True, "cents": 0})[0], 400)
         self.assertEqual(close("usuario", {"id": ids["9005"], "skip": True, "cents": 0, "note": "Já paga em novembro"})[0], 200)
@@ -413,14 +428,17 @@ class GoogleImportTest(unittest.TestCase):
             db.execute("UPDATE program_services SET status='Reprogramar' WHERE id=?", (ids["9002"],))
         data = self.call(query, "usuario")[1]
         shut = {row["order"]: row for row in data["closed"]}
-        self.assertEqual((data["open"], sum(row["cents"] for row in data["closed"])), ([], 10050 + 40200 + 125625 + 5000))
+        self.assertEqual((data["open"], sum(row["cents"] for row in data["closed"])), ([], 10050 + 40200 + 125625 + 5000 + 2 * 25125))
+        self.assertEqual(([line["cents"] for line in shut["9001"]["added"]], shut["9002"]["added"]), ([25125], []))
+        self.assertEqual(self.call("/finance/services", "usuario", add)[0], 409)
+        self.assertEqual(self.call("/finance/services/remove", "usuario", {"id": shut["9001"]["added"][0]["id"]})[0], 409)
         self.assertEqual((shut["9001"]["changed"], shut["9002"]["changed"], shut["9005"]["charged"]), (False, True, False))
         reopen = {"id": shut["9001"]["id"], "reason": "Valor errado"}
         self.assertEqual(self.call("/finance/reopen", "usuario", reopen)[0], 403)
         self.assertEqual(self.call("/finance/reopen", "admin-a", {**reopen, "reason": " "})[0], 400)
         self.assertEqual(self.call("/finance/reopen", "admin-a", reopen)[0], 200)
         self.assertEqual(self.call("/finance/reopen", "admin-a", reopen)[0], 409)
-        self.assertEqual([row["cents"] for row in self.call(query, "usuario")[1]["open"]], [99900])
+        self.assertEqual([row["cents"] for row in self.call(query, "usuario")[1]["open"]], [99900 + 25125])
         self.assertEqual(self.call("/finance/closing?start=2026-01-01&end=2026-12-31", "admin-a")[0], 400)
 
     def test_version_and_restart_notice(self):
