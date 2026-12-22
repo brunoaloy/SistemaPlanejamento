@@ -6,7 +6,7 @@ import './tablePreferences.css';
 type Preferences={hidden:string[];widths:Record<string,number>;pinned:number|null};
 const initial:Preferences={hidden:[],widths:{},pinned:null};
 
-export default function TablePreferences({root,storageKey,loading=false}:{root:RefObject<HTMLDivElement>;storageKey:string;loading?:boolean}){
+export default function TablePreferences({root,storageKey,loading=false,essentialColumns}:{root:RefObject<HTMLDivElement>;storageKey:string;loading?:boolean;essentialColumns?:string[]}){
  const [columns,setColumns]=useState<string[]>([]);
  const [selected,setSelected]=useState('');
  const [prefs,setPrefs]=useState<Preferences>(()=>{
@@ -62,7 +62,7 @@ export default function TablePreferences({root,storageKey,loading=false}:{root:R
      <label>Fixar primeiras colunas <select value={prefs.pinned===null?'default':String(prefs.pinned)} onChange={event=>setPrefs(old=>({...old,pinned:event.target.value==='default'?null:Number(event.target.value)}))}><option value="default">Padrão da tabela</option><option value="0">Nenhuma</option>{[1,2,3].filter(count=>count<=columns.length).map(count=><option key={count} value={count}>{count}</option>)}</select></label>
      <div className="table-visibility-list">{columns.map(key=><label key={key}><input type="checkbox" checked={!prefs.hidden.includes(key)} disabled={key==='Seleção'||(!prefs.hidden.includes(key)&&columns.filter(column=>!prefs.hidden.includes(column)).length<=1)} onChange={event=>setPrefs(old=>({...old,hidden:event.target.checked?old.hidden.filter(item=>item!==key):[...old.hidden,key]}))}/>{key}</label>)}</div>
      {current&&<div className="table-width-settings"><label>Coluna<select value={current} onChange={event=>setSelected(event.target.value)}>{columns.map(key=><option key={key}>{key}</option>)}</select></label><label>Largura ({prefs.widths[current]||'auto'} px)<input type="range" min={64} max={600} step={8} value={prefs.widths[current]||144} onChange={event=>setPrefs(old=>({...old,widths:{...old.widths,[current]:Number(event.target.value)}}))}/><button type="button" onClick={()=>setPrefs(old=>{const widths={...old.widths};delete widths[current];return {...old,widths}})}>Largura automática</button></label></div>}
-     <button type="button" onClick={()=>setPrefs(initial)}>Restaurar padrão</button>
+     <div className="table-preference-actions">{essentialColumns&&<button type="button" onClick={()=>setPrefs(old=>({...old,hidden:columns.filter(column=>!essentialColumns.includes(column))}))}>Visão essencial</button>}<button type="button" onClick={()=>setPrefs(initial)}>Restaurar padrão</button></div>
     </div>
    </details>
    {loading&&<div className="workspace-skeleton table-loading-skeleton" role="status" aria-label="Carregando registros"/>}

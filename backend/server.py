@@ -2631,7 +2631,7 @@ class Handler(BaseHTTPRequestHandler):
     by_status={'Executado':0,'Não executado':0,'Reprogramar':0,'Sem retorno':0,'Outro':0}
     ups_by_team={team:{value:Decimal(0) for value in dates} for team in PRIMARY_TEAMS}
     cents_by_team={team:{value:0 for value in dates} for team in PRIMARY_TEAMS}
-    executed_by_team={team:{value:{'count':0,'scheduled':0,'cents':0,'excluded':0} for value in dates} for team in PRIMARY_TEAMS}
+    executed_by_team={team:{value:{'count':0,'scheduled':0,'cents':0,'excluded':0,'ups':0} for value in dates} for team in PRIMARY_TEAMS}
     prices=service_prices(c)
     excluded_values=0
     selected=[]; overdue=0
@@ -2654,6 +2654,8 @@ class Handler(BaseHTTPRequestHandler):
      progress['scheduled']+=1
      if label=='Executado':
       progress['count']+=1
+      if re.fullmatch(r'[0-9]+(?:[.,][0-9]+)?',quantity):
+       progress['ups']+=float(Decimal(quantity.replace(',','.')))
       if price and price['program_cents'] is not None: progress['cents']+=price['program_cents']
       else: progress['excluded']+=1
      overdue+=not status and scheduled<today

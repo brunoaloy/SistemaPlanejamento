@@ -183,3 +183,147 @@ body { font-size: 14px; line-height: 1.45; }
 @media (prefers-reduced-motion: reduce) {
   .shell .side button { transition: none; }
 }
+/* Dashboard: resumo semanal, produtividade e tratamento de pendências. */
+.overview-period-bar { display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; color:var(--muted); font-size:13px; }
+.overview-period-bar b { color:var(--text); }
+.shell .overview-kpi { position:relative; width:100%; text-align:left; color:var(--text); background:color-mix(in srgb,var(--tone-bg) 52%,var(--surface)); border-color:color-mix(in srgb,var(--tone-text) 16%,var(--border)); cursor:pointer; }
+.shell .overview-kpi:hover { border-color:var(--tone-text); }
+.overview-kpi > div { min-width:0; }
+.shell .overview-kpi strong { overflow-wrap:anywhere; font-size:clamp(20px,1.85vw,31px); line-height:1.15; }
+.overview-kpi-arrow { flex:none; margin-left:auto; color:var(--tone-text); }
+.overview-dashboard { display:grid; grid-template-columns:minmax(0,1.35fr) minmax(0,1fr) minmax(250px,.8fr); grid-template-areas:'production pending week' 'performance performance attention' 'performance performance services'; gap:14px; align-items:start; }
+.overview-production { grid-area:production; }
+.overview-pending { grid-area:pending; }
+.overview-dashboard .overview-week { grid-area:week; }
+.overview-performance { grid-area:performance; }
+.overview-attention { grid-area:attention; }
+.overview-dashboard .overview-services { grid-area:services; }
+.overview-chart-legend { display:flex; flex-wrap:wrap; gap:10px; font-size:11px; color:var(--muted); }
+.overview-chart-legend span { display:flex; align-items:center; gap:4px; }
+.overview-chart-legend i { width:9px; height:9px; border-radius:2px; background:#3470c8; }
+.overview-chart-legend span:last-child i { background:#289765; }
+.overview-comparison { display:grid; grid-template-columns:repeat(7,minmax(0,1fr)); gap:3px; height:218px; margin-top:16px; }
+.overview-comparison button { display:grid; grid-template-rows:minmax(0,1fr) auto; gap:6px; min-width:0; padding:5px 2px; color:var(--text); background:transparent; border:1px solid transparent; border-radius:6px; cursor:pointer; }
+.overview-comparison button[aria-pressed=true] { background:var(--surface-muted); border-color:var(--border); }
+.overview-comparison button:hover { background:var(--surface-hover); }
+.overview-comparison small { text-align:center; color:var(--muted); font-size:11px; }
+.overview-bar-pair { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:3px; align-items:end; padding-top:17px; }
+.overview-bar-slot { display:flex; flex-direction:column-reverse; align-items:center; height:100%; min-width:0; }
+.overview-bar-slot i { background:#3470c8; width:100%; max-width:26px; min-height:1px; border-radius:3px 3px 0 0; }
+.overview-bar-slot.executed i { background:#289765; }
+.overview-bar-slot b { font-size:10px; line-height:1.2; }
+.overview-pending ul,.overview-attention ul { list-style:none; padding:0; margin:12px 0; }
+.overview-pending li,.overview-attention li { display:flex; align-items:center; gap:8px; padding:10px 0; border-bottom:1px solid var(--border); font-size:12px; }
+.overview-pending li strong,.overview-attention li strong { margin-left:auto; font-variant-numeric:tabular-nums; }
+.overview-pending-dot { width:8px; height:8px; flex:none; border-radius:50%; background:var(--tone-text); }
+.overview-pending .overview-link { margin:0; font-size:12px; }
+.overview-pending-foot { display:flex; justify-content:space-between; gap:8px; font-size:12px; color:var(--muted); }
+.overview-pending-foot strong { color:var(--text); }
+.overview-attention li strong { color:var(--negative-text); }
+.overview-dashboard .overview-days { margin-top:14px; grid-template-columns:repeat(4,minmax(0,1fr)); }
+.overview-performance-table { overflow:auto; margin-top:8px; }
+.overview-performance-table table { width:100%; border-collapse:collapse; font-variant-numeric:tabular-nums; }
+.overview-performance-table :is(td,th) { padding:9px 8px; white-space:nowrap; text-align:right; font-size:12px; border-bottom:1px solid var(--border); }
+.overview-performance-table :is(td,th):first-child { text-align:left; }
+.overview-performance-table tbody tr:nth-child(even) { background:var(--row-stripe); }
+.overview-performance-table tfoot { background:var(--surface-muted); font-weight:700; }
+.overview-meta { display:grid; grid-template-columns:auto minmax(45px,100px); align-items:center; gap:6px; }
+.overview-meta .team-performance-track { margin:0; }
+.overview-meta strong[data-achieved=true] { color:var(--positive-text); }
+.overview-meta strong[data-achieved=false] { color:var(--warning-text); }
+.overview-meta .team-performance-track i[data-achieved=false] { background:#be8a37; }
+@media(max-width:1350px){.overview-dashboard{grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);grid-template-areas:'production pending' 'performance performance' 'week attention' 'services services'}}
+@media(max-width:850px){.overview-dashboard{grid-template-columns:minmax(0,1fr);grid-template-areas:'production' 'pending' 'week' 'performance' 'attention' 'services'}}
+
+/* Programação: controles de período, resumo de metas e painel de detalhes. */
+.shell .calendar-period-switch { flex:none; }
+.shell .toolbar:has(.calendar-period-switch) { justify-content:flex-start; flex-wrap:wrap; gap:9px; }
+.shell .toolbar:has(.calendar-period-switch) .search { flex:1 1 180px; min-width:0; max-width:360px; }
+.shell .toolbar:has(.calendar-period-switch) .week b { text-transform:capitalize; }
+.calendar-workspace { display:grid; grid-template-columns:minmax(0,1fr); gap:12px; align-items:start; }
+.calendar-workspace[data-detail-open=true] { grid-template-columns:minmax(0,1fr) minmax(320px,390px); }
+.shell .calendar-workspace .calendar-scroll { min-width:0; margin-top:0; max-height:72vh; }
+.shell .calendar { grid-template-columns:140px repeat(var(--calendar-days,7),minmax(130px,1fr)); min-width:calc(140px + var(--calendar-days,7) * 130px); }
+.shell .calendar[data-period=day] { min-width:0; grid-template-columns:minmax(120px,180px) minmax(0,1fr); }
+.shell .calendar[data-period=month] { grid-template-columns:140px repeat(var(--calendar-days),minmax(130px,1fr)); }
+.shell .calendar .cell[data-selected=true] { outline:2px solid var(--accent-text); outline-offset:-2px; }
+.shell .calendar[data-period=day] .calendar-cell-summary { display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
+.shell .calendar-cell-summary { display:flex; flex-wrap:wrap; align-items:center; gap:5px; }
+.shell .calendar-cell-summary span[data-tone=positive] { border:0; padding:0; background:transparent; color:var(--text); font-size:12px; font-weight:700; }
+.shell .calendar-cell-summary .calendar-value { display:block; width:100%; padding:0; background:transparent; border:0; font-size:11px; font-weight:550; line-height:1.35; color:var(--text); }
+.shell .calendar-cell-summary .calendar-value[data-goal=met] { color:var(--positive-text); }
+.shell .calendar-cell-summary .calendar-goal-line { display:flex; align-items:center; width:100%; gap:5px; border:0; background:transparent; padding:0; font-size:10px; color:var(--text); }
+.calendar-goal-track { display:block; height:5px; flex:1; min-width:0; border-radius:3px; overflow:hidden; background:color-mix(in srgb,var(--muted) 18%,var(--surface)); }
+.shell .calendar-goal-line .calendar-goal-track { border:0; padding:0; border-radius:3px; }
+.calendar-goal-track i { display:block; height:100%; background:#3470c8; border-radius:3px; }
+.calendar-goal-track i[data-goal=met] { background:#289765; }
+.calendar-goal-track i[data-goal=below] { background:#be8a37; }
+.calendar-detail-panel.calendar-modal:not([open]) { display:grid; grid-template-rows:auto minmax(0,1fr) auto; min-width:0; max-height:72vh; padding:0; background:var(--surface); border:1px solid var(--border); border-radius:var(--radius-panel); overflow:hidden; box-shadow:var(--app-elevation); }
+.calendar-detail-panel > .modalhead { padding:14px; display:flex; justify-content:space-between; gap:8px; align-items:flex-start; }
+.calendar-detail-panel .modalhead h2 { font-size:17px; margin:0; }
+.calendar-detail-panel .modalhead > div { min-width:0; }
+.calendar-detail-panel .modalhead > button { flex:none; }
+.calendar-detail-panel :is(.calendar-modal-body,.calendar-modal-footer) { padding:12px; }
+.calendar-detail-panel .calendar-modal-actions { flex-wrap:wrap; gap:6px; }
+.calendar-detail-panel .calendar-modal-actions button { flex:1 1 auto; justify-content:center; }
+.calendar-detail-panel .share-card { padding:10px; margin-bottom:8px; }
+.calendar-detail-panel .share-card-head { display:flex; flex-wrap:wrap; gap:7px; }
+.calendar-detail-panel .route-controls { margin-left:0; justify-content:flex-start; }
+.calendar-detail-panel .calendar-order-value { flex:1 1 130px; }
+.calendar-detail-totals { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:5px; background:var(--surface-muted); border:1px solid var(--border); border-radius:6px; padding:8px; margin-top:8px; }
+.calendar-detail-totals > div { min-width:0; }
+.calendar-detail-panel .calendar-detail-totals strong { display:block; font-size:12px; overflow-wrap:anywhere; }
+.calendar-detail-panel .calendar-detail-totals small { margin:0; font-size:10px; }
+.calendar-detail-panel .calendar-day-value > .calendar-goal-track { margin-top:8px; height:7px; }
+@media(max-width:1100px){.calendar-workspace[data-detail-open=true]{grid-template-columns:minmax(0,1fr)}.calendar-detail-panel.calendar-modal:not([open]){max-height:75vh}.shell .calendar-workspace .calendar-scroll{max-height:60vh}}
+
+/* Cadastro: comandos de lançamento e ações de seleção em áreas distintas. */
+.shell .cadastro-views { gap:0; margin-top:16px; border-bottom:1px solid var(--border); }
+.shell .cadastro-views button { border:0; border-bottom:3px solid transparent; border-radius:0; background:transparent; padding:11px 16px; }
+.shell .cadastro-views button[aria-pressed=true] { border-bottom-color:var(--accent-text); background:transparent; color:var(--accent-text); }
+.shell .cadastro-panel { margin-top:12px; }
+.cadastro-selection-bar { display:flex; align-items:center; flex-wrap:wrap; gap:10px; padding:8px 12px; margin-top:12px; background:var(--surface-muted); border:1px solid var(--border); border-radius:6px; color:var(--muted); }
+.cadastro-selection-bar[data-selected=true] { background:var(--info-bg); color:var(--info-text); }
+.cadastro-selection-bar > span { display:flex; align-items:center; gap:5px; font-size:12px; }
+.cadastro-selection-bar .cadastro-actions { margin-left:auto; }
+.cadastro-status { font-weight:650; }
+.cadastro-status[data-status=Executado] { color:var(--positive-text); }
+.cadastro-status[data-status="Não executado"] { color:var(--negative-text); }
+.cadastro-status[data-status=Reprogramar] { color:var(--warning-text); }
+.shell .cadastro-panel .table-preferences { justify-content:flex-end; margin:8px 0 2px; }
+.shell .cadastro-panel .table-preferences-panel { right:0; }
+.shell .cadastro-panel .tablewrap { margin-top:6px; }
+.shell .cadastro-table th:nth-child(2),.shell .cadastro-table td:nth-child(2) { min-width:125px; }
+.shell .cadastro-table th:nth-child(5),.shell .cadastro-table td:nth-child(5) { min-width:240px; max-width:390px; white-space:normal; overflow-wrap:anywhere; }
+@media(max-width:650px){.cadastro-selection-bar .cadastro-actions{margin-left:0}.calendar-detail-totals{grid-template-columns:repeat(3,minmax(0,1fr))}}
+/* Cabeçalho global e comandos específicos agrupados com o módulo. */
+.shell .page-header.with-feedback { display:flex; flex-wrap:wrap; align-items:center; gap:10px; }
+.shell .page-header.with-feedback .page-heading { flex:1 1 160px; }
+.shell .page-header.with-feedback .header-controls { flex:0 1 auto; justify-content:flex-end; gap:7px; }
+.shell .page-header.with-feedback .page-feedback { flex:none; margin-left:auto; }
+.shell .page-header.with-feedback:has(.page-subtitle) .page-heading { flex-basis:100%; }
+.shell .page-header .workspace-search-trigger { min-width:140px; justify-content:space-between; }
+.shell>.main,.shell>main { padding-top:14px; }
+.shell .page-header.with-feedback { padding-block:5px 13px; }
+.cadastro-command-bar { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin-top:16px; }
+.cadastro-command-bar button,.calendar-new-service { display:inline-flex; align-items:center; justify-content:center; gap:6px; min-height:36px; padding:7px 11px; border:1px solid var(--border); border-radius:6px; background:var(--surface); color:var(--text); font-size:12px; font-weight:650; cursor:pointer; }
+.cadastro-command-bar button:disabled { opacity:.55; cursor:default; }
+.shell .cadastro-command-bar button:not(.primary):not(:disabled):hover { background:var(--surface-hover); }
+.shell .cadastro-command-bar button:nth-child(2) { order:3; margin-left:auto; }
+.shell .cadastro-views { margin-top:8px; }
+.shell .cadastro-panel .panelhead { margin-bottom:8px; }
+.shell .cadastro-selection-bar { padding:5px 10px; min-height:42px; margin-top:8px; }
+.shell .cadastro-selection-bar .cadastro-actions { padding:0; }
+.shell .cadastro-row-action { font-size:12px; padding:5px 6px; min-width:82px; background:var(--surface); }
+.table-preference-actions { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+.shell .calendar-workspace[data-detail-open=true] .calendar[data-period=week] { min-width:calc(125px + 7 * 103px); grid-template-columns:125px repeat(7,minmax(103px,1fr)); }
+.shell .calendar-workspace[data-detail-open=true] .calendar-preview b { white-space:nowrap; font-size:11px; overflow:hidden; text-overflow:ellipsis; }
+.shell .calendar[data-period=month] .calendar-preview b { font-size:11px; }
+.shell .calendar[data-period=month] .cell { min-height:88px; }
+.shell .calendar[data-period=month] .calendar-day-preview { padding:4px; }
+.shell .calendar[data-period=month] .calendar-preview-description,.shell .calendar[data-period=month] .calendar-more-orders { display:none; }
+@media(max-width:1050px){.shell .page-header.with-feedback .header-controls{flex-basis:100%;order:3;justify-content:flex-start}.shell .page-header.with-feedback .page-feedback{order:2}}
+.shell .cadastro-filterbar .cadastro-search { flex:1 1 220px; min-width:180px; margin:0; min-height:36px; }
+.shell .cadastro-filterbar .searchable-multi { flex:1 1 130px; min-width:116px; }
+.shell .cadastro-command-bar .cadastro-density { order:4; display:flex; align-items:center; gap:6px; font-size:12px; color:var(--muted); }
+.shell .cadastro-command-bar .cadastro-density select { min-height:36px; background:var(--surface); padding:7px; }

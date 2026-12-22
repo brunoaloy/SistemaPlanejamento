@@ -293,6 +293,28 @@ class GoogleImportTest(unittest.TestCase):
             statuses=list(pool.map(lambda path:self.call(path,"admin-a")[0],paths*6))
         self.assertEqual(statuses,[200]*len(statuses))
 
+    def test_overview_executed_ups_and_month_calendar(self):
+        team = self.app.PRIMARY_TEAMS[0]
+        day = "2026-12-22"
+        self.preview("ups", orders=("601", "602", "603"))
+        self.assertEqual(self.commit("ups")[0], 200)
+        with closing(self.app.connect()) as db, db:
+            for order, status, ups in (("601", "Executado", "1,25"), ("602", "Executado", "2.5"), ("603", "", "9")):
+                db.execute("UPDATE services SET source_payload=? WHERE execution_order=?", (json.dumps({"QTD UPS": ups}), order))
+                db.execute("INSERT INTO program_services(execution_order,team_code,scheduled_date,status,created_at,updated_at) VALUES(?,?,?,?,?,?)", (order, team, day, status, day, day))
+        status, result = self.call("/overview?date=" + day, "admin-a")
+        self.assertEqual(status, 200)
+        daily = result["executed_by_team"][team][day]
+        self.assertEqual((daily["count"], daily["scheduled"], daily["ups"]), (2, 3, 3.75))
+        self.assertEqual(result["ups_by_team"][team][day], 12.75)
+        status, result = self.call("/calendar?start=2026-12-01&end=2026-12-31", "admin-a")
+        self.assertEqual(status, 200)
+        self.assertEqual(len(result["services"]), 3)
+        status, result = self.call(f"/admin/users/{self.user_ids['usuario']}/role", "admin-a", {"role": "viewer", "team_codes": [team]})
+        self.assertEqual(status, 200)
+        status, result = self.call("/overview?date=" + day, "usuario")
+        self.assertTrue(status == 403 or (status == 200 and "executed_by_team" not in result))
+
     def test_works_module_unavailable(self):
         for user in ("admin-a","usuario"):
             for path in ("/works","/works/calendar","/works/teams"):
