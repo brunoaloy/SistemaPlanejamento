@@ -305,8 +305,11 @@ class GoogleImportTest(unittest.TestCase):
         self.assertEqual((mine("admin-a","OT"),len(mine("admin-a",""))),(mine(dead),10))
         queue=lambda user: sorted(x["execution_order"] for x in self.call("/program-services?summary=1&pending=1&scope=mine",user)[1]["services"])
         self.assertEqual((queue(live),queue(dead)),(["970","977"],["970","976","977"]))
+        for user in (live,dead,"admin-a"):
+            self.assertEqual(self.call("/program-services?pending=1&scope=mine&count=1",user)[1],{"total":len(queue(user))})
         page=self.call("/planner-handoffs",dead)[1]
         self.assertEqual({x["order"]:x["pole"] for x in page["waiting"]},{"971":True,"972":False,"979":False})
+        self.assertEqual(self.call("/planner-handoffs?count=1",dead)[1],{"waiting":3,"returned":0})
         self.assertEqual((self.call("/my-day",dead)[1]["received"],self.call("/my-day",live)[1]["given_back"]),(3,0))
         back=lambda user,order: self.call("/planner-handoffs/return",user,{"execution_order":order,"note":"Poste trocado"})[0]
         self.assertEqual((back(live,"971"),back(dead,"972")),(400,400))
@@ -317,6 +320,7 @@ class GoogleImportTest(unittest.TestCase):
         self.assertIn("971",mine(live)); self.assertEqual(self.call("/my-day",live)[1]["given_back"],1)
         returned=self.call("/planner-handoffs",live)[1]["returned"]
         self.assertEqual([(x["order"],x["note"]) for x in returned],[("971","Poste trocado")])
+        self.assertEqual(self.call("/planner-handoffs?count=1",live)[1],{"waiting":2,"returned":1})
         self.assertEqual(self.call("/program-services",live,{"execution_order":"971","team_code":teams["V"],"scheduled_date":today})[0],201)
         self.assertEqual(self.call("/planner-handoffs",live)[1]["returned"],[])
         owners={p[0]:p[10] for p in self.call("/map/unscheduled","admin-a")[1]["points"]}

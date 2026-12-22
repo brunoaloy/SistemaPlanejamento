@@ -2983,7 +2983,11 @@ class Handler(BaseHTTPRequestHandler):
    self.end_headers()
    self.wfile.write(image); return
   if path=='/api/planner-handoffs':
-   with database() as c: return send(self,200,handoff_page(c,self.user))
+   with database() as c:
+    if q.get('count',[''])[0]=='1':
+     waiting,returned=planner_handoffs(c)
+     return send(self,200,{'waiting':len(waiting),'returned':len(returned)})
+    return send(self,200,handoff_page(c,self.user))
   if path=='/api/map/unscheduled':
    with database() as c: return send(self,200,unscheduled_map(c,self.user),compress=True)
   if path=='/api/map/services':
@@ -3273,11 +3277,13 @@ class Handler(BaseHTTPRequestHandler):
    elif path=='/api/program-services':
     term=q.get('q',[''])[0].strip()
     summary=q.get('summary',[''])[0]=='1'
-    columns=('p.*,EXISTS(SELECT 1 FROM service_return_history AS rh WHERE rh.program_service_id=p.id AND rh.execution_order=p.execution_order) AS has_program_return' if summary else '*')
+    count_only=q.get('count',[''])[0]=='1'
+    columns=('p.execution_order,p.team_code' if count_only else 'p.*,EXISTS(SELECT 1 FROM service_return_history AS rh WHERE rh.program_service_id=p.id AND rh.execution_order=p.execution_order) AS has_program_return' if summary else '*')
     pending=' AND '+PROGRAM_PENDING if q.get('pending',['0'])[0]=='1' else ''
     rows=c.execute(f"SELECT {columns} FROM program_services p WHERE (?='' OR p.execution_order LIKE '%'||?||'%' OR p.team_code LIKE '%'||?||'%'){pending} ORDER BY {PROGRAM_LIST_ORDER}",(term,term,term)).fetchall()
     if pending and q.get('scope',[''])[0]=='mine' and planner_group(self.user):
      belongs=group_filter(c,planner_group(self.user)); rows=[row for row in rows if belongs(row['execution_order'],row['team_code'])]
+    if count_only: return send(self,200,{'total':len(rows)})
     if summary:
      services=program_summaries(c,rows)
     else:
