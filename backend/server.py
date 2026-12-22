@@ -143,7 +143,7 @@ PROFILE_READ={
  '/api/auth/me','/api/feedback/mine','/api/settings','/api/teams','/api/calendar','/api/unavailabilities',
  '/api/program-services/page','/api/program-services','/api/program-services/lookup',
  '/api/program-services/bulk-preview','/api/extra-demands','/api/extra-demands/cities',
- '/api/my-day','/api/emergency-calendar','/api/services/return-history','/api/services/timeline','/api/activities','/api/map/services','/api/operations/pending','/api/calendar/route-preview','/api/shutdowns/today'
+ '/api/my-day','/api/emergency-calendar','/api/services/return-history','/api/services/timeline','/api/activities','/api/map/services','/api/operations/pending','/api/calendar/route-preview','/api/shutdowns/today','/api/map/unscheduled'
 }
 PROFILE_SUPERVISOR_READ={'/api/services','/api/services/schema','/api/services/filter-options','/api/services/data','/api/elisandro','/api/elisandro/changes','/api/bulk-change-audit'}
 PROFILE_FINANCE_READ={'/api/service-prices','/api/reports/daily','/api/reports/weekly',
@@ -2097,6 +2097,74 @@ def planner_schedule(c,user):
  return {'today':days[0],'days':days,'unscheduled':unscheduled,
   'schedule':[{'team':team,'days':[{'total':counts.get((team,day),0)+extras.get((team,day),(0,))[0],'off':off.get((team,day),''),**({'extra':extras[(team,day)][0]} if (team,day) in extras else {}),**({'shutdown':True} if (team,day) in outages else {})} for day in days]} for team in teams]}
 
+def scheduled_values(c,start,end,codes):
+ """Valor programado por (equipe, dia): [centavos, serviços sem valor]. Mesma regra do Calendário:
+ preço do catálogo; por metro ou sem preço fica fora da soma e é contado à parte."""
+ rows=c.execute("""SELECT team_code,scheduled_date,TRIM(execution_order) AS execution_order FROM program_services
+  WHERE scheduled_date BETWEEN ? AND ? AND team_code IN (SELECT value FROM json_each(?))""",(start,end,json.dumps(codes))).fetchall()
+ prices=service_prices(c); sources=latest_service_payloads(c,(row['execution_order'] for row in rows)); values={}
+ for row in rows:
+  value=values.setdefault((row['team_code'],row['scheduled_date']),[0,0])
+  cents=(price_for(prices,(sources.get(row['execution_order']) or {}).get('DESCRIÇÃO DA AÇÃO P/ DEF')) or {}).get('program_cents')
+  if cents is None: value[1]+=1
+  else: value[0]+=cents
+ return values
+
+def team_overview(c,user):
+ """Hoje, próximo dia útil e semana de cada equipe da conta, e o que ainda pede decisão."""
+ scoped=user.get('profile') in ('planner','supervisor'); order={team:index for index,team in enumerate(PRIMARY_TEAMS)}
+ codes=sorted(user['team_codes'],key=lambda team:(order.get(team,999),team)) if scoped else list(PRIMARY_TEAMS)
+ today=datetime.date.today(); following=today+datetime.timedelta(days=1)
+ while following.weekday()>4: following+=datetime.timedelta(days=1)
+ monday=today-datetime.timedelta(days=today.weekday()); sunday=monday+datetime.timedelta(days=6)
+ day,next_day,first,last=(value.isoformat() for value in (today,following,monday,max(sunday,following)))
+ counts={}
+ for row in c.execute("""SELECT team_code,scheduled_date,COUNT(*) AS total,SUM(TRIM(COALESCE(status,''))<>'') AS returned FROM program_services
+  WHERE scheduled_date BETWEEN ? AND ? AND TRIM(team_code)<>'' GROUP BY team_code,scheduled_date""",(first,last)): counts[(row['team_code'],row['scheduled_date'])]=[row['total'],row['returned']]
+ for key,(total,returned) in extra_day_counts(c,first,last).items():
+  entry=counts.setdefault(key,[0,0]); entry[0]+=total; entry[1]+=returned
+ off={}
+ for row in c.execute('SELECT team_code,type,start_date,end_date FROM unavailabilities WHERE start_date<=? AND end_date>=?',(next_day,day)):
+  for value in (day,next_day):
+   if row['start_date']<=value<=row['end_date']: off[(row['team_code'],value)]=row['type']
+ groups=shutdown_groups(c,day,(today+datetime.timedelta(days=7)).isoformat(),True); outage={(team,group['date']) for group in groups for team in group['teams']}
+ rows=[]
+ for team in codes:
+  week=[value for (code,date),value in counts.items() if code==team and first<=date<=sunday.isoformat()]
+  rows.append({'team':team,'today':counts.get((team,day),[0,0])[0],'returned':counts.get((team,day),[0,0])[1],'next':counts.get((team,next_day),[0,0])[0],
+   'week':sum(value[0] for value in week),'week_returned':sum(value[1] for value in week),'off':off.get((team,day),''),'next_off':off.get((team,next_day),''),
+   'shutdown':(team,day) in outage,'next_shutdown':(team,next_day) in outage})
+ return {'rows':rows,'next_date':next_day,
+  'shutdowns_without_si':[{'date':group['date'],'teams':group['teams'],'orders':group['orders']} for group in groups if not re.search(r'\d',group['si']) and (not scoped or set(codes).intersection(group['teams']))],
+  'extras_waiting':c.execute("""SELECT COUNT(*) FROM extra_demands WHERE status IN ('Pendente','Reprogramada')
+   AND (TRIM(team_code)='' OR (COALESCE(scheduled_date,'')='' AND COALESCE(completion_date,'')=''))""").fetchone()[0]}
+
+def unscheduled_map(c,user):
+ """Ordens da Base de Dados que ainda precisam de data, com a área (CONJUNTO) e a posição.
+ Tipos: 0 nunca programada ou sem equipe/data, 1 para reprogramar, 2 não executada. Executadas e já programadas ficam fora."""
+ sources=[(row['order_key'],json.loads(row['source_payload'])) for row in c.execute("""SELECT latest.order_key,service.source_payload FROM
+  (SELECT TRIM(execution_order) AS order_key,MAX(id) AS latest_id FROM services GROUP BY TRIM(execution_order)) AS latest JOIN services AS service ON service.id=latest.latest_id
+  WHERE latest.order_key<>'' AND latest.order_key NOT IN (SELECT TRIM(execution_order) FROM service_base_exclusions)""")]
+ programmed=[row[0] for row in c.execute('SELECT DISTINCT execution_order FROM program_services')]
+ returns,latest=current_program_state_maps(c,programmed)
+ show_values=not user.get('profile') or user.get('can_view_values'); prices=service_prices(c) if show_values else {}
+ names={'area':{},'type':{},'service':{}}; points=[]; cents_of={}
+ index=lambda kind,value: names[kind].setdefault(value,len(names[kind]))
+ for order,source in sources:
+  program=latest.get(order); result=returns.get(order) or {}; status=result.get('status')
+  if status=='Executado': continue
+  if not program or not program['scheduled_date'] or not program['team_code']: kind=0
+  elif status=='Reprogramar': kind=1
+  elif status=='Não executado': kind=2
+  else: continue
+  lat=parse_coordinate(source.get('LATITUDE DEFEITO'),90); lng=parse_coordinate(source.get('LONGITUDE DEFEITO'),180)
+  service=str(source.get('DESCRIÇÃO DA AÇÃO P/ DEF') or '').strip()
+  if show_values and service not in cents_of: cents_of[service]=(price_for(prices,service) or {}).get('program_cents')
+  points.append([order,index('area',' '.join(str(source.get('CONJUNTO') or '').split()).upper() or 'SEM ÁREA'),index('type',str(source.get('EQUIPE PEP') or '').strip().upper().strip('-') or 'Sem tipo'),kind,
+   round(lat,6) if lat is not None and lng is not None else None,round(lng,6) if lat is not None and lng is not None else None,str(source.get('AL') or '').strip(),index('service',service),
+   program['scheduled_date'] if program and kind else '',cents_of.get(service)])
+ return {'areas':list(names['area']),'types':list(names['type']),'services':list(names['service']),'values':bool(show_values),'points':points}
+
 def supervisor_schedule(c,user):
  """A mesma tabela, com o programador responsável por cada equipe."""
  result=planner_schedule(c,user); owners={}
@@ -2104,16 +2172,7 @@ def supervisor_schedule(c,user):
   for team in json.loads(row['profile_teams']): owners.setdefault(team,[]).append(row['display_name'])
  for entry in result['schedule']: entry['planner']=' e '.join(owners.get(entry['team'],[]))
  if user['can_view_values']:
-  # Mesma regra do Calendário: preço do catálogo; por metro ou sem preço fica fora da soma e é contado à parte.
-  days=result['days']; values={}
-  rows=c.execute('''SELECT team_code,scheduled_date,TRIM(execution_order) AS execution_order FROM program_services
-   WHERE scheduled_date BETWEEN ? AND ? AND team_code IN (SELECT value FROM json_each(?))''',(days[0],days[-1],json.dumps(user['team_codes']))).fetchall()
-  prices=service_prices(c); sources=latest_service_payloads(c,(row['execution_order'] for row in rows))
-  for row in rows:
-   value=values.setdefault((row['team_code'],row['scheduled_date']),[0,0])
-   cents=(price_for(prices,(sources.get(row['execution_order']) or {}).get('DESCRIÇÃO DA AÇÃO P/ DEF')) or {}).get('program_cents')
-   if cents is None: value[1]+=1
-   else: value[0]+=cents
+  days=result['days']; values=scheduled_values(c,days[0],days[-1],user['team_codes'])
   for entry in result['schedule']:
    for day,cell in zip(days,entry['days']): cell['cents'],cell['unpriced']=values.get((entry['team'],day),(0,0))
  result['schedule'].sort(key=lambda entry:(not entry['planner'],entry['planner']))
@@ -2121,7 +2180,7 @@ def supervisor_schedule(c,user):
 
 def my_day(c,user):
  """Tela inicial: o que precisa de ação hoje, dentro das equipes da conta."""
- if user.get('profile')=='planner': return planner_schedule(c,user)
+ if user.get('profile')=='planner': return {**planner_schedule(c,user),**team_overview(c,user)}
  scoped=user.get('profile')=='supervisor'
  allowed=lambda team: not scoped or team in user['team_codes']
  today=datetime.date.today()
@@ -2151,7 +2210,12 @@ def my_day(c,user):
  unscheduled=[row['team_code'] for row in c.execute('SELECT p.team_code FROM program_services p WHERE '+PENDING_FILTERS['unassigned'])]
  order={team:index for index,team in enumerate(PRIMARY_TEAMS)}
  next_shutdown={team for group in shutdown_groups(c,next_day,next_day,True) for team in group['teams']}
- return {'plan':supervisor_schedule(c,user) if scoped else None,'today':day,'missing_total':len(missing),'missing_siga_done':done,'missing':missing[:7],
+ sources=latest_service_payloads(c,(item['execution_order'] for item in missing[:7]))
+ for item in missing[:7]: item['description']=(sources.get(item['execution_order']) or {}).get('DESCRIÇÃO DA AÇÃO P/ DEF') or ''
+ admin_values=scheduled_values(c,day,next_day,PRIMARY_TEAMS) if not user.get('profile') else {}
+ return {**team_overview(c,user),'missing_since':min((item['scheduled_date'] for item in missing),default=''),
+  **({'value':[{'cents':sum(value[0] for (_,date),value in admin_values.items() if date==wanted),'unpriced':sum(value[1] for (_,date),value in admin_values.items() if date==wanted)} for wanted in (day,next_day)]} if not user.get('profile') else {}),
+  'plan':supervisor_schedule(c,user) if scoped else None,'today':day,'missing_total':len(missing),'missing_siga_done':done,'missing':missing[:7],
   'teams':[{'team':team,'total':values[0],'returned':values[1]} for team,values in sorted(teams.items(),key=lambda pair:(order.get(pair[0],999),pair[0]))],
   'extra_today':extra_today,'next_date':next_day,'next_total':sum(next_teams.values()),
   'next_empty':[team for team in PRIMARY_TEAMS if allowed(team) and team not in next_teams and team not in next_shutdown and team not in off.get(next_day,{})],
@@ -2794,6 +2858,8 @@ class Handler(BaseHTTPRequestHandler):
    self.send_header('Cache-Control','private, max-age=86400')
    self.end_headers()
    self.wfile.write(image); return
+  if path=='/api/map/unscheduled':
+   with database() as c: return send(self,200,unscheduled_map(c,self.user),compress=True)
   if path=='/api/map/services':
    try:
     start=datetime.date.fromisoformat(q.get('start',[''])[0]).isoformat()

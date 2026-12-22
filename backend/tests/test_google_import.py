@@ -260,6 +260,27 @@ class GoogleImportTest(unittest.TestCase):
     def _row(self,sid):
         with closing(self.app.connect()) as db: return tuple(db.execute("SELECT id,revision FROM program_services WHERE id=?",(sid,)).fetchone())
 
+    def test_unscheduled_map_and_team_overview(self):
+        team,other=self.app.PRIMARY_TEAMS[:2]; today=datetime.now().date().isoformat()
+        orders=tuple(str(n) for n in range(951,959))
+        self.preview("areas",orders=orders)
+        for number,item in enumerate(self.app._google_previews["areas"]["items"]):
+            item["data"].update({"CONJUNTO":"pinhal " if number%2 else "TRAMANDAI","EQUIPE PEP":"LV","LATITUDE DEFEITO":"" if number==0 else "-29,9","LONGITUDE DEFEITO":"-50,1"})
+        self.assertEqual(self.commit("areas")[0],200)
+        with closing(self.app.connect()) as db,db:
+            for order,code,date,status in (("952",team,"2026-12-01","Reprogramar"),("953",team,"2026-12-01","Não executado"),("954",team,"2026-12-01","Executado"),("955",team,today,""),("956","","",""),("957",team,"2026-12-01","Reprogramar"),("957",team,today,"")):
+                sid=db.execute("INSERT INTO program_services(execution_order,team_code,scheduled_date,status,created_at,updated_at) VALUES(?,?,?,?,'2026-12-01','2026-12-01')",(order,code,date,status)).lastrowid
+                if status: db.execute("INSERT INTO service_return_history(execution_order,status,changed_by,changed_at,team_code,scheduled_date,program_service_id) VALUES(?,?,'x','2026-12-02',?,?,?)",(order,status,code,date,sid))
+        data=self.call("/map/unscheduled","admin-a")[1]
+        found={p[0]:(data["areas"][p[1]],p[3],p[4] is not None) for p in data["points"]}
+        self.assertEqual(found,{"951":("TRAMANDAI",0,False),"952":("PINHAL",1,True),"953":("TRAMANDAI",2,True),"956":("PINHAL",0,True),"958":("PINHAL",0,True)})
+        self.assertEqual(self.call(f"/admin/users/{self.user_ids['usuario']}/role","admin-a",{"role":"planner","team_codes":[team],"write_modules":["planning"]})[0],200)
+        self.assertEqual({p[9] for p in self.call("/map/unscheduled","usuario")[1]["points"]},{None})
+        mine=self.call("/my-day","usuario")[1]
+        self.assertEqual([(row["team"],row["today"],row["returned"]) for row in mine["rows"]],[(team,2,0)])
+        whole=self.call("/my-day","admin-a")[1]
+        self.assertEqual((len(whole["rows"]),whole["rows"][0]["today"],whole["value"][0]["unpriced"]),(len(self.app.PRIMARY_TEAMS),2,2))
+
     def test_intelligence_planning_and_agent(self):
         user_id=self.user_ids["usuario"]
         profile=f"/admin/users/{user_id}/role"

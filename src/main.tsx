@@ -8,4 +8,5 @@ import "./institutional.css";
 import "./corporate.css";
 import "./modern.css";
 import "./refino.css";
+import "./tema.css";
 ReactDOM.createRoot(document.getElementById("root")!).render(<React.StrictMode><App/></React.StrictMode>);
