@@ -141,22 +141,24 @@ class Person:
 
 
 class Robot:
-    def __init__(self, folder, seed):
+    def __init__(self, folder, seed, source=None):
         self.folder, self.random = Path(folder), random.Random(seed)
         self.findings, self.log, self.clock = Findings(), LogCapture(), Clock()
         self.times, self.lock = {}, threading.Lock()
         self.ledger = {}  # id da programação -> o que deveria estar gravado
         self.used = set()
         self.actions = 0
-        self._copy_system()
+        self._copy_system(source or ROOT / "dados" / "planejamento.db")
 
-    def _copy_system(self):
+    def _copy_system(self, source):
         (self.folder / "backend").mkdir()
         (self.folder / "dados").mkdir()
         shutil.copy2(ROOT / "backend" / "server.py", self.folder / "backend" / "server.py")
-        source = ROOT / "dados" / "planejamento.db"
+        source = Path(source).resolve(strict=True)
         with closing(sqlite3.connect(source.as_uri() + "?mode=ro", uri=True, timeout=10)) as live, closing(sqlite3.connect(self.folder / "dados" / "planejamento.db")) as copy:
             live.backup(copy, pages=512, sleep=0.05)
+            if copy.execute("PRAGMA integrity_check").fetchall() != [("ok",)]:
+                raise RuntimeError("O banco restaurado para o ensaio não passou na verificação de integridade.")
         spec = importlib.util.spec_from_file_location("sistema_ensaio", self.folder / "backend" / "server.py")
         self.app = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(self.app)
@@ -560,12 +562,14 @@ O robô usa uma cópia do sistema. Nada disto foi gravado nos dados reais.</p>
 def main():
     options = argparse.ArgumentParser(description="Simula a semana do lançamento em uma cópia do sistema.")
     options.add_argument("--semente", type=int, default=None, help="repete exatamente uma rodada anterior")
-    seed = options.parse_args().semente
+    options.add_argument("--banco", type=Path, help="usa um backup validado como origem, em vez do banco ativo")
+    args = options.parse_args()
+    seed = args.semente
     seed = secrets.randbelow(10**6) if seed is None else seed
     started, robot, failure = time.monotonic(), None, ""
     with TemporaryDirectory(prefix="ensaio_planejamento_", ignore_cleanup_errors=True) as folder:
         try:
-            robot = Robot(folder, seed)
+            robot = Robot(folder, seed, args.banco)
             robot.run()
         except Exception as error:
             import traceback
