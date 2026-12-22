@@ -1,30 +1,91 @@
-/* Interface de trabalho: superfícies sólidas, espaçamento compacto e hierarquia funcional. */
-:root{
- --page-background:#f3f5f7;--surface-muted:#f5f6f8;--border:#d9e0e8;--radius-control:5px;--radius-panel:8px;
- --institutional-blue:#2458ab;--app-elevation:none;
+/* Superfícies de trabalho, hierarquia visual e leitura de dados. */
+:root {
+  --page-background: #f0f3f6;
+  --surface: #ffffff;
+  --surface-muted: #f5f7fa;
+  --surface-hover: #eaf0f8;
+  --border: #d6dee8;
+  --text: #1c2b3c;
+  --muted: #526378;
+  --row-stripe: #f7f9fc;
+  --radius-control: 6px;
+  --radius-panel: 10px;
+  --institutional-blue: #2458ab;
+  --app-elevation: 0 2px 5px rgb(23 43 69 / 5%);
 }
-:root[data-theme="dark"]{--page-background:#131b26;--surface:#1c2735;--surface-muted:#243140;--border:#405166;--app-elevation:none}
-.shell .side,.shell .side[data-theme="dark"]{background:#172b45;box-shadow:none;border-right:1px solid var(--border)}
-:root[data-theme="dark"] .shell .side{background:#142235}
-.shell .side .primary-nav button.selected{background:#2b4e78;box-shadow:none}
-.shell .side .primary-nav button.selected::before{background:#92b8ef}
-.shell .side .primary-nav button{border-radius:5px;line-height:1.3}
-.shell .side .brand{padding-bottom:14px}
-.shell .side .brand-icon{border-radius:6px}
-.shell>.main,.shell>main{padding-top:18px;min-width:0}
-.shell .page-header.with-feedback{background:transparent;border:0;border-bottom:1px solid var(--border);border-radius:0;padding:7px 0 14px;box-shadow:none;gap:12px}
-.shell .page-heading h1{font-size:clamp(21px,1.7vw,26px);font-weight:700;letter-spacing:-.02em;display:flex;align-items:center;gap:8px}
-.shell :is(.panel,.overview-card,.operations-metric,.feedback-item){border-radius:8px;box-shadow:none}
-.shell .panel{padding:16px;margin-top:16px}
-.shell .panelhead{gap:10px;margin-bottom:12px}
-.shell :is(.panelhead,.overview-section-head) h2{font-size:15px;letter-spacing:0}
-.shell .overview{gap:12px}
-.shell .overview-card{padding:14px}
-.shell .overview-icon{border-radius:6px;flex-basis:34px;height:34px}
-.shell .overview-metric strong{font-size:25px;font-weight:700;letter-spacing:-.015em}
-.shell .overview-metric h2{font-size:12px}
-.shell .overview-days button{border-radius:5px}
-.shell .overview-metrics{gap:9px}
+:root[data-theme="dark"] {
+  --page-background: #111923;
+  --surface: #1b2634;
+  --surface-muted: #222f3f;
+  --surface-hover: #293b50;
+  --border: #415166;
+  --text: #edf2f9;
+  --muted: #bfccdc;
+  --row-stripe: #202c3b;
+  --app-elevation: 0 2px 6px rgb(0 0 0 / 12%);
+}
+body { font-size: 14px; line-height: 1.45; }
+.shell .side, .shell .side[data-theme="dark"] {
+  --surface: #172b45;
+  --surface-muted: #213952;
+  --surface-hover: #284564;
+  --border: #344b65;
+  background: #172b45;
+  box-shadow: none;
+  border-right: 1px solid var(--border);
+}
+:root[data-theme="dark"] .shell .side { background: #142235; }
+.shell .side .brand { padding-bottom: 18px; }
+.shell .side .brand strong { font-size: 15px; line-height: 1.25; }
+.shell .side .brand-icon { border-radius: 8px; }
+.shell .side :is(.primary-nav,.secondary-nav) button {
+  min-height: 36px;
+  font-size: 13px;
+  font-weight: 550;
+  border-radius: 6px;
+  line-height: 1.3;
+}
+.shell .side .primary-nav { gap: 4px; }
+.shell .side .primary-nav button.selected { background: #2b4e78; box-shadow: none; font-weight: 650; }
+.shell .side .primary-nav button.selected::before { background: #92b8ef; }
+.shell[data-sidebar="expanded"] .nav-group-items { margin-left: 5px; padding-left: 5px; border-left: 1px solid var(--border); }
+.shell[data-sidebar="expanded"] .nav-group-items button { gap: 8px; padding-inline: 8px; }
+.shell>.main, .shell>main { padding-top: 22px; min-width: 0; }
+.shell .page-header.with-feedback {
+  background: transparent;
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  border-radius: 0;
+  padding: 6px 0 16px;
+  box-shadow: none;
+  gap: 12px;
+}
+.shell .page-heading h1 {
+  font-size: clamp(23px, 2vw, 30px);
+  font-weight: 700;
+  letter-spacing: -.028em;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.shell .page-subtitle { font-size: 13px; max-width: 66ch; }
+.shell .header-controls { gap: 8px; }
+.shell :is(.panel,.overview-card,.operations-metric,.feedback-item) {
+  border-radius: var(--radius-panel);
+  box-shadow: var(--app-elevation);
+}
+.shell .panel { padding: 20px; margin-top: 18px; }
+.shell .panelhead { gap: 12px; margin-bottom: 16px; }
+.shell :is(.panelhead,.overview-section-head) h2 { font-size: 16px; letter-spacing: -.012em; }
+.shell .overview { gap: 16px; }
+.shell .overview-card { padding: 18px; }
+.shell .overview-icon { border-radius: 8px; flex-basis: 40px; height: 40px; }
+.shell .overview-metric { align-items: flex-start; }
+.shell .overview-metric strong { font-size: clamp(26px, 2.2vw, 34px); font-weight: 700; letter-spacing: -.035em; }
+.shell .overview-metric h2 { font-size: 13px; }
+.shell .overview-metric small { line-height: 1.4; font-size: 12px; }
+.shell .overview-days button { border-radius: 6px; }
+.shell .overview-metrics { gap: 12px; }
 .shell .intelligence-metric{padding:12px}
 .shell .intelligence-metric strong{font-size:22px;letter-spacing:0}
 .shell .intelligence-bars{border-radius:3px}
@@ -63,3 +124,62 @@
 .sync-review td{white-space:normal;overflow-wrap:anywhere}
 .sync-review th{position:sticky;top:0;z-index:1}
 @media(max-width:800px){.sync-sources{grid-template-columns:1fr}}
+
+/* Controles de trabalho e leitura de tabelas. A densidade compacta continua disponível. */
+.shell :is(.db-panel,.cadastro-panel,.extra-panel,.unavailability-panel) .tablewrap table,
+.shell .siprog-table table { font-size: 13px; font-variant-numeric: tabular-nums; }
+.shell :is(.db-panel,.cadastro-panel,.extra-panel,.unavailability-panel) .tablewrap thead th,
+.shell .siprog-table thead th { font-size: 12px; line-height: 1.35; background: var(--surface-muted); }
+.shell .db-panel[data-density="comfortable"] .tablewrap :is(th,td),
+.shell[data-density="comfortable"] :is(.cadastro-panel,.extra-panel,.unavailability-panel) .tablewrap :is(th,td),
+.shell[data-density="comfortable"] .siprog-table :is(th,td) { padding-block: 10px; }
+.shell .db-panel[data-density="compact"] .tablewrap :is(th,td) { padding-block: 5px; }
+.shell .tablewrap tbody tr:focus-within > td { background-color: var(--surface-hover); }
+.shell :is(.toolbar,.dbstatus,.cadastro-filterbar) { padding-block: 10px; }
+.shell :is(.toolbar,.cadastro-head,.db-search-row,.pending-filters) .search { min-height: 36px; }
+.shell :is(.header-controls,.page-feedback) :is(button,select) { min-height: 36px; }
+.shell .header-controls .appearance-control { font-size: 12px; }
+.shell .page-feedback .feedback-trigger { font-size: 12px; padding-inline: 12px; }
+.shell .calendar .dayhead { font-size: 13px; line-height: 1.4; }
+.shell .calendar .teamname { font-size: 12px; line-height: 1.4; }
+.shell .calendar .calendar-preview { padding: 8px; border-radius: 5px; }
+.shell .calendar .calendar-preview-description { line-height: 1.4; }
+.shell .calendar .cell { overflow-wrap: anywhere; }
+.shell .calendar .cell > button { max-width: 100%; }
+.shell .calendar-cell-summary { gap: 5px; }
+.shell .calendar-team-goal { font-size: 11px; }
+.shell .calendar-scroll { scrollbar-gutter: stable; }
+.overlay .modal, .feedback-dialog { border-radius: 12px; }
+.overlay .modalhead { padding-bottom: 12px; border-bottom: 1px solid var(--border); }
+.overlay .modalhead h2 { font-size: 20px; line-height: 1.3; }
+.overlay .modal :is(input,select,textarea):not([type="checkbox"]):not([type="radio"]),
+.feedback-dialog :is(input,select,textarea) { font-size: 13px; }
+.shell input[type="checkbox"], .overlay input[type="checkbox"] { accent-color: var(--institutional-blue); }
+.shell .feedback-item { padding: 16px; }
+.shell .feedback-item p { font-size: 13px; }
+.shell .feedback-tabs button { border-radius: 6px; }
+.shell .admin-chat button.link { color: var(--accent-text); }
+.shell .admin-chat-list { padding: 12px 8px; }
+.shell .chat-row { padding-inline: 10px; }
+.shell .admin-chat-form textarea { font-size: 14px; }
+.auth-redesign .auth-brand-panel, :root[data-theme="dark"] .auth-brand-panel { background: #172b45; }
+.auth-brand-panel::before, .auth-brand-panel::after { display: none; }
+.auth-brand-features span { background: transparent; border: 0; padding-inline: 0; margin-right: 10px; }
+.auth-redesign .auth-card { border-radius: 12px; box-shadow: var(--app-elevation); }
+@media (max-width: 1100px) {
+  .shell .page-header.with-feedback { align-items: flex-start; }
+  .shell .panel { padding: 16px; }
+  .shell .overview-card { padding: 14px; }
+}
+@media (max-width: 600px) {
+  .shell > main { padding-inline: 12px; }
+  .shell .panel { padding: 12px; }
+  .shell .overview-card { padding: 12px; }
+  .shell .overview-metric { gap: 7px; }
+  .shell .overview-icon { flex-basis: 30px; height: 30px; }
+  .shell .overview-metric strong { font-size: 24px; }
+  .shell .overview-metric small { font-size: 11px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .shell .side button { transition: none; }
+}
