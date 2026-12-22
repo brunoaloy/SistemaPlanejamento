@@ -87,7 +87,8 @@ export default function UpdateWatcher({section,busy,onBack}:{section:string;busy
     if(live.current.offline)live.current.onBack();
     failures=0;setOfflineSince(null);
     setRestartAt(info.restart_in===null?null:Date.now()+info.restart_in*1000);
-    setTarget(info.version&&info.version!==__APP_VERSION__?info.version:'');
+    // Versões são datas ISO; servidor ainda na versão anterior não é novidade.
+    setTarget(info.version>__APP_VERSION__?info.version:'');
    }catch{
     // Uma falha isolada não mostra nada; a segunda seguida mostra a faixa.
     if(!stopped&&++failures>1)setOfflineSince(previous=>previous??Date.now());
