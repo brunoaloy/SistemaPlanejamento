@@ -111,3 +111,16 @@ body { font-size:15px; }
 .bulk-launch-preview td input { width:110px; min-width:0; }
 .bulk-launch-preview td select { max-width:190px; }
 .bulk-launch-preview :is(th,td) { padding-inline:8px; }
+.guide-card { position:fixed; right:24px; bottom:24px; z-index:40; width:min(380px,calc(100vw - 32px)); padding:20px; background:var(--surface); color:var(--text); border:1px solid var(--border); border-radius:14px; box-shadow:0 12px 40px rgb(15 30 55 / .22); }
+.guide-card h2 { margin:2px 0 6px; font-size:18px; }
+.guide-card p { margin:0 0 10px; line-height:1.5; }
+.guide-card small { color:var(--muted); }
+.guide-actions { display:flex; justify-content:flex-end; flex-wrap:wrap; gap:8px; margin-top:14px; }
+.guide-actions button, .guide-topics details button { display:inline-flex; align-items:center; gap:6px; min-height:36px; padding:0 14px; border:1px solid var(--border); border-radius:8px; background:var(--surface); color:inherit; font:600 14px var(--app-font); cursor:pointer; }
+.guide-actions button.primary { background:var(--guide-primary,#245cdb); border-color:transparent; color:#fff; }
+.guide-topics { max-height:min(54vh,520px); overflow:auto; margin:12px 0; }
+.guide-topics details { border-bottom:1px solid var(--border); }
+.guide-topics summary { padding:12px 4px; font-weight:600; cursor:pointer; }
+.guide-topics ol { margin:0 0 12px; padding-left:28px; display:grid; gap:6px; line-height:1.5; }
+.guide-topics details button { margin:0 0 14px 4px; }
+.guide-dialog > .notification-line { justify-content:flex-start; gap:10px; }

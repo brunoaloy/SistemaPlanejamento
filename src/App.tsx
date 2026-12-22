@@ -11,6 +11,7 @@ import AdminChat from './AdminChat';
 import UpdateWatcher,{isUpdating,savedScreen,saveScreen} from './UpdateWatcher';
 import {programSheetActive} from './launch';
 import MyDay,{greeting,todayLabel} from './MyDay';
+import Guide from './Guide';
 import ChatNotifier from './ChatNotifier';
 import {FeedbackButton, FeedbackAdmin, MyFeedback} from './Feedback';
 import {Fragment,useEffect,useMemo,useRef,useState} from 'react';
@@ -1621,6 +1622,7 @@ setProgramConflict(false);setModalDirty(false);setEditing(p);setOs(p.execution_o
  </aside>
  <main><header className="page-header with-feedback"><div className="page-heading"><h1>{section==='Meu dia'?greeting(currentUser.display_name):sectionLabel(section)}{navigationGroups.some(group=>group.items.some(([name])=>name===section))&&<button className="favorite-toggle" type="button" aria-pressed={favorites.includes(section)} onClick={()=>toggleFavorite(section)} title={favorites.includes(section)?'Remover dos favoritos':'Adicionar aos favoritos'} aria-label={favorites.includes(section)?'Remover dos favoritos':'Adicionar aos favoritos'}>{favorites.includes(section)?'★':'☆'}</button>}</h1>{section==='Meu dia'&&<p className="page-date">{todayLabel()}</p>}{section==='Visão Geral'&&<TransitionCountdown/>}{section==='Demandas Extras'&&<p className="page-subtitle">Registre ocorrências emergenciais. Os campos podem ser completados ou corrigidos depois do lançamento.</p>}{section==='Indisponibilidades'&&<p className="page-subtitle">Cadastre folgas, feriados, férias, afastamentos e outras indisponibilidades. Um mesmo lançamento pode abranger várias equipes.</p>}</div><div className="header-controls">
    <WorkspaceTools destinations={[...dailyItems.map(([name])=>name as string),...navigationGroups.flatMap(group=>group.items.map(([name])=>name as string)),'Meus relatos','Versões','Configurações'].filter(name=>profileSectionAllowed(currentUser,name)).map(name=>({section:name,label:sectionLabel(name)}))} onNavigate={setSection} onOpenOrder={openProgramById} admin={currentUser.role==='admin'} feedbackCount={openReportsCount} chatUnread={chatUnread} expanded={workspaceExpanded} onExpand={()=>void toggleWorkspace()}/>
+    <Guide key={currentUser.id} role={currentUser.role==='admin'?'admin':currentUser.profile||'viewer'} canPlan={canPlan} canReturn={canReturn} quiet={section==='Apresentação'||showAdd||bulkOpen||!!returning||!!calendarCell||!!quickEdit} isAllowed={name=>profileSectionAllowed(currentUser,name)} onNavigate={setSection}/>
    {['Demandas Extras','Indisponibilidades','Elisandro'].includes(section)&&
     <label className="appearance-control">Densidade
      <select value={density} onChange={event=>setDensity(event.target.value as TableDensity)}>
