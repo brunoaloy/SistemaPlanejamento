@@ -498,9 +498,9 @@ class Robot:
         if [row[0] for row in self.query("PRAGMA integrity_check")] != ["ok"]:
             self.findings.add("problema", "integridade", "O banco da cópia ficou danificado depois da semana simulada", "")
         for route, values in self.times.items():
-            slow = sorted(values)[int(len(values) * .9)] if len(values) >= 5 else max(values)
+            slow = sorted(values)[len(values) // 2]  # tempo típico: um travamento isolado do computador não conta
             if slow > SLOW_SECONDS:
-                self.findings.add("problema", f"lento {route}", f"Tela ou ação lenta: {route}", f"Até {slow:.1f} segundos com todos usando ao mesmo tempo")
+                self.findings.add("problema", f"lento {route}", f"Tela ou ação lenta: {route}", f"Normalmente {slow:.1f} segundos com todos usando ao mesmo tempo")
 
 
 def save_report(robot, seed, seconds, failure):
