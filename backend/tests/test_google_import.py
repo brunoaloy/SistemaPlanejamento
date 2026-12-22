@@ -585,6 +585,31 @@ class GoogleImportTest(unittest.TestCase):
         self.assertEqual(self.call("/extra-demands", "usuario", {"team_code": team})[0], 400)
         self.assertEqual(self.call("/extra-demands", "usuario", {"team_code": team, "anomaly_description": "Poste"})[0], 201)
 
+    def test_planner_schedules_extra_demands(self):
+        mine,other=self.app.PRIMARY_TEAMS[:2]
+        role=lambda modules: self.assertEqual(self.call(f"/admin/users/{self.user_ids['usuario']}/role","admin-a",{"role":"planner","team_codes":[mine],"write_modules":modules})[0],200)
+        role(["planning","extra_demands"])
+        day=(datetime.now()+timedelta(days=2)).date().isoformat()
+        def put(user,sid,**data):
+            request=Request(self.base_url+f"/extra-demands/{sid}",json.dumps({"anomaly_description":"Poste","status":"Pendente",**data}).encode(),{"Content-Type":"application/json","Cookie":"sp_session="+self.tokens[user]},method="PUT")
+            try:
+                with urlopen(request,timeout=5) as response: return response.status
+            except HTTPError as error:
+                with error: return error.code
+        new=lambda **data: self.call("/extra-demands","admin-a",{"anomaly_description":"Poste",**data})[1]["id"]
+        self.assertEqual(self.call("/extra-demands","usuario",{"team_code":mine,"scheduled_date":day,"anomaly_description":"Poste"})[0],201)
+        self.assertEqual(self.call("/extra-demands","usuario",{"team_code":other,"scheduled_date":day,"anomaly_description":"Poste"})[0],403)
+        self.assertEqual(self.call("/extra-demands","usuario",{"team_code":mine,"scheduled_date":"0206-12-29","anomaly_description":"Poste"})[0],400)
+        loose,foreign,batch=new(),new(team_code=other),new()
+        self.assertEqual([put("usuario",loose,team_code=team,scheduled_date=day) for team in ("",other,mine)],[403,403,200])
+        self.assertEqual(put("usuario",foreign,team_code=mine,scheduled_date=day),403)
+        bulk=lambda sid,team: self.call("/extra-demands/bulk","usuario",{"items":[{"id":sid,"changes":{"team_code":team,"scheduled_date":day}}]})[0]
+        self.assertEqual([bulk(batch,other),bulk(foreign,mine),bulk(batch,mine)],[403,403,200])
+        ready={x["id"] for x in self.call("/extra-demands","usuario")[1]["items"] if (x["team_code"],x["scheduled_date"])==(mine,day)}
+        self.assertTrue({loose,batch}<=ready)
+        role(["planning"])
+        self.assertEqual(self.call("/extra-demands","usuario",{"team_code":mine,"anomaly_description":"Poste"})[0],403)
+
     def test_program_sheet_stops_at_launch(self):
         self.app.read_program_sheet = lambda sheet: []
         self.app.program_sheet_rows = lambda values: ([], [])

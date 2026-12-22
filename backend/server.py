@@ -2507,11 +2507,7 @@ def programming_batch(p):
  return revisions,date
 
 def validate_extra_schedule(value):
- if value:
-  try:
-   if datetime.date.fromisoformat(value).isoformat()!=value: raise ValueError()
-  except ValueError:
-   raise InvalidRequest('Data de programação inválida.') from None
+ if value and not plausible_schedule_date(value): raise InvalidRequest('Data de programação inválida. Confira o dia, o mês e o ano.')
 
 class InvalidRequest(ValueError):
  pass
@@ -2647,6 +2643,10 @@ class Handler(BaseHTTPRequestHandler):
   if not all(str(team or '').strip() for team in teams): send(self,403,{'error':'Selecione uma das equipes vinculadas à sua conta.'}); return False
   send(self,403,{'error':'A ação só pode ser realizada nas equipes vinculadas à sua conta.'})
   return False
+
+ def _extra_allowed(self,current,new):
+  """Demanda ainda sem equipe pode ser programada por quem cuida da equipe escolhida."""
+  return self._teams_allowed(new) if not str(current or '').strip() else self._teams_allowed(current,new)
 
  def _require_finance(self):
   if self.user.get('role')=='admin' or self.user.get('profile')=='finance' and self.user['can_view_values']: return True
@@ -3751,7 +3751,7 @@ class Handler(BaseHTTPRequestHandler):
       if not old:
        c.rollback()
        return send(self,404,{'error':'Uma demanda da seleção foi excluída. Atualize a lista e tente novamente.'})
-      if not self._teams_allowed(old['team_code'],changes.get('team_code',old['team_code'])):
+      if not self._extra_allowed(old['team_code'],changes.get('team_code',old['team_code'])):
        c.rollback()
        return
       changes={field:value for field,value in changes.items() if value!=old[field]}
@@ -3781,7 +3781,7 @@ class Handler(BaseHTTPRequestHandler):
       c.execute('BEGIN IMMEDIATE')
       existing=c.execute('SELECT team_code FROM extra_demands WHERE id=?',(int(em.group(1)),)).fetchone()
       if not existing: return send(self,404,{'error':'Demanda extra não encontrada.'})
-      if not self._teams_allowed(existing['team_code'],data['team_code']): return
+      if not self._extra_allowed(existing['team_code'],data['team_code']): return
      if data['locality']: c.execute('INSERT OR IGNORE INTO extra_demand_cities(name) VALUES(?)',(data['locality'],))
      cur=c.execute('INSERT INTO extra_demands('+','.join(fields)+',created_by,created_at,updated_by,updated_at) VALUES('+','.join('?' for _ in range(len(fields)+4))+')',tuple(data[k] for k in fields)+(actor,now,actor,now))
      c.commit()
@@ -4244,7 +4244,7 @@ class Handler(BaseHTTPRequestHandler):
       c.execute('BEGIN IMMEDIATE')
       existing=c.execute('SELECT team_code FROM extra_demands WHERE id=?',(int(em.group(1)),)).fetchone()
       if not existing: return send(self,404,{'error':'Demanda extra não encontrada.'})
-      if not self._teams_allowed(existing['team_code'],data['team_code']): return
+      if not self._extra_allowed(existing['team_code'],data['team_code']): return
      current=c.execute('SELECT status FROM extra_demands WHERE id=?',(int(em.group(1)),)).fetchone()
      if current and current['status']!=data['status'] and finance_locked(c,self.user,'extra',int(em.group(1))): return send(self,409,{'error':'Esta demanda está fechada no Financeiro. Só um administrador pode mudar o status.'})
      if data['locality']: c.execute('INSERT OR IGNORE INTO extra_demand_cities(name) VALUES(?)',(data['locality'],))
