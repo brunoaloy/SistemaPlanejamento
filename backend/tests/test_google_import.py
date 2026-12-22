@@ -457,6 +457,20 @@ class GoogleImportTest(unittest.TestCase):
         self.preview("base", orders=("7001",))
         self.assertEqual(self.commit("base")[0], 200)
 
+    def test_external_backup_is_verified_and_rotated(self):
+        spec = importlib.util.spec_from_file_location("backup_test", Path(__file__).resolve().parents[2] / "ferramentas" / "backup_sqlite.py")
+        tool = importlib.util.module_from_spec(spec); spec.loader.exec_module(tool)
+        with TemporaryDirectory() as name:
+            folder = Path(name)
+            for day in ("01", "02", "03"):
+                (folder / f"planejamento_2026-01-{day}_173000.zip").write_bytes(b"antigo")
+            (folder / "outro-arquivo.zip").write_bytes(b"de outra pessoa")
+            copy = tool.export_backup(tool.create_backup(self.app.DB), folder, keep=2)
+            self.assertEqual(sorted(item.name for item in folder.iterdir()), sorted(["outro-arquivo.zip", "planejamento_2026-01-03_173000.zip", copy.name]))
+            tool.verify_export(copy)
+            with self.assertRaises(RuntimeError):
+                tool.export_backup(copy, folder / "inexistente")
+
     def test_version_and_restart_notice(self):
         self.app.WEB_VERSION = "v-teste"
         self.assertEqual(self.call("/version"), (200, {"version": "v-teste", "restart_in": None}))

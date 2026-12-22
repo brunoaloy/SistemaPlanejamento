@@ -5,11 +5,13 @@ from pathlib import Path
 import sqlite3
 import zipfile
 import sys
-from tempfile import NamedTemporaryFile
+from tempfile import NamedTemporaryFile, TemporaryDirectory
 import time
 
 
 DB = Path(__file__).resolve().parents[1] / "dados" / "planejamento.db"
+EXTERNAL_CONFIG = DB.parent / "backup_externo.txt"  # uma linha com a pasta que recebe a cópia diária
+EXTERNAL_KEEP = 30
 
 
 def create_backup(source: Path, purpose: str = "manual") -> Path:
@@ -62,10 +64,48 @@ def create_backup(source: Path, purpose: str = "manual") -> Path:
     return completed
 
 
+def verify_export(archive_path: Path) -> None:
+    """Restaura a cópia em uma pasta temporária e confere o banco."""
+    with TemporaryDirectory() as folder:
+        with zipfile.ZipFile(archive_path) as archive:
+            if archive.testzip():
+                raise RuntimeError("A cópia externa não passou na verificação.")
+            archive.extract("planejamento.db", folder)
+        with closing(sqlite3.connect(Path(folder) / "planejamento.db")) as restored:
+            if restored.execute("PRAGMA integrity_check").fetchall() != [("ok",)]:
+                raise RuntimeError("O banco da cópia externa não passou na verificação.")
+
+
+def export_backup(backup: Path, folder: Path, keep: int = EXTERNAL_KEEP) -> Path:
+    """Copia banco, fotos do SIGA e fotos de perfil em um zip; mantém os mais recentes."""
+    if not folder.is_dir():
+        raise RuntimeError(f"A pasta da cópia externa não está disponível: {folder}")
+    final = folder / f"planejamento_{datetime.now():%Y-%m-%d_%H%M%S}.zip"
+    temporary = final.with_suffix(".incompleto")
+    photos = backup.with_suffix(".fotos.zip")
+    try:
+        with zipfile.ZipFile(temporary, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as archive:
+            archive.write(backup, "planejamento.db")
+            if photos.is_file():
+                archive.write(photos, "fotos_siga.zip", compress_type=zipfile.ZIP_STORED)
+            for avatar in sorted((backup.parents[1] / "avatars").glob("*")):
+                if avatar.is_file():
+                    archive.write(avatar, f"avatars/{avatar.name}")
+        verify_export(temporary)
+        temporary.replace(final)
+    finally:
+        temporary.unlink(missing_ok=True)
+    for old in sorted(folder.glob("planejamento_????-??-??_??????.zip"))[:-keep]:
+        old.unlink()
+    return final
+
+
 if __name__ == "__main__":
     try:
         backup = create_backup(DB)
         print(f"Backup validado: {backup}")
-    except (OSError, sqlite3.Error, RuntimeError) as error:
+        if EXTERNAL_CONFIG.is_file():
+            print(f"Cópia externa verificada: {export_backup(backup, Path(EXTERNAL_CONFIG.read_text(encoding='utf-8-sig').strip()))}")
+    except (OSError, sqlite3.Error, RuntimeError, zipfile.BadZipFile) as error:
         print(f"Falha ao criar backup: {error}", file=sys.stderr)
         raise SystemExit(1) from None
