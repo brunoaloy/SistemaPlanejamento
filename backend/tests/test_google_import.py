@@ -371,6 +371,58 @@ class GoogleImportTest(unittest.TestCase):
         self.assertEqual((status or "",history),("",0))
         with closing(self.app.connect()) as db:
             self.assertEqual(db.execute("SELECT status FROM siga_activities WHERE aid='901'").fetchone()[0],"concluído")
+    def test_missing_returns_in_admin_chat(self):
+        team = self.app.PRIMARY_TEAMS[0]
+        today = datetime.now().date()
+        late, older = (today - timedelta(days=2)).isoformat(), (today - timedelta(days=9)).isoformat()
+        with closing(self.app.connect()) as db, db:
+            self.app.ensure_siga_tables(db)
+            def program(order, day, status=""):
+                return db.execute("INSERT INTO program_services(execution_order,team_code,scheduled_date,status,created_at,updated_at) VALUES(?,?,?,?,?,?)", (order, team, day, status, day, day)).lastrowid
+            program("7101", late); program("7102", older); program("7102", today.isoformat())
+            program("7103", late, "Reprogramar"); program("7104", "0206-12-19"); program("7105", today.isoformat())
+            returned = program("7106", late)
+            db.execute("INSERT INTO service_return_history(execution_order,status,changed_by,changed_at,team_code,scheduled_date,program_service_id) VALUES('7106','Executado','Teste',?,?,?,?)", (late, team, late, returned))
+            for aid, order, day, state in (("1", "7101", late, "concluído"), ("2", "7102", (today - timedelta(days=30)).isoformat(), "concluído")):
+                db.execute("INSERT INTO siga_activities(aid,execution_order,team_code,activity_date,status,updated_at) VALUES(?,?,?,?,?,?)", (aid, order, team, day, state, day))
+        self.assertEqual(self.call("/admin/chat/returns", "usuario")[0], 403)
+        status, data = self.call("/admin/chat/returns", "admin-a")
+        self.assertEqual(status, 200)
+        items = {item["execution_order"]: item for item in data["items"]}
+        self.assertEqual(set(items), {"7101", "7102", "7104"})
+        self.assertEqual((items["7101"]["siga_status"], items["7101"]["days_late"]), ("concluído", 2))
+        # atividade do SIGA anterior ao dia programado não conta; a nova programação aparece
+        self.assertEqual((items["7102"]["siga_status"], items["7102"]["newer_date"]), ("", today.isoformat()))
+        self.assertFalse(items["7104"]["valid_date"])
+        # o aviso do bot sai uma única vez por dia
+        real = self.app.datetime
+        class Morning(real.datetime):
+            @classmethod
+            def now(cls, tz=None): return real.datetime.now(tz).replace(hour=9)
+        with closing(self.app.connect()) as db, db:
+            self.app.ensure_admin_chat(db)
+            self.app.datetime = type("Relogio", (), {"datetime": Morning, "date": real.date, "timedelta": real.timedelta, "timezone": real.timezone})
+            try:
+                self.app.daily_returns_notice(db); self.app.daily_returns_notice(db)
+            finally:
+                self.app.datetime = real
+            notices = [row[0] for row in db.execute("SELECT text FROM admin_chat WHERE text LIKE 'Retornos faltando%'")]
+        self.assertEqual(len(notices), 1)
+        self.assertIn("Retornos faltando: 2.", notices[0])
+        self.assertIn("1 já constam", notices[0])
+
+    def test_impossible_schedule_dates_are_rejected(self):
+        for value, valid in (("2026-12-19", True), ("0206-12-19", False), ("2206-12-19", False), ("2026-02-30", False), ("", False), (None, False)):
+            self.assertEqual(self.app.plausible_schedule_date(value), valid, value)
+        team = self.app.PRIMARY_TEAMS[0]
+        with closing(self.app.connect()) as db, self.assertRaises(self.app.InvalidRequest):
+            self.app.scheduling_conflict(db, team, "0206-12-19", None)
+        columns = ["Ordem Serviço", "Equipe", "Data Programação", "Origem", "SI", "Status", "Motivo", "Observação"]
+        parser = next(getattr(self.app, name) for name in dir(self.app) if name.startswith("program_sheet") and name.endswith("rows"))
+        rows, issues = parser([columns, ["7201", team, "19/12/0206", "", "", "", "", ""], ["7202", team, "19/12/2026", "", "", "", "", ""]])
+        self.assertEqual([row[1][0] for row in rows], ["7202"])
+        self.assertIn("Confira o ano", issues[0]["message"])
+
     def test_admin_chat_is_admin_only(self):
         self.assertEqual(self.call("/admin/chat","admin-a",{"text":"  Bom dia, equipe  "})[0],200)
         self.assertEqual(self.call("/admin/chat","admin-a",{"text":""})[0],400)

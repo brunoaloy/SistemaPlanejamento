@@ -1,5 +1,6 @@
 import {useEffect,useRef,useState} from 'react';
-import {Bot,Camera,ClipboardList,MessageSquare,Send} from 'lucide-react';
+import {Bot,Camera,ClipboardCheck,ClipboardList,MessageSquare,Send} from 'lucide-react';
+import MissingReturns from './MissingReturns';
 import './adminChat.css';
 
 type Status='open'|'in_progress'|'resolved';
@@ -32,7 +33,9 @@ async function squareJpeg(file:File){
 }
 
 // Chat interno dos administradores, com a caixa de chamados ao lado.
-export default function AdminChat({onOpenReports,online:appOnline}:{onOpenReports?:()=>void;online?:Person[]}){
+export default function AdminChat({onOpenReports,onOpenOrder,onReturn,editorOpen=false,online:appOnline}:{onOpenReports?:()=>void;onReturn:(id:number)=>void;onOpenOrder:(id:number)=>void;editorOpen?:boolean;online?:Person[]}){
+ const [panel,setPanel]=useState<'tickets'|'returns'>('tickets');
+ const [missing,setMissing]=useState<number|null>(null);
  const [messages,setMessages]=useState<Message[]>([]);
  const [tickets,setTickets]=useState<Record<number,Ticket>>({});
  const [me,setMe]=useState<{id:number;name:string}|null>(null);
@@ -211,9 +214,14 @@ export default function AdminChat({onOpenReports,online:appOnline}:{onOpenReport
      <button className="primary" type="submit" disabled={sending||!text.trim()}><Send size={15}/> Enviar</button>
     </form>
    </div>
-   <aside className="chat-board" aria-label="Chamados">
-    <div className="chat-board-head">
-     <h3><ClipboardList size={17}/> Chamados{onOpenReports&&<button type="button" className="link" onClick={onOpenReports}>Abrir Relatos</button>}</h3>
+   <aside className="chat-board" aria-label="Chamados e retornos">
+    <div className="chat-board-tabs">
+     <button type="button" aria-pressed={panel==='tickets'} onClick={()=>setPanel('tickets')}><ClipboardList size={16}/> Chamados <small>{count('active')}</small></button>
+     <button type="button" aria-pressed={panel==='returns'} onClick={()=>setPanel('returns')}><ClipboardCheck size={16}/> Retornos <small>{missing??'…'}</small></button>
+    </div>
+    <MissingReturns visible={panel==='returns'} editorOpen={editorOpen} onOpenOrder={onOpenOrder} onReturn={onReturn} onCount={setMissing}/>
+    {panel==='tickets'&&<><div className="chat-board-head">
+     {onOpenReports&&<button type="button" className="link" onClick={onOpenReports}>Abrir Relatos</button>}
      <div className="chat-board-filters">{([['active','Em aberto'],['mine','Meus'],['resolved','Resolvidos'],['all','Todos']] as const).map(([value,label])=><button key={value} type="button" className={filter===value?'active':''} onClick={()=>setFilter(value)}>{label} <small>{count(value)}</small></button>)}</div>
     </div>
     <div className="chat-board-list">
@@ -228,7 +236,7 @@ export default function AdminChat({onOpenReports,online:appOnline}:{onOpenReport
        </div>
        {actions(ticket)}
       </div>})}
-    </div>
+    </div></>}
    </aside>
   </div>
  </section>;

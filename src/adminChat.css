@@ -65,7 +65,7 @@
 .admin-chat-form > button.primary { display:inline-flex; align-items:center; gap:6px; height:44px; padding:0 16px; }
 
 /* Caixa de chamados */
-.chat-board { display:grid; grid-template-rows:auto minmax(0,1fr); min-height:0; border:1px solid var(--border); border-radius:10px; background:var(--surface); color:var(--text); }
+.chat-board { display:grid; grid-template-rows:auto auto minmax(0,1fr); min-height:0; border:1px solid var(--border); border-radius:10px; background:var(--surface); color:var(--text); }
 .chat-board-head { padding:10px 12px; border-bottom:1px solid var(--border); display:grid; gap:8px; }
 .chat-board-head h3 { margin:0; display:flex; align-items:center; gap:6px; font-size:15px; }
 .chat-board-head h3 button.link { margin-left:auto; }
@@ -89,3 +89,18 @@
  .chat-board { max-height:70vh; }
  .chat-online { justify-content:flex-start; }
 }
+
+/* Abas da caixa lateral e conferência de retornos */
+.chat-board-tabs { display:grid; grid-template-columns:1fr 1fr; border-bottom:1px solid var(--border); }
+.chat-board-tabs button { display:flex; align-items:center; justify-content:center; gap:6px; padding:11px 8px; border:0; border-bottom:2px solid transparent; background:transparent; color:var(--muted); font:inherit; font-size:13.5px; font-weight:600; cursor:pointer; }
+.chat-board-tabs button[aria-pressed=true] { color:var(--text); border-bottom-color:var(--chat-accent); }
+.chat-board-tabs small { padding:1px 7px; border-radius:999px; background:var(--surface-muted); font-size:11px; }
+.chat-board-head .link { justify-self:end; }
+.chat-returns-tools { display:flex; gap:6px; }
+.chat-returns-tools select { flex:1; min-width:0; padding:6px 8px; border:1px solid var(--border); border-radius:7px; background:var(--surface-muted); color:var(--text); font-size:12px; }
+.chat-returns-note { margin:0; color:var(--muted); font-size:11.5px; }
+.chat-board-item.siga-done { border-left-color:#16a34a; }
+.chat-return-late { margin-left:auto; color:#b45309; font-size:11.5px; font-weight:700; white-space:nowrap; }
+:root[data-theme="dark"] .chat-return-late { color:#fcd34d; }
+.siga-done .chat-return-siga b { color:#15803d; }
+:root[data-theme="dark"] .siga-done .chat-return-siga b { color:#86efac; }

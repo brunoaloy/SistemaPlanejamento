@@ -974,8 +974,8 @@ def program_sheet_rows(values):
   key=(order,date or '',team)
   if order.startswith('=') or team.startswith('=') or any(value.startswith('=') for value in original):
    issues.append(program_sync_issue(line,key,'Campo do cadastro contém fórmula não resolvida.'))
-  elif raw_date not in ('',None) and date is None:
-   issues.append(program_sync_issue(line,key,'Data de programação inválida.'))
+  elif raw_date not in ('',None) and not plausible_schedule_date(date):
+   issues.append(program_sync_issue(line,key,'Data de programação inválida. Confira o ano na planilha.'))
   elif status not in ('','Executado','Não executado','Reprogramar'):
    issues.append(program_sync_issue(line,key,'Status sem equivalente no sistema.'))
   else:
@@ -1824,6 +1824,46 @@ def chat_notice(c,text,feedback_id=None):
  c.execute('INSERT INTO admin_chat(user_id,author,text,created_at,feedback_id) VALUES(0,?,?,?,?)',
   ('Bot do Sistema',text[:2000],datetime.datetime.now().isoformat(timespec='seconds'),feedback_id))
 
+def missing_returns(c):
+ """Serviços vencidos sem retorno, com a situação do SIGA só para consulta (nada é gravado)."""
+ ensure_siga_tables(c)
+ today=datetime.date.today()
+ rows=c.execute('SELECT p.id,p.execution_order,p.team_code,p.scheduled_date FROM program_services p WHERE '
+  +PENDING_FILTERS['overdue']+" AND TRIM(COALESCE(p.status,''))='' ORDER BY p.scheduled_date DESC,p.team_code,p.sequence_no",(today.isoformat(),)).fetchall()
+ orders=json.dumps(sorted({r['execution_order'] for r in rows}))
+ siga={}
+ for r in c.execute('SELECT execution_order,activity_date,status FROM siga_activities WHERE execution_order IN (SELECT value FROM json_each(?)) ORDER BY activity_date,updated_at',(orders,)):
+  siga.setdefault(r['execution_order'],[]).append(r)
+ newer={}
+ for r in c.execute('SELECT execution_order,MAX(scheduled_date) AS day FROM program_services WHERE execution_order IN (SELECT value FROM json_each(?)) GROUP BY execution_order',(orders,)):
+  newer[r['execution_order']]=r['day']
+ items=[]
+ for r in rows:
+  valid=plausible_schedule_date(r['scheduled_date'])
+  # Vale a atividade mais recente do SIGA a partir do dia programado.
+  match=next((s for s in reversed(siga.get(r['execution_order'],[])) if valid and s['activity_date']>=r['scheduled_date']),None)
+  items.append({**dict(r),'valid_date':valid,'days_late':(today-datetime.date.fromisoformat(r['scheduled_date'])).days if valid else None,
+   'siga_status':match['status'] if match else '','siga_date':match['activity_date'] if match else '',
+   'newer_date':newer[r['execution_order']] if newer[r['execution_order']]>r['scheduled_date'] else ''})
+ sync=c.execute('SELECT synced_at FROM siga_sync WHERE id=1').fetchone()
+ return {'items':items,'siga_synced_at':sync['synced_at'] if sync else ''}
+
+def daily_returns_notice(c):
+ """Uma vez por dia, a partir das 7h, o bot avisa no chat quantos retornos faltam."""
+ now=datetime.datetime.now()
+ if now.hour<7: return
+ today=now.date().isoformat()
+ if app_setting(c,'admin_chat_returns_day')==today: return
+ # A própria gravação decide quem publica quando dois administradores abrem o chat juntos.
+ if not c.execute("INSERT INTO app_settings(key,value) VALUES('admin_chat_returns_day',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value WHERE value<>excluded.value",(today,)).rowcount: return
+ items=[item for item in missing_returns(c)['items'] if item['valid_date']]
+ if not items: return
+ teams={}
+ for item in items: teams[item['team_code'] or 'Sem equipe']=teams.get(item['team_code'] or 'Sem equipe',0)+1
+ top=', '.join(f'{team}: {total}' for team,total in sorted(teams.items(),key=lambda pair:(-pair[1],pair[0]))[:5])
+ done=sum(item['siga_status']=='concluído' for item in items)
+ chat_notice(c,f"Retornos faltando: {len(items)}. Equipes com mais: {top}."+(f' No SIGA, {done} já constam como concluídos.' if done else '')+' Confira na aba Retornos.')
+
 SIGA_PHOTO_DIR=DATA_DIR/'fotos_siga'
 SIGA_PHOTO_MAX=10*1024*1024
 # Desligado: o SIGA encerra a sessão (SESSION_DESTROYED) quando a sincronização é repetida pela extensão.
@@ -2069,7 +2109,14 @@ def bulk_support_teams(c, item, primary):
   raise InvalidRequest('Selecione equipes de apoio ativas diferentes da equipe principal.')
  return ', '.join(dict.fromkeys(codes))
 
+def plausible_schedule_date(value):
+ """Data ISO real e com ano possível: barra erros de digitação como 0206 no lugar de 2026."""
+ try: day=datetime.date.fromisoformat(value)
+ except (TypeError,ValueError): return False
+ return day.isoformat()==value and 2020<=day.year<=datetime.date.today().year+2
+
 def scheduling_conflict(c,team,date,acknowledgment):
+ if date and not plausible_schedule_date(date): raise InvalidRequest('Data de programação inválida. Confira o dia, o mês e o ano.')
  teams=[team] if isinstance(team,str) else sorted(set(team))
  if not teams or not date:
   return None
@@ -2301,12 +2348,16 @@ class Handler(BaseHTTPRequestHandler):
   if path=='/api/admin/siga/status':
    if not self._require_admin(): return
    with database() as c: return send(self,200,siga_photo_status(c))
+  if path=='/api/admin/chat/returns':
+   if not self._require_admin(): return
+   with database() as c: return send(self,200,missing_returns(c))
   if path=='/api/admin/chat':
    if not self._require_admin(): return
    try: after=max(0,int(q.get('after',['0'])[0] or 0))
    except ValueError: after=0
    with database() as c:
     ensure_admin_chat(c)
+    daily_returns_notice(c)
     rows=c.execute('SELECT * FROM (SELECT id,user_id,author,text,created_at,feedback_id FROM admin_chat WHERE id>? ORDER BY id DESC LIMIT 200) ORDER BY id',(after,)).fetchall()
     ids=sorted({r['feedback_id'] for r in rows if r['feedback_id']})
     tickets={r['id']:{'id':r['id'],'title':r['title'],'kind':r['kind'],'status':r['status'],'assigned_to':r['assigned_to'] or ''} for r in

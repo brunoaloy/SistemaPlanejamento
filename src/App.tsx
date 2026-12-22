@@ -1272,6 +1272,11 @@ setProgramConflict(false);setModalDirty(false);setEditing(p);setOs(p.execution_o
  const calendarTotal=calendarServiceTotal(calendarItems);
  const selectedGoal=calendarCell?calendarGoals[calendarCell.team]:undefined;
  const selectedGoalStatus=calendarExecutionGoal(selectedGoal,calendarTotal);
+ async function openReturnById(id:number){
+  setBusy(true);
+  try{const response=await fetch(`${API}/api/program-services/${id}`);const data=await response.json();if(!response.ok)throw Error(data.error||'Falha ao carregar a ordem.');await openReturnForProgram(data)}
+  catch(error){setNotice(error instanceof Error?error.message:'Falha ao carregar a ordem.')}finally{setBusy(false)}
+ }
  async function openReturnForProgram(p:Program){setModalDirty(false);if(!operatorName){setSection('Configurações');setNotice('Configure o responsável antes de registrar retornos.');return}setReturning(p);setReturnStatus(p.status||'');setReturnReason(p.reason||'');setReturnObs(p.observation||'')}
  function parseReturnBulkPaste(raw:string){
   return parseReturnBulkGrid(raw).map(([status='',reason='',observation=''])=>({status,reason,observation}));
@@ -1694,7 +1699,7 @@ setProgramConflict(false);setModalDirty(false);setEditing(p);setOs(p.execution_o
  {section==='Atualizar sistema'&&currentUser.role==='admin'&&<SyncCenter onSynced={async()=>{await refresh();setReportRevision(value=>value+1)}}/>}
  {section==='Pendências'&&<PendingCenter userId={currentUser.id} canViewValues={!currentUser.profile||!!currentUser.can_view_values} teams={teams.map(team=>team.code)} onOpenOrder={openProgramById}/>}
  {section==='Central operacional'&&currentUser.role==='admin'&&<OperationsCenter onOpenOrder={openProgramById}/>}
-{section==='Chat dos admins'&&currentUser.role==='admin'&&<AdminChat online={onlineUsers} onOpenReports={()=>setSection('Relatos')}/>}
+{section==='Chat dos admins'&&currentUser.role==='admin'&&<AdminChat online={onlineUsers} editorOpen={showAdd||!!returning} onReturn={id=>void openReturnById(id)} onOpenOrder={id=>void openProgramById(id)} onOpenReports={()=>setSection('Relatos')}/>}
  {section==='Inteligência operacional'&&profileSectionAllowed(currentUser,section)&&<OperationalIntelligence/>}
  {section==='Planejamento inteligente'&&profileSectionAllowed(currentUser,section)&&<SmartPlanning teams={teams.filter(team=>team.category==='primaria'&&(!currentUser.profile||currentUser.team_codes?.includes(team.code))).map(team=>team.code)} onChanged={()=>void refresh()}/>}
  {section==='Apresentação'&&profileSectionAllowed(currentUser,section)&&<PresentationMode capacityLimit={capacityLimit} onExit={()=>{setSection('Visão Geral');setWorkspaceExpanded(false);if(document.fullscreenElement)void document.exitFullscreen().catch(()=>{})}}/>}
