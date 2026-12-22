@@ -168,7 +168,7 @@ export function MyFeedback(){
   useEffect(()=>{
     request<{items:Feedback[]}>('/api/feedback/mine').then(result=>setItems(result.items)).catch(error=>setError(error.message)).finally(()=>setLoading(false));
   },[]);
-  return <section className="panel feedback-list"><h2>Meus relatos</h2>
+  return <section className="panel feedback-list">
     {error&&<p role="alert">{error}</p>}{loading&&<p>Carregando…</p>}
     {!loading&&!error&&!items.length&&<p>Nenhum relato vinculado à sua conta.</p>}
     {items.map(item=><article key={item.id} className="feedback-item"><div className="feedback-item-heading"><h2>{item.title}</h2><b>{statuses[item.status]}</b></div>

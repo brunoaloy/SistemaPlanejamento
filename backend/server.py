@@ -122,7 +122,7 @@ PROFILE_READ={
  '/api/auth/me','/api/feedback/mine','/api/settings','/api/teams','/api/calendar','/api/unavailabilities',
  '/api/program-services/page','/api/program-services','/api/program-services/lookup',
  '/api/program-services/bulk-preview','/api/extra-demands','/api/extra-demands/cities',
- '/api/emergency-calendar','/api/services/return-history','/api/services/timeline','/api/activities','/api/map/services','/api/operations/pending','/api/calendar/route-preview'
+ '/api/my-day','/api/emergency-calendar','/api/services/return-history','/api/services/timeline','/api/activities','/api/map/services','/api/operations/pending','/api/calendar/route-preview'
 }
 PROFILE_SUPERVISOR_READ={'/api/services','/api/services/schema','/api/services/filter-options','/api/services/data','/api/elisandro','/api/elisandro/changes','/api/bulk-change-audit'}
 PROFILE_FINANCE_READ={'/api/service-prices','/api/reports/daily','/api/reports/weekly',
@@ -1861,6 +1861,39 @@ def missing_returns(c):
  sync=c.execute('SELECT synced_at FROM siga_sync WHERE id=1').fetchone()
  return {'items':items,'siga_synced_at':sync['synced_at'] if sync else ''}
 
+def my_day(c,user):
+ """Tela inicial: o que precisa de ação hoje, dentro das equipes da conta."""
+ scoped=user.get('profile') in ('planner','supervisor')
+ allowed=lambda team: not scoped or team in user['team_codes']
+ today=datetime.date.today()
+ following=today+datetime.timedelta(days=1)
+ while following.weekday()>4: following+=datetime.timedelta(days=1)
+ day,next_day=today.isoformat(),following.isoformat()
+ missing=[item for item in missing_returns(c)['items'] if item['valid_date'] and allowed(item['team_code'])]
+ done=sum(item['siga_status']=='concluído' for item in missing)
+ # Primeiro o que o SIGA já dá como concluído; dentro de cada parte, o mais recente antes.
+ missing.sort(key=lambda item:item['siga_status']!='concluído')
+ teams={}; next_teams={}
+ for row in c.execute("SELECT team_code,scheduled_date,TRIM(COALESCE(status,''))<>'' AS returned FROM program_services WHERE scheduled_date IN (?,?) AND TRIM(team_code)<>''",(day,next_day)):
+  if not allowed(row['team_code']): continue
+  if row['scheduled_date']==day:
+   entry=teams.setdefault(row['team_code'],[0,0]); entry[0]+=1; entry[1]+=row['returned']
+  else: next_teams[row['team_code']]=next_teams.get(row['team_code'],0)+1
+ off={}
+ for row in c.execute('SELECT team_code,type,start_date,end_date FROM unavailabilities WHERE start_date<=? AND end_date>=?',(next_day,day)):
+  if not allowed(row['team_code']): continue
+  for value in (day,next_day):
+   if row['start_date']<=value<=row['end_date']: off.setdefault(value,{})[row['team_code']]=row['type']
+ unscheduled=[row['team_code'] for row in c.execute('SELECT p.team_code FROM program_services p WHERE '+PENDING_FILTERS['unassigned'])]
+ order={team:index for index,team in enumerate(PRIMARY_TEAMS)}
+ return {'today':day,'missing_total':len(missing),'missing_siga_done':done,'missing':missing[:7],
+  'teams':[{'team':team,'total':values[0],'returned':values[1]} for team,values in sorted(teams.items(),key=lambda pair:(order.get(pair[0],999),pair[0]))],
+  'next_date':next_day,'next_total':sum(next_teams.values()),
+  'next_empty':[team for team in PRIMARY_TEAMS if allowed(team) and team not in next_teams and team not in off.get(next_day,{})],
+  'unscheduled':sum(not team.strip() or allowed(team) for team in unscheduled),
+  'unavailable':[{'team':team,'type':kind} for team,kind in sorted(off.get(day,{}).items())],
+  'tickets':c.execute("SELECT COUNT(*) FROM user_feedback WHERE status<>'resolved'").fetchone()[0] if user.get('role')=='admin' else None}
+
 def daily_returns_notice(c):
  """Uma vez por dia, a partir das 7h, o bot avisa no chat quantos retornos faltam."""
  now=datetime.datetime.now()
@@ -2243,7 +2276,7 @@ class Handler(BaseHTTPRequestHandler):
   now=current.isoformat(timespec='seconds')
   cutoff=(current-datetime.timedelta(minutes=1)).isoformat(timespec='seconds')
   with database() as c:
-   row=c.execute('''SELECT u.id,u.display_name,u.username,u.role,u.profile,u.profile_teams,u.can_view_values,u.can_export,u.write_modules,u.status,s.expires_at,s.last_seen_at
+   row=c.execute('''SELECT u.id,u.display_name,u.username,u.role,u.profile,u.profile_teams,u.can_view_values,u.can_export,u.write_modules,u.status,u.is_primary,s.expires_at,s.last_seen_at
     FROM app_sessions s JOIN app_users u ON u.id=s.user_id WHERE s.token_hash=?''',(token_hash,)).fetchone()
    if not row: return None
    if row['status']!='active' or row['expires_at']<now or row['last_seen_at']<(current-datetime.timedelta(minutes=SESSION_IDLE_MINUTES)).isoformat(timespec='seconds'):
@@ -2346,6 +2379,8 @@ class Handler(BaseHTTPRequestHandler):
     with database() as c:
      return send(self,200,activity_page(c,self.user,order,q.get('category',[''])[0],q.get('team',[''])[0],q.get('start',[''])[0],q.get('end',[''])[0],int(q.get('limit',['25'])[0]),int(q.get('offset',['0'])[0])))
    except ValueError as error: return send(self,400,{'error':str(error)})
+  if path=='/api/my-day':
+   with database() as c: return send(self,200,my_day(c,self.user))
   if path=='/api/operations/pending':
    try:
     with database() as c:
@@ -2462,7 +2497,7 @@ class Handler(BaseHTTPRequestHandler):
     rows=c.execute('SELECT * FROM user_feedback WHERE id<? ORDER BY id DESC LIMIT 51' if before else
      'SELECT * FROM user_feedback ORDER BY id DESC LIMIT 51',(before,) if before else ()).fetchall()
    return send(self,200,{'items':[dict(row) for row in rows[:50]],'next':rows[49]['id'] if len(rows)>50 else None})
-  if path=='/api/auth/me': return send(self,200,{'user':self.user})
+  if path=='/api/auth/me': return send(self,200,{'user':{**self.user,'avatar_version':avatar_versions().get(self.user['id'],0)}})
   if path in ('/api/measurement/production','/api/measurement/budget'):
    period=None
    if path.endswith('/production') and ('start' in q or 'end' in q):
@@ -2985,7 +3020,7 @@ class Handler(BaseHTTPRequestHandler):
      if row['status']!='active': return send(self,403,{'error':'Esta conta está desativada ou não foi aprovada. Procure um administrador.'})
      if ADMIN_ONLY_FLAG.is_file() and row['role']!='admin':
       return send(self,403,{'error':ADMIN_ONLY_MESSAGE})
-     token,expires=create_session(c,row['id']); user=account_profile(row)
+     token,expires=create_session(c,row['id']); user={**account_profile(row),'avatar_version':avatar_versions().get(row['id'],0)}
      security_event(c,'login_sucesso',self.client_address[0],row['id'])
      with _auth_attempts_lock:
       _auth_attempts.pop(identity,None); _auth_attempts.pop(account_identity,None)

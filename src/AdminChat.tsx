@@ -34,8 +34,8 @@ async function squareJpeg(file:File){
 }
 
 // Chat interno dos administradores, com a caixa de chamados ao lado.
-export default function AdminChat({onOpenReports,onOpenOrder,onReturn,sound,onSound,editorOpen=false,online:appOnline}:{sound:boolean;onSound:(on:boolean)=>void;onOpenReports?:()=>void;onReturn:(id:number)=>void;onOpenOrder:(id:number)=>void;editorOpen?:boolean;online?:Person[]}){
- const [panel,setPanel]=useState<'tickets'|'returns'>('tickets');
+export default function AdminChat({onOpenReports,onOpenOrder,onReturn,sound,onSound,onPhoto,editorOpen=false,online:appOnline}:{sound:boolean;onSound:(on:boolean)=>void;onPhoto:()=>void;onOpenReports?:()=>void;onReturn:(id:number)=>void;onOpenOrder:(id:number)=>void;editorOpen?:boolean;online?:Person[]}){
+ const [panel,setPanel]=useState<'tickets'|'returns'>('returns');
  const [missing,setMissing]=useState<number|null>(null);
  const [messages,setMessages]=useState<Message[]>([]);
  const [tickets,setTickets]=useState<Record<number,Ticket>>({});
@@ -138,7 +138,7 @@ export default function AdminChat({onOpenReports,onOpenOrder,onReturn,sound,onSo
    const response=await fetch('/api/account/avatar',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({image})});
    const result=await response.json().catch(()=>({}));
    if(!response.ok)throw Error(result.error||'Falha ao enviar a foto.');
-   await load();
+   onPhoto();await load();
   }catch(failure){setError(failure instanceof Error?failure.message:'Falha ao enviar a foto.')}
   finally{if(picker.current)picker.current.value=''}
  }
@@ -187,7 +187,7 @@ export default function AdminChat({onOpenReports,onOpenOrder,onReturn,sound,onSo
  return <section className="panel admin-chat">
   <input ref={picker} type="file" accept="image/*" hidden onChange={event=>void changePhoto(event.target.files?.[0])}/>
   <header className="admin-chat-head">
-   <div><h2><MessageSquare size={19}/> Chat dos administradores</h2><p>Visível só para administradores. Clique na sua foto para trocá-la.</p></div>
+   <div><p>Visível só para administradores. Clique na sua foto para trocá-la.</p></div>
    <div className="chat-online" title="Ativos no último minuto">
     <span className="chat-online-label">Online agora · {online.length}</span>
     {online.map(person=><span key={person.id} className="chat-online-person">{avatar(person.id,person.name,22)}<span>{person.name}<small>{person.role}</small></span></span>)}

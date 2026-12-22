@@ -371,6 +371,33 @@ class GoogleImportTest(unittest.TestCase):
         self.assertEqual((status or "",history),("",0))
         with closing(self.app.connect()) as db:
             self.assertEqual(db.execute("SELECT status FROM siga_activities WHERE aid='901'").fetchone()[0],"concluído")
+    def test_my_day_summary_respects_team_scope(self):
+        team, other = self.app.PRIMARY_TEAMS[:2]
+        today = datetime.now().date()
+        following = today + timedelta(days=1)
+        while following.weekday() > 4: following += timedelta(days=1)
+        late = (today - timedelta(days=3)).isoformat()
+        with closing(self.app.connect()) as db, db:
+            self.app.ensure_siga_tables(db)
+            for order, code, day, state in (("8101", team, today.isoformat(), "Executado"), ("8102", team, today.isoformat(), ""), ("8103", other, today.isoformat(), ""),
+                    ("8104", team, late, ""), ("8105", other, late, ""), ("8106", other, following.isoformat(), ""), ("8107", "", "", "")):
+                db.execute("INSERT INTO program_services(execution_order,team_code,scheduled_date,status,created_at,updated_at) VALUES(?,?,?,?,?,?)", (order, code, day, state, late, late))
+            db.execute("INSERT INTO siga_activities(aid,execution_order,team_code,activity_date,status,updated_at) VALUES('81','8105',?,?,'concluído',?)", (other, late, late))
+        self.assertEqual(self.call("/my-day")[0], 401)
+        status, data = self.call("/my-day", "admin-a")
+        self.assertEqual(status, 200)
+        self.assertEqual((data["missing_total"], data["missing_siga_done"], data["missing"][0]["execution_order"]), (2, 1, "8105"))
+        self.assertEqual({row["team"]: (row["total"], row["returned"]) for row in data["teams"]}, {team: (2, 1), other: (1, 0)})
+        self.assertEqual((data["next_date"], data["next_total"], data["unscheduled"], data["tickets"]), (following.isoformat(), 1, 1, 0))
+        self.assertIn(team, data["next_empty"]); self.assertNotIn(other, data["next_empty"])
+        self.assertEqual(self.call(f"/admin/users/{self.user_ids['usuario']}/role", "admin-a", {"role": "planner", "team_codes": [team]})[0], 200)
+        status, scoped = self.call("/my-day", "usuario")
+        self.assertEqual(status, 200)
+        self.assertEqual([item["execution_order"] for item in scoped["missing"]], ["8104"])
+        self.assertEqual([row["team"] for row in scoped["teams"]], [team])
+        self.assertEqual((scoped["next_empty"], scoped["next_total"], scoped["tickets"]), ([team], 0, None))
+        self.assertIn("avatar_version", self.call("/auth/me", "usuario")[1]["user"])
+
     def test_chat_unread_messages_per_admin(self):
         self.assertEqual(self.call("/admin/chat/unread", "usuario")[0], 403)
         self.assertEqual(self.call("/admin/chat/read", "usuario", {"last_id": 1})[0], 403)

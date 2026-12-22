@@ -1,5 +1,5 @@
-import {useEffect,useRef,useState} from 'react';
-import {Search,Bell,Maximize2,Minimize2,X,ArrowRight,Settings,LogOut} from 'lucide-react';
+import {useEffect,useRef,useState,type ReactNode} from 'react';
+import {Search,Bell,Maximize2,Minimize2,X,ArrowRight,Settings,LogOut,MessageSquare,FileText} from 'lucide-react';
 import './workspace.css';
 
 type SearchResult={id:number;execution_order:string;team_code:string;scheduled_date:string;lookup?:{descricao?:string}};
@@ -30,7 +30,8 @@ export function WorkspaceTools({destinations,onNavigate,onOpenOrder,admin,feedba
   void check();const timer=window.setInterval(check,60000);
   return ()=>{active=false;controller.abort();window.clearInterval(timer)}
  },[]);
- const notificationCount=(admin?feedbackCount+chatUnread:0)+pendingCount;
+ // Só o que é novo entra no número do sino; os retornos em atraso ficam na lista e no Meu dia.
+ const notificationCount=admin?feedbackCount+chatUnread:0;
  function openSearch(){setSearchOpen(true);searchDialog.current?.showModal();searchInput.current?.focus()}
  useEffect(()=>{
   const listener=(event:KeyboardEvent)=>{
@@ -73,25 +74,27 @@ export function WorkspaceTools({destinations,onNavigate,onOpenOrder,admin,feedba
   </dialog>
   <dialog ref={notifications} className="workspace-dialog notification-dialog">
    <div className="workspace-dialog-heading"><h2>Notificações</h2><button type="button" aria-label="Fechar notificações" onClick={()=>notifications.current?.close()}><X size={18}/></button></div>
-   {admin&&<button className="notification-line" onClick={()=>{notifications.current?.close();onNavigate('Chat dos admins')}}><Bell size={19}/><span><b>{chatUnread===1?'1 mensagem não lida':chatUnread+' mensagens não lidas'}</b><small>Chat dos administradores</small></span><ArrowRight size={16}/></button>}
-   {admin&&<button className="notification-line" onClick={()=>{notifications.current?.close();onNavigate('Relatos')}}><Bell size={19}/><span><b>{feedbackCount} relato(s) pendente(s)</b><small>Gestão de problemas e melhorias</small></span><ArrowRight size={16}/></button>}
-   <button className="notification-line" onClick={()=>{notifications.current?.close();onNavigate('Meus relatos')}}><span><b>Meus relatos</b><small>Acompanhar respostas e atualizações</small></span><ArrowRight size={16}/></button>
-   <button className="notification-line" onClick={()=>{notifications.current?.close();onNavigate('Pendências')}}><span><b>{pendingCount} programação(ões) sem retorno</b><small>Acompanhar pendências de execução</small></span><ArrowRight size={16}/></button>
-   {admin&&<button className="notification-line" onClick={()=>{notifications.current?.close();onNavigate('Central operacional')}}><span><b>Pendências operacionais</b><small>Consultar alertas e saúde do sistema</small></span><ArrowRight size={16}/></button>}
+   {admin&&chatUnread>0&&<button className="notification-line" onClick={()=>{notifications.current?.close();onNavigate('Chat dos admins')}}><span><b>{chatUnread===1?'1 mensagem nova':chatUnread+' mensagens novas'}</b><small>Chat dos admins</small></span><ArrowRight size={16}/></button>}
+   {admin&&feedbackCount>0&&<button className="notification-line" onClick={()=>{notifications.current?.close();onNavigate('Relatos')}}><span><b>{feedbackCount===1?'1 chamado aberto':feedbackCount+' chamados abertos'}</b><small>Problemas e melhorias</small></span><ArrowRight size={16}/></button>}
+   {pendingCount>0&&<button className="notification-line" onClick={()=>{notifications.current?.close();onNavigate('Pendências')}}><span><b>{pendingCount===1?'1 serviço sem retorno':pendingCount.toLocaleString('pt-BR')+' serviços sem retorno'}</b><small>De dias anteriores</small></span><ArrowRight size={16}/></button>}
+   {!notificationCount&&!pendingCount&&<p className="muted">Nada novo por aqui.</p>}
   </dialog>
  </div>
 }
 
-export function AccountMenu({name,role,onSettings,onLogout}:{name:string;role:string;onSettings:()=>void;onLogout:()=>void}){
+export function AccountMenu({name,role,photo,onNavigate,onLogout,children}:{name:string;role:string;photo:string;onNavigate:(section:string)=>void;onLogout:()=>void;children?:ReactNode}){
  const menu=useRef<HTMLDialogElement>(null);
  return <>
   <button type="button" className="profile account-menu-trigger" onClick={()=>menu.current?.showModal()} title="Menu da conta">
-   <span className="profile-avatar" aria-hidden="true">{name.slice(0,1).toUpperCase()||'?'}</span>
+   <span className="profile-avatar" aria-hidden="true">{photo?<img src={photo} alt=""/>:name.slice(0,1).toUpperCase()||'?'}</span>
    <span className="profile-info"><b>{name}</b><small>{role}</small></span>
   </button>
   <dialog className="workspace-dialog account-dialog" ref={menu}>
    <div className="workspace-dialog-heading"><div><h2>{name}</h2><p>{role}</p></div><button aria-label="Fechar menu da conta" onClick={()=>menu.current?.close()}><X size={18}/></button></div>
-   <button className="notification-line" onClick={()=>{menu.current?.close();onSettings()}}><Settings size={18}/> Minha conta e preferências</button>
+   {children}
+   <button className="notification-line" onClick={()=>{menu.current?.close();onNavigate('Configurações')}}><Settings size={18}/> Minha conta e senha</button>
+   <button className="notification-line" onClick={()=>{menu.current?.close();onNavigate('Meus relatos')}}><MessageSquare size={18}/> Meus relatos</button>
+   <button className="notification-line" onClick={()=>{menu.current?.close();onNavigate('Versões')}}><FileText size={18}/> Novidades e versões</button>
    <button className="notification-line" onClick={()=>{menu.current?.close();onLogout()}}><LogOut size={18}/> Sair da conta</button>
   </dialog>
  </>

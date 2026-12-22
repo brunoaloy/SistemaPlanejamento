@@ -31,9 +31,9 @@
   gap: 12px;
 }
 .overview-metric { display: flex; align-items: flex-start; gap: 11px; }
-.overview-metric h2 { margin: 1px 0 5px; font-size: 13px; color: var(--muted); font-weight: 650; }
+.overview-metric h2 { margin: 1px 0 5px; font-size: 14px; color: var(--muted); font-weight: 650; }
 .overview-metric strong { display: block; font-size: 29px; line-height: 1; font-weight: 780; letter-spacing: -.035em; }
-.overview-metric small { display: block; margin-top: 6px; font-size: 11px; color: var(--muted); }
+.overview-metric small { display: block; margin-top: 6px; font-size: 12px; color: var(--muted); }
 .overview-icon {
   display: grid;
   place-items: center;
@@ -60,7 +60,7 @@
 .overview-section-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
 .overview-section-head h2 { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 15px; }
 .overview-section-head h2 svg { color: var(--accent-text); }
-.overview-period { margin: 9px 0 13px; color: var(--muted); font-size: 12px; }
+.overview-period { margin: 9px 0 13px; color: var(--muted); font-size: 13px; }
 .overview-week-controls { display: flex; gap: 4px; }
 .overview-week-controls button, .overview-message button {
   display: inline-flex;
@@ -72,7 +72,7 @@
   border: 1px solid var(--border);
   border-radius: var(--radius-control);
   color: var(--text);
-  font-size: 12px;
+  font-size: 13px;
   cursor: pointer;
 }
 .overview-week-controls button:hover, .overview-message button:hover { background: var(--surface-hover); }
@@ -87,7 +87,7 @@
   background: var(--surface-muted);
   border: 1px solid var(--border);
   border-radius: 8px;
-  font-size: 12px;
+  font-size: 13px;
   cursor: pointer;
 }
 .overview-days button span, .overview-days button small { color: var(--muted); }
@@ -102,17 +102,17 @@
   border: 0;
   background: transparent;
   color: var(--accent-text);
-  font-size: 13px;
+  font-size: 14px;
   font-weight: 650;
   cursor: pointer;
 }
 .overview-link:hover { text-decoration: underline; }
 .overview-services ul, .overview-breakdown ul { list-style: none; padding: 0; margin: 0; }
-.overview-services li { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 8px 0; border-top: 1px solid var(--border); font-size: 12px; }
+.overview-services li { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 8px 0; border-top: 1px solid var(--border); font-size: 13px; }
 .overview-services li small { display: block; margin-top: 3px; color: var(--muted); }
-.overview-status { padding: 4px 7px; font-size: 11px; font-weight: 650; border-radius: 5px; white-space: nowrap; }
+.overview-status { padding: 4px 7px; font-size: 12px; font-weight: 650; border-radius: 5px; white-space: nowrap; }
 .overview-breakdown ul { display: grid; gap: 10px; margin-top: 14px; }
-.overview-breakdown li { display: grid; grid-template-columns: 106px 1fr 45px; align-items: center; gap: 10px; font-size: 12px; }
+.overview-breakdown li { display: grid; grid-template-columns: 106px 1fr 45px; align-items: center; gap: 10px; font-size: 13px; }
 .overview-breakdown strong { text-align: right; }
 .overview-track { height: 9px; border-radius: 8px; background: var(--surface-muted); }
 .overview-track i { display: block; height: 100%; border-radius: inherit; background: var(--tone-text); }
@@ -125,7 +125,7 @@
   .overview-metric, .overview-card { padding: 10px; }
   .overview-metric { gap: 7px; }
   .overview-icon { flex-basis: 28px; height: 28px; }
-  .overview-metric h2 { font-size: 12px; }
+  .overview-metric h2 { font-size: 13px; }
   .overview-metric strong { font-size: 24px; }
   .overview-days { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 }
@@ -147,7 +147,7 @@
   gap: 6px;
   margin: 4px 0 0;
   color: var(--muted);
-  font-size: 12px;
+  font-size: 13px;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
@@ -156,16 +156,16 @@
 .overview-volume-chart { display:grid; grid-template-columns:repeat(7,minmax(0,1fr)); gap:8px; height:218px; margin:18px 0 4px; }
 .overview-volume-chart button { display:flex; flex-direction:column; align-items:center; justify-content:end; min-width:0; gap:8px; border:0; border-radius:8px; padding:8px 3px; background:var(--surface-muted); color:var(--text); cursor:pointer; }
 .overview-volume-chart button[aria-pressed=true] { background:var(--surface-hover); outline:1px solid var(--focus-ring); }
-.overview-volume-chart strong { font-size:12px; }
+.overview-volume-chart strong { font-size:13px; }
 .overview-volume-track { flex:1; display:flex; align-items:end; width:60%; max-width:42px; min-height:80px; }
 .overview-volume-track i { display:block; width:100%; background:#3470e1; border-radius:5px 5px 2px 2px; }
-.overview-volume-chart small { font-size:11px; }
+.overview-volume-chart small { font-size:12px; }
 .team-performance-list { display:grid; max-height:310px; overflow:auto; }
-.team-performance-row { display:grid; grid-template-columns:minmax(110px,1fr) minmax(140px,1.2fr); padding:10px 4px; border-bottom:1px solid var(--border); gap:10px; align-items:center; font-size:12px; }
-.team-performance-row small { display:block; color:var(--muted); font-size:11px; margin-top:3px; }
+.team-performance-row { display:grid; grid-template-columns:minmax(110px,1fr) minmax(140px,1.2fr); padding:10px 4px; border-bottom:1px solid var(--border); gap:10px; align-items:center; font-size:13px; }
+.team-performance-row small { display:block; color:var(--muted); font-size:12px; margin-top:3px; }
 .team-performance-value { text-align:right; }
 .team-performance-track { display:block; height:6px; margin-top:6px; background:var(--surface-muted); border-radius:5px; overflow:hidden; }
 .team-performance-track i { display:block; height:100%; background:#3470e1; border-radius:5px; }
 .team-performance-track i[data-achieved=true] { background:#15976a; }
 @media(max-width:1060px){.overview-analytics{grid-template-columns:minmax(0,1fr)}}
-@media(max-width:430px){.overview-volume-chart{gap:3px}.overview-volume-chart small{font-size:10px}.team-performance-row{grid-template-columns:1fr}}
+@media(max-width:430px){.overview-volume-chart{gap:3px}.overview-volume-chart small{font-size:12px}.team-performance-row{grid-template-columns:1fr}}

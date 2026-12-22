@@ -39,7 +39,7 @@ function ActivityList({order,teams=[],onOpenOrder,onOpenTimeline}:{order?:string
 }
 
 export function ActivityCenter({teams,onOpenOrder,onOpenTimeline}:{teams:string[];onOpenOrder:(id:number)=>void;onOpenTimeline:(order:string)=>void}){
- return <section className="panel activity-center"><div className="panelhead"><div><h2><Activity size={18}/> Atividades recentes</h2><p>Acompanhe programações, retornos e ocorrências da operação.</p></div></div><ActivityList teams={teams} onOpenOrder={onOpenOrder} onOpenTimeline={onOpenTimeline}/></section>;
+ return <section className="panel activity-center"><div className="panelhead"><div><p>Acompanhe programações, retornos e ocorrências da operação.</p></div></div><ActivityList teams={teams} onOpenOrder={onOpenOrder} onOpenTimeline={onOpenTimeline}/></section>;
 }
 export function OrderTimeline({order,onClose}:{order:string;onClose:()=>void}){
  const dialog=useRef<HTMLDialogElement>(null);
