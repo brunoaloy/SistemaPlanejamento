@@ -122,7 +122,7 @@ PROFILE_READ={
  '/api/auth/me','/api/feedback/mine','/api/settings','/api/teams','/api/calendar','/api/unavailabilities',
  '/api/program-services/page','/api/program-services','/api/program-services/lookup',
  '/api/program-services/bulk-preview','/api/extra-demands','/api/extra-demands/cities',
- '/api/emergency-calendar','/api/services/return-history','/api/map/services','/api/operations/pending','/api/calendar/route-preview'
+ '/api/emergency-calendar','/api/services/return-history','/api/services/timeline','/api/activities','/api/map/services','/api/operations/pending','/api/calendar/route-preview'
 }
 PROFILE_SUPERVISOR_READ={'/api/services','/api/services/schema','/api/services/filter-options','/api/services/data','/api/elisandro','/api/elisandro/changes','/api/bulk-change-audit'}
 PROFILE_FINANCE_READ={'/api/service-prices','/api/reports/daily','/api/reports/weekly',
@@ -293,6 +293,53 @@ def pending_page(c,user,category,team,search,limit,offset):
 def coordinates(source):
  lat=parse_coordinate(source.get('LATITUDE DEFEITO'),90); lng=parse_coordinate(source.get('LONGITUDE DEFEITO'),180)
  return (lat,lng) if lat is not None and lng is not None else None
+
+def activity_page(c,user,order='',category='',team='',start='',end='',limit=25,offset=0):
+ # Os eventos são derivados do histórico operacional existente, com escopo de equipe.
+ if limit not in (25,50,100) or not 0<=offset<=100000:
+  raise InvalidRequest('Paginação inválida.')
+ if category not in ('','planning','return','extra','unavailability','base'):
+  raise InvalidRequest('Tipo de atividade inválido.')
+ for value in (start,end):
+  if value and program_sheet_date(value)!=value: raise InvalidRequest('Informe datas válidas.')
+ if start and end and start>end: raise InvalidRequest('O início deve ser anterior ao fim.')
+ scoped=user.get('profile') in ('planner','supervisor')
+ params=[]; clauses=[]
+ if scoped:
+  clauses.append('team_code IN (SELECT value FROM json_each(?))');params.append(json.dumps(user['team_codes']))
+ if order:
+  clauses.append('execution_order=?');params.append(order_text(order))
+ if category:
+  clauses.append('category=?');params.append(category)
+ if team:
+  clauses.append('team_code=?');params.append(team[:100])
+ if start:
+  clauses.append('occurred_at>=?');params.append(start)
+ if end:
+  clauses.append('occurred_at<?');params.append((datetime.date.fromisoformat(end)+datetime.timedelta(days=1)).isoformat())
+ where=' WHERE '+' AND '.join(clauses) if clauses else ''
+ sources=["""SELECT 'schedule-'||h.id AS event_id,'planning' AS category,h.created_at AS occurred_at,
+   p.execution_order,h.team_code,h.scheduled_date,h.changed_by AS actor,h.change_type AS title,
+   h.status AS detail,p.id AS program_id
+   FROM schedule_history h JOIN program_services p ON p.id=h.program_service_id
+   WHERE h.change_type NOT IN ('Retorno de campo','Retorno de campo em massa')""",
+  """SELECT 'return-'||h.id,'return',h.changed_at,h.execution_order,h.team_code,h.scheduled_date,
+   h.changed_by,'Retorno de campo',h.status,h.program_service_id FROM service_return_history h""",
+  """SELECT 'created-'||p.id,'planning',p.created_at,p.execution_order,p.team_code,p.scheduled_date,
+   'Registro anterior','Cadastro do serviço','',p.id FROM program_services p
+   WHERE NOT EXISTS(SELECT 1 FROM schedule_history h WHERE h.program_service_id=p.id)""",
+  """SELECT 'extra-'||e.id,'extra',COALESCE(NULLIF(e.updated_at,''),e.created_at),e.execution_order,e.team_code,
+   COALESCE(NULLIF(e.scheduled_date,''),e.completion_date),COALESCE(NULLIF(e.updated_by,''),e.created_by),
+   'Demanda extra',e.status,NULL FROM extra_demands e""",
+  """SELECT 'unavailable-'||u.id,'unavailability',u.created_at,'',u.team_code,u.start_date,u.created_by,
+   'Indisponibilidade',u.type,NULL FROM unavailabilities u"""]
+ if not scoped and user.get('role')=='admin':
+  sources.append("""SELECT 'base-'||e.id,'base',e.changed_at,e.execution_order,'','',e.changed_by,
+   'Alteração na base',e.change_type,NULL FROM service_edit_history e""")
+ query='WITH activity AS ('+' UNION ALL '.join(sources)+') SELECT * FROM activity'+where+ ' ORDER BY occurred_at DESC,event_id DESC LIMIT ? OFFSET ?'
+ rows=[dict(row) for row in c.execute(query,(*params,limit+1,offset))]
+ return {'items':rows[:limit],'has_more':len(rows)>limit,'offset':offset,'limit':limit}
+
 
 def route_distance(first,second):
  lat1,lon1=map(math.radians,first); lat2,lon2=map(math.radians,second)
@@ -484,6 +531,9 @@ def init_db():
    WHERE scheduled_date='' OR team_code=''""")
   # Vincula cada retorno ao agendamento correspondente somente quando equipe e data coincidem.
   c.execute('CREATE INDEX IF NOT EXISTS idx_return_program ON service_return_history(program_service_id)')
+  c.execute('CREATE INDEX IF NOT EXISTS idx_schedule_program_activity ON schedule_history(program_service_id,created_at)')
+  c.execute('CREATE INDEX IF NOT EXISTS idx_schedule_activity_date ON schedule_history(created_at)')
+  c.execute('CREATE INDEX IF NOT EXISTS idx_return_activity_date ON service_return_history(changed_at)')
   c.execute("""UPDATE service_return_history AS rh SET program_service_id=(
    SELECT ps.id FROM program_services ps
    WHERE ps.execution_order=rh.execution_order AND ps.team_code=rh.team_code
@@ -2229,6 +2279,13 @@ class Handler(BaseHTTPRequestHandler):
    with database() as c: count=c.execute('SELECT COUNT(*) n FROM app_users').fetchone()['n']
    return send(self,200,{'setup_required':count==0})
   if not self._authorize() or not self._profile_access('GET',path): return
+  if path in ('/api/activities','/api/services/timeline'):
+   try:
+    order=q.get('os',[''])[0].strip() if path.endswith('/timeline') else ''
+    if path.endswith('/timeline') and not order: raise InvalidRequest('Informe uma ordem.')
+    with database() as c:
+     return send(self,200,activity_page(c,self.user,order,q.get('category',[''])[0],q.get('team',[''])[0],q.get('start',[''])[0],q.get('end',[''])[0],int(q.get('limit',['25'])[0]),int(q.get('offset',['0'])[0])))
+   except ValueError as error: return send(self,400,{'error':str(error)})
   if path=='/api/operations/pending':
    try:
     with database() as c:

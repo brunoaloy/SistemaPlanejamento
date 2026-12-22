@@ -293,6 +293,29 @@ class GoogleImportTest(unittest.TestCase):
             statuses=list(pool.map(lambda path:self.call(path,"admin-a")[0],paths*6))
         self.assertEqual(statuses,[200]*len(statuses))
 
+    def test_activity_and_timeline_respect_team_scope(self):
+        team, other = self.app.PRIMARY_TEAMS[:2]
+        day = "2026-12-22"
+        with closing(self.app.connect()) as db, db:
+            for order, code in (("601", team), ("602", other)):
+                program_id = db.execute("INSERT INTO program_services(execution_order,team_code,scheduled_date,created_at,updated_at) VALUES(?,?,?,?,?)", (order, code, day, day, day)).lastrowid
+                self.app.add_history(db, program_id, code, day, "", "", "Teste", "Cadastro")
+                db.execute("INSERT INTO service_return_history(execution_order,status,changed_by,changed_at,team_code,scheduled_date,program_service_id) VALUES(?,?,?,?,?,?,?)", (order, "Executado", "Teste", day, code, day, program_id))
+        self.assertEqual(self.call("/activities")[0], 401)
+        status, all_events = self.call("/activities", "admin-a")
+        self.assertEqual(status, 200)
+        self.assertEqual({item["execution_order"] for item in all_events["items"]}, {"601", "602"})
+        profile = f"/admin/users/{self.user_ids['usuario']}/role"
+        self.assertEqual(self.call(profile, "admin-a", {"role": "planner", "team_codes": [team]})[0], 200)
+        status, scoped = self.call("/activities", "usuario")
+        self.assertEqual(status, 200)
+        self.assertEqual({item["execution_order"] for item in scoped["items"]}, {"601"})
+        status, timeline = self.call("/services/timeline?os=601", "usuario")
+        self.assertEqual(status, 200)
+        self.assertEqual({item["category"] for item in timeline["items"]}, {"planning", "return"})
+        self.assertEqual(self.call("/services/timeline?os=602", "usuario")[1]["items"], [])
+        self.assertEqual(self.call("/activities?category=invalid", "usuario")[0], 400)
+
     def test_map_tiles_are_allowed_only_as_images(self):
         with urlopen(self.base_url + "/health", timeout=6) as response:
             policy = response.headers["Content-Security-Policy"]
