@@ -2039,6 +2039,19 @@ def supervisor_schedule(c,user):
  for row in c.execute("SELECT display_name,profile_teams FROM app_users WHERE profile='planner' AND status='active' ORDER BY display_name"):
   for team in json.loads(row['profile_teams']): owners.setdefault(team,[]).append(row['display_name'])
  for entry in result['schedule']: entry['planner']=' e '.join(owners.get(entry['team'],[]))
+ if user['can_view_values']:
+  # Mesma regra do Calendário: preço do catálogo; por metro ou sem preço fica fora da soma e é contado à parte.
+  days=result['days']; values={}
+  rows=c.execute('''SELECT team_code,scheduled_date,TRIM(execution_order) AS execution_order FROM program_services
+   WHERE scheduled_date BETWEEN ? AND ? AND team_code IN (SELECT value FROM json_each(?))''',(days[0],days[-1],json.dumps(user['team_codes']))).fetchall()
+  prices=service_prices(c); sources=latest_service_payloads(c,(row['execution_order'] for row in rows))
+  for row in rows:
+   value=values.setdefault((row['team_code'],row['scheduled_date']),[0,0])
+   cents=(price_for(prices,(sources.get(row['execution_order']) or {}).get('DESCRIÇÃO DA AÇÃO P/ DEF')) or {}).get('program_cents')
+   if cents is None: value[1]+=1
+   else: value[0]+=cents
+  for entry in result['schedule']:
+   for day,cell in zip(days,entry['days']): cell['cents'],cell['unpriced']=values.get((entry['team'],day),(0,0))
  result['schedule'].sort(key=lambda entry:(not entry['planner'],entry['planner']))
  return result
 

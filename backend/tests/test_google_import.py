@@ -583,6 +583,20 @@ class GoogleImportTest(unittest.TestCase):
         self.assertEqual(self.call(f"/admin/users/{self.user_ids['admin-b']}/role", "admin-a", {"role": "supervisor", "team_codes": [team, other]})[0], 200)
         plan = self.call("/my-day", "admin-b")[1]["plan"]
         self.assertEqual([(row["team"], row["planner"], row["days"][0]["total"]) for row in plan["schedule"]], [(other, "usuario", 1), (team, "", 2)])
+        # valor programado: preço do catálogo, com os serviços sem preço contados à parte
+        self.assertEqual([(row["days"][0]["cents"], row["days"][0]["unpriced"]) for row in plan["schedule"]], [(0, 1), (0, 2)])
+        with closing(self.app.connect()) as db, db:
+            db.execute("PRAGMA foreign_keys=OFF")
+            for name, unit in (("Serviço A", "UN"), ("Serviço M", "METRO")):
+                db.execute("INSERT INTO service_price_catalog(description_key,description,amount,unit,status,confidence,codes) VALUES(?,?,'100.50',?,'VALIDADO','ALTA','')", (self.app.service_price_key(name), name, unit))
+            for row, (order, name) in enumerate((("8101", "Serviço A"), ("8102", "Serviço M"), ("8103", "Serviço A"), ("8106", "Serviço A")), 1):
+                db.execute("INSERT INTO services(batch_id,source_row,source_payload,execution_order,imported_at) VALUES(1,?,?,?,?)", (row, json.dumps({"DESCRIÇÃO DA AÇÃO P/ DEF": name}), order, late))
+        plan = self.call("/my-day", "admin-b")[1]["plan"]
+        self.assertEqual([[(day["cents"], day["unpriced"]) for day in row["days"][:2]] for row in plan["schedule"]], [[(10050, 0), (10050, 0)], [(10050, 1), (0, 0)]])
+        # sem permissão para valores, nada de preço sai do servidor
+        self.assertNotIn("cents", json.dumps(planner))
+        self.assertEqual(self.call(f"/admin/users/{self.user_ids['admin-b']}/role", "admin-a", {"role": "supervisor", "team_codes": [team, other], "can_view_values": False})[0], 200)
+        self.assertNotIn("cents", json.dumps(self.call("/my-day", "admin-b")[1]))
         self.assertIsNone(self.call("/my-day", "admin-a")[1]["plan"])
         self.assertEqual([row["team"] for row in planner["schedule"]], [other])
         self.assertEqual((len(planner["days"]), planner["days"][:2]), (5, [today.isoformat(), following.isoformat()]))

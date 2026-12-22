@@ -1,7 +1,7 @@
 import {useEffect,useState} from 'react';
 import {ArrowRight,CalendarDays,CheckCircle2,ClipboardCheck,Inbox,MessageSquare} from 'lucide-react';
 import {br} from './calendarDates';
-import PlannerDay,{type PlannerDayData} from './PlannerDay';
+import PlannerDay,{sumDay,type PlannerDayData} from './PlannerDay';
 
 type Missing={id:number;execution_order:string;team_code:string;scheduled_date:string;days_late:number;siga_status:string};
 type TeamDay={team:string;total:number;returned:number};
@@ -12,6 +12,7 @@ type MyDayData={
  unavailable:{team:string;type:string}[];tickets:number|null;
 };
 const number=new Intl.NumberFormat('pt-BR');
+const money=new Intl.NumberFormat('pt-BR',{style:'currency',currency:'BRL'});
 const longDay=new Intl.DateTimeFormat('pt-BR',{weekday:'long',day:'numeric',month:'long'});
 const weekday=new Intl.DateTimeFormat('pt-BR',{weekday:'long'});
 const dateOf=(value:string)=>new Date(value+'T12:00:00');
@@ -46,6 +47,9 @@ export default function MyDay({canReturn,chatUnread,editorOpen,onNavigate,onOpen
 
  const total=data?.teams.reduce((sum,team)=>sum+team.total,0)??0;
  const returned=data?.teams.reduce((sum,team)=>sum+team.returned,0)??0;
+ const nextName=data?weekday.format(dateOf(data.next_date)).replace('-feira',''):'';
+ const plan=data?.plan?.schedule[0]?.days[0].cents===undefined?null:data?.plan;
+ const [valueToday,valueNext]=[0,1].map(index=>plan?sumDay(plan.schedule,index):null);
  const notes=!data?[]:[
   ...(chatUnread?[{icon:MessageSquare,text:plural(chatUnread,'mensagem nova no chat','mensagens novas no chat'),action:()=>onNavigate('Chat dos admins')}]:[]),
   ...(data.tickets?[{icon:Inbox,text:plural(data.tickets,'chamado aberto','chamados abertos'),action:()=>onNavigate('Relatos')}]:[]),
@@ -58,7 +62,7 @@ export default function MyDay({canReturn,chatUnread,editorOpen,onNavigate,onOpen
   {!data&&!planner&&!error&&<div className="my-day-numbers" role="status" aria-label="Carregando">{[0,1,2].map(item=><div key={item} className="workspace-skeleton" style={{height:116}}/>)}</div>}
   {planner&&<PlannerDay data={planner} onOpenDay={onOpenDay} onOpenPending={()=>onNavigate('Pendências')}/>}
   {data&&<>
-   <section className="my-day-numbers" aria-label="Resumo">
+   <section className="my-day-numbers" data-values={!!valueToday} aria-label="Resumo">
     <button type="button" data-tone={data.missing_total?'warning':'success'} onClick={()=>onNavigate('Pendências')}>
      <span>Retornos para lançar</span><strong>{number.format(data.missing_total)}</strong>
      <small>{data.missing_siga_done?plural(data.missing_siga_done,'já concluído no SIGA','já concluídos no SIGA'):data.missing_total?'De dias anteriores':'Tudo em dia'}</small>
@@ -68,9 +72,13 @@ export default function MyDay({canReturn,chatUnread,editorOpen,onNavigate,onOpen
      <small>{total?plural(returned,'com retorno','com retorno'):'Nenhum programado'}</small>
     </button>
     <button type="button" onClick={()=>onOpenDay(data.next_date)}>
-     <span>Programados para {weekday.format(dateOf(data.next_date))}</span><strong>{number.format(data.next_total)}</strong>
+     <span>Programados para {nextName}</span><strong>{number.format(data.next_total)}</strong>
      <small>{data.next_empty.length?plural(data.next_empty.length,'equipe sem serviço','equipes sem serviço'):'Todas as equipes com serviço'}</small>
     </button>
+    {valueToday&&valueNext&&<button type="button" className="my-day-value" onClick={()=>onOpenDay(data.today)}>
+     <span>Valor programado hoje</span><strong>{money.format(valueToday.cents/100)}</strong>
+     <small>{nextName[0].toUpperCase()+nextName.slice(1)}: {money.format(valueNext.cents/100)}{valueToday.unpriced>0&&<><br/>{plural(valueToday.unpriced,'serviço de hoje sem valor','serviços de hoje sem valor')}</>}</small>
+    </button>}
    </section>
    {data.plan&&<PlannerDay data={{...data.plan,unscheduled:0}} onOpenDay={onOpenDay} onOpenPending={()=>onNavigate('Pendências')}/>}
    <div className="my-day-columns">

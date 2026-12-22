@@ -29,7 +29,10 @@ body { font-size:15px; }
 .my-day { display:grid; gap:18px; max-width:1320px; }
 .my-day h2,.my-day h3,.my-day p { margin:0; }
 .my-day-numbers { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:14px; }
-.my-day-numbers > button { display:grid; gap:4px; padding:18px 20px; text-align:left; border:1px solid var(--border); border-radius:12px; background:var(--surface); color:var(--text); font:inherit; cursor:pointer; }
+.my-day-numbers[data-values=true] { grid-template-columns:repeat(3,minmax(0,1fr)) minmax(0,1.35fr); }
+.my-day-numbers .my-day-value strong { font-size:clamp(24px,2.3vw,34px); line-height:1.35; }
+.planner-week .planner-value { font-size:13px; font-weight:500; white-space:nowrap; }
+.my-day-numbers > button { display:grid; align-content:start; gap:4px; padding:18px 20px; text-align:left; border:1px solid var(--border); border-radius:12px; background:var(--surface); color:var(--text); font:inherit; cursor:pointer; }
 .my-day-numbers > button:hover { border-color:var(--accent-text); }
 .my-day-numbers span { font-size:15px; font-weight:550; }
 .my-day-numbers strong { font-size:clamp(32px,3vw,42px); font-weight:650; line-height:1.1; letter-spacing:-.03em; font-variant-numeric:tabular-nums; }
@@ -64,9 +67,9 @@ body { font-size:15px; }
 .my-day-notes > button span { flex:1; }
 .my-day-notes > button:hover span { text-decoration:underline; }
 
-@media (max-width:1050px) { .my-day-columns { grid-template-columns:1fr; } }
+@media (max-width:1050px) { .my-day-columns { grid-template-columns:1fr; } .my-day-numbers[data-values=true] { grid-template-columns:repeat(2,minmax(0,1fr)); } }
 @media (max-width:680px) {
- .my-day-numbers { grid-template-columns:1fr; }
+ .my-day-numbers,.my-day-numbers[data-values=true] { grid-template-columns:1fr; }
  .my-day-list li { flex-wrap:wrap; }
 }
 
