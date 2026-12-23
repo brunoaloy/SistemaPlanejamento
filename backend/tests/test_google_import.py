@@ -550,6 +550,8 @@ class GoogleImportTest(unittest.TestCase):
         self.assertEqual(set(rows), set(services))
         self.assertEqual((rows["9001"]["cents"], rows["9001"]["reasons"]), (10050, []))
         self.assertTrue(all(rows[order]["reasons"] and rows[order]["cents"] is None for order in ("9002", "9003", "9004", "9005")))
+        self.assertEqual({order: row["codes"] for order, row in rows.items()}, {"9001": [], "9002": ["quantity"], "9003": ["meter"], "9004": ["price"], "9005": ["repeated"]})
+        self.assertEqual(data["daily_goals"], self.app.TEAM_DAILY_GOALS)
         close = lambda user, *items: self.call("/finance/close", user, {"items": [{"kind": "program", **item} for item in items]})
         one = {"id": ids["9001"], "cents": 10050}
         # serviços somados à ordem entram no total e só mudam enquanto ela está aberta

@@ -2496,7 +2496,7 @@ def finance_open(c,start='',end='',program_ids=None,extra_ids=None):
   price=price_for(prices,service); unit=service_price_cents(price['amount']) if price else None
   by_meter=bool(price) and price['program_cents'] is None
   quantity=str(int(amount)) if re.fullmatch(r'\d{1,6}',amount) and int(amount)>0 else '1'
-  reasons=[]
+  reasons=[]; codes=[code for code,active in (('extra',extra),('price',not price),('meter',by_meter),('quantity',bool(price) and not by_meter and quantity!='1')) if active]
   if extra: reasons.append('Demanda extra: confirme o serviço e o valor.')
   if not price: reasons.append('Serviço sem preço no catálogo: informe o valor.')
   elif by_meter: reasons.append('Cobrada por metro: informe a metragem.')
@@ -2504,10 +2504,11 @@ def finance_open(c,start='',end='',program_ids=None,extra_ids=None):
   for other in repeated.get(row['execution_order'],[]):
    if (other['kind'],other['id'])==(row['kind'],row['id']): continue
    day='/'.join(reversed((other['day'] or '').split('-'))) or 'sem data'
+   if 'repeated' not in codes: codes.append('repeated')
    reasons.append(f"Também consta como executada em {day} ({other['team_code'] or 'sem equipe'})"+(', já fechada.' if (other['kind'],other['id']) in closed else '.'))
   result.append({'key':f"{row['kind']}-{row['id']}",'kind':row['kind'],'id':row['id'],'order':row['execution_order'] or 'Sem ordem','team':row['team_code'] or '','date':row['day'] or '','service':service,
    'unit':price['unit'] if price else '','unit_cents':unit,'by_meter':by_meter,'quantity':'' if by_meter else quantity,
-   'cents':unit+sum(item['cents'] for item in services) if price and not reasons else None,'reasons':reasons,'added':services})
+   'cents':unit+sum(item['cents'] for item in services) if price and not reasons else None,'reasons':reasons,'codes':codes,'added':services})
  return result
 
 def finance_closing(c,start,end):
@@ -2516,7 +2517,7 @@ def finance_closing(c,start,end):
   'unit_cents':row['unit_cents'],'cents':row['total_cents'],'charged':bool(row['charged']),'note':row['note'],'closed_by':row['closed_by'],'closed_at':row['closed_at'],'changed':row['current']!='Executado','added':json.loads(row['services'])}
   for row in c.execute('''SELECT f.*,TRIM(COALESCE(CASE f.kind WHEN 'program' THEN (SELECT status FROM program_services WHERE id=f.source_id) ELSE (SELECT status FROM extra_demands WHERE id=f.source_id) END,'')) AS current
    FROM finance_closings f WHERE f.reopened_at='' AND f.service_date BETWEEN ? AND ? ORDER BY f.closed_at DESC,f.id DESC''',(start,end))]
- return {'start':start,'end':end,'open':finance_open(c,start,end),'closed':closed}
+ return {'start':start,'end':end,'open':finance_open(c,start,end),'closed':closed,'daily_goals':TEAM_DAILY_GOALS}
 
 def finance_quantity(value,by_meter):
  text=str(value)
