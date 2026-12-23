@@ -3,13 +3,14 @@ import {ArrowRight,CheckCircle2,Cloud,CloudLightning,CloudRain,CloudSun,Sun,User
 import {br} from './calendarDates';
 import PlannerDay,{type PlannerDayData} from './PlannerDay';
 import {teamKind,teamLetter} from './teamKinds';
+import Efficiency,{efficiencyAlert,type EfficiencyData} from './Efficiency';
 import SheetCheck,{sheetTotal,type SheetSummary} from './SheetCheck';
 
 type Missing={id:number;execution_order:string;team_code:string;scheduled_date:string;days_late:number;siga_status:string;description:string};
 type Row={team:string;today:number;returned:number;next:number;week:number;week_returned:number;off:string;next_off:string;shutdown:boolean;next_shutdown:boolean;goal_cents?:number|null;cents?:number};
 type WeatherDay={min:number;max:number;kind:keyof typeof SKY;when:string[];periods:Record<string,string>};
 type Weather={city:string;today:WeatherDay;tomorrow:WeatherDay|null};
-type Overview={value?:{cents:number;unpriced:number}[];weather?:Weather|null;rows:Row[];goal?:{cents:number;teams:number};next_date:string;shutdowns_without_si:{date:string;teams:string[];orders:string[]}[];extras_waiting:number;received:number;given_back:number;unscheduled:number;today:string};
+type Overview={efficiency?:EfficiencyData|null;value?:{cents:number;unpriced:number}[];weather?:Weather|null;rows:Row[];goal?:{cents:number;teams:number};next_date:string;shutdowns_without_si:{date:string;teams:string[];orders:string[]}[];extras_waiting:number;received:number;given_back:number;unscheduled:number;today:string};
 type MyDayData=Overview&{
  login_ready?:boolean;sheet_check?:SheetSummary|null;
  plan:PlannerDayData|null;
@@ -48,9 +49,9 @@ function Progress({label,done,total,tone}:{label:string;done:number;total:number
 }
 
 // Tela inicial: o tamanho do dia, as equipes e o que pede uma decisão agora.
-export default function MyDay({canPlan,canReturn,chatUnread,editorOpen,onNavigate,onOpenOrder,onReturn,onOpenDay,onHandoffs,onHistory}:{
+export default function MyDay({canPlan,canReturn,chatUnread,editorOpen,onNavigate,onOpenOrder,onReturn,onOpenDay,onHandoffs,onHistory,onProgram,admin}:{
  canPlan:boolean;canReturn:boolean;chatUnread:number;editorOpen:boolean;
- onNavigate:(section:string)=>void;onOpenOrder:(id:number)=>void;onReturn:(id:number)=>void;onOpenDay:(day:string)=>void;onHandoffs:()=>void;onHistory:(order:string)=>void;
+ onNavigate:(section:string)=>void;onOpenOrder:(id:number)=>void;onReturn:(id:number)=>void;onOpenDay:(day:string)=>void;onHandoffs:()=>void;onHistory:(order:string)=>void;onProgram:(orders:string[])=>void;admin:boolean;
 }){
  const [result,setResult]=useState<MyDayData|PlannerData|null>(null);
  const [error,setError]=useState('');
@@ -83,9 +84,13 @@ export default function MyDay({canPlan,canReturn,chatUnread,editorOpen,onNavigat
  const quiet=rows.filter(row=>!row.week&&!row.next&&!row.off&&!row.next_off&&!row.shutdown&&!row.next_shutdown),busy=rows.filter(row=>!quiet.includes(row));
  const names=(teams:string[])=>teams.slice(0,3).join(', ')+(teams.length>3?` e mais ${teams.length-3}`:'');
  const sheet=data?.sheet_check,differences=sheet?sheetTotal(sheet):0;
+ const efficiency=result.efficiency,uncovered=efficiencyAlert(efficiency),unregistered=admin&&efficiency?.totals.missing||0;
+ const showEfficiency=()=>document.getElementById('meta-eficiencia')?.scrollIntoView({behavior:'smooth'});
  const todo=[
   ...(data?.login_ready===false?[{title:'O login parou de funcionar',text:'Ninguém consegue entrar. Reinicie o servidor.',link:'Abrir central',action:()=>onNavigate('Central operacional')}]:[]),
   ...(data?.missing_total?[{title:plural(data.missing_total,'retorno atrasado','retornos atrasados'),text:data.missing_siga_done?plural(data.missing_siga_done,'já concluído no SIGA','já concluídos no SIGA'):'Desde '+br(data.missing_since),link:'Ver retornos',action:()=>onNavigate('Pendências')}]:[]),
+  ...(uncovered?[{title:plural(uncovered,'circuito da meta sem programação','circuitos da meta sem programação'),text:'Meta de eficiência do mês',link:canPlan?'Programar':'Ver meta',action:showEfficiency}]:[]),
+  ...(unregistered?[{title:plural(unregistered,'defeito da meta a cadastrar','defeitos da meta a cadastrar'),text:'Estão na lista e não estão na Base de Dados',link:'Ver quais',action:showEfficiency}]:[]),
   ...(result.received?[{title:plural(result.received,'ordem recebida','ordens recebidas'),text:'Voltaram das equipes V e P para você resolver',link:'Ver recebidas',action:onHandoffs}]:[]),
   ...(result.given_back?[{title:plural(result.given_back,'ordem devolvida','ordens devolvidas'),text:'Poste resolvido, prontas para programar',link:'Programar',action:onHandoffs}]:[]),
   ...(idle.length?[{title:plural(idle.length,'equipe sem programação','equipes sem programação')+' '+next,text:names(idle),link:canPlan?'Programar':'Ver dia',action:()=>onOpenDay(result.next_date)}]:[]),
@@ -106,6 +111,7 @@ export default function MyDay({canPlan,canReturn,chatUnread,editorOpen,onNavigat
    {result.goal&&<button type="button" className="day-money" title={`Soma da meta diária de ${plural(result.goal.teams,'equipe','equipes')}. Equipe de folga, sem serviço no dia, não entra.`} onClick={()=>onOpenDay(result.today)}><strong>{reais.format(result.goal.cents/100)}</strong><span>meta do dia{values&&` · ${percent(values[0].cents,result.goal.cents)}`}</span></button>}
    {result.weather&&<WeatherCell weather={result.weather}/>}
   </section>
+  {efficiency&&<Efficiency initial={efficiency} admin={admin} canPlan={canPlan} onProgram={onProgram} onHistory={onHistory} onChanged={()=>setRevision(value=>value+1)}/>}
   <div className="day-main">
    <section className="day-teams"><h2>{planner?'Sua programação':'Programação das equipes'}</h2>
     {!rows.length&&<p className="muted">Nenhuma equipe vinculada à sua conta. Peça a um administrador para vincular em Usuários.</p>}

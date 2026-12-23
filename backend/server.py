@@ -489,6 +489,7 @@ def init_db():
   feedback_cols={r['name'] for r in c.execute('PRAGMA table_info(user_feedback)')}
   for col,decl in [('author_user_id','INTEGER'),('assigned_to',"TEXT NOT NULL DEFAULT ''"),('resolution',"TEXT NOT NULL DEFAULT ''"),('updated_at',"TEXT NOT NULL DEFAULT ''"),('diagnostic',"TEXT NOT NULL DEFAULT ''")]:
    if col not in feedback_cols: c.execute(f'ALTER TABLE user_feedback ADD COLUMN {col} {decl}')
+  ensure_efficiency(c)
   ensure_admin_chat(c)  # na partida: separa os canais antes de chegar o próximo chamado
   user_cols={r['name'] for r in c.execute('PRAGMA table_info(app_users)').fetchall()}
   if 'profile' not in user_cols:
@@ -1386,6 +1387,161 @@ def reason_report(c,start,end):
  return {'start':start,'end':end,'lost':lost,'scheduled':sum(entry['scheduled'] for entry in teams.values()),'executed':sum(entry['executed'] for entry in teams.values()),
   'teams':sorted(teams.values(),key=lambda entry:(position.get(entry['team'],999),entry['team'])),
   'reasons':sorted(({'key':key,'reason':names[key],'total':sum(by_team.values()),'teams':by_team} for key,by_team in counts.items()),key=lambda item:(-item['total'],item['reason']))}
+
+# Meta de eficiência: circuitos que faltam pouco para terminar, numa lista por mês colada pelo administrador.
+# Cada linha é um componente do circuito; os defeitos vêm da Base de Dados por circuito + componente.
+MONTH_NAMES=('JANEIRO','FEVEREIRO','MARCO','ABRIL','MAIO','JUNHO','JULHO','AGOSTO','SETEMBRO','OUTUBRO','NOVEMBRO','DEZEMBRO')
+
+def ensure_efficiency(c):
+ c.execute("""CREATE TABLE IF NOT EXISTS efficiency_targets(id INTEGER PRIMARY KEY AUTOINCREMENT,month TEXT NOT NULL,circuit TEXT NOT NULL,component TEXT NOT NULL,
+  quantity INTEGER NOT NULL,kind TEXT NOT NULL DEFAULT '',team_type TEXT NOT NULL DEFAULT '',planned_date TEXT NOT NULL DEFAULT '',si TEXT NOT NULL DEFAULT '',
+  included TEXT NOT NULL DEFAULT '[]',excluded TEXT NOT NULL DEFAULT '[]',since TEXT NOT NULL,updated_by TEXT NOT NULL,updated_at TEXT NOT NULL,UNIQUE(month,circuit,component))""")
+
+_defects={'key':None,'orders':{},'components':{}}
+_defects_lock=threading.Lock()
+def defect_index(c):
+ """Defeito de cada ordem na versão mais recente da base, e as ordens de cada componente. Só relê quando a base muda."""
+ key=tuple(c.execute('SELECT (SELECT COALESCE(MAX(id),0) FROM services),(SELECT COUNT(*) FROM services),(SELECT COALESCE(MAX(id),0) FROM service_edit_history),(SELECT COUNT(*) FROM service_base_exclusions)').fetchone())+(str(DB),)
+ with _defects_lock:
+  if _defects['key']!=key:
+   text=lambda source,name: ' '.join(str(source.get(name) or '').split()); orders={}; components={}
+   hidden={row[0].strip() for row in c.execute('SELECT execution_order FROM service_base_exclusions')}
+   for row in c.execute('SELECT execution_order,source_payload FROM services ORDER BY id'):
+    source=payload({'source_payload':row[1]}); order=row[0].strip()
+    orders[order]={'circuit':text(source,'AL').upper(),'component':order_text(source.get('Nº COMP INSPEÇÃO')),'service':text(source,'DESCRIÇÃO DA AÇÃO P/ DEF'),'pole':text(source,'GEO ANTIGO'),
+     'type':text(source,'EQUIPE PEP').upper(),'inspection':text(source,'ORDEM DE INSPEÇÃO'),'item':text(source,'TEXTO ADICIONAL DEFEITO')}
+   for order in hidden: orders.pop(order,None)
+   for order,defect in orders.items(): components.setdefault((defect['circuit'],defect['component']),[]).append(order)
+   _defects.update(key=key,orders=orders,components=components)
+  return _defects['orders'],_defects['components']
+
+def parse_efficiency_list(text,year):
+ """Lê a lista copiada da planilha, com o cabeçalho. Devolve as linhas prontas ou diz o que está errado."""
+ lines=[line.split('\t') for line in str(text or '').replace('\r','').split('\n') if line.strip()]
+ if len(lines)<2 or len(lines[0])<4: raise InvalidRequest('Copie a lista direto da planilha, com o cabeçalho e as linhas.')
+ headers=[normalize_sheet_header(value) for value in lines[0]]
+ def column(*names,exact=False):
+  return next((index for index,header in enumerate(headers) for name in names if (header==name if exact else name in header)),None)
+ columns={'month':column('MES'),'circuit':column('SEAL','ALIMENTADOR','CIRCUITO'),'component':column('COMP'),'team_type':column('EQUIPE'),'date':column('DATAPROG'),'new_date':column('NOVADATA'),'si':column('SI',exact=True),'quantity':column('QUANT','QTD')}
+ for name,label in (('month','mês'),('circuit','SEAL (circuito)'),('component','nº do componente'),('quantity','quantia de defeitos')):
+  if columns[name] is None: raise InvalidRequest(f'Não encontrei a coluna de {label}. Copie a lista com o cabeçalho.')
+ rows=[]; seen=set()
+ for number,line in enumerate(lines[1:],2):
+  cell=lambda name: ' '.join(line[columns[name]].split()) if columns[name] is not None and columns[name]<len(line) else ''
+  name=normalize_sheet_header(cell('month')); circuit=cell('circuit').upper(); component=order_text(cell('component')); amount=re.match(r'(\d{1,4})\s*(.*)',cell('quantity'))
+  if name not in MONTH_NAMES: raise InvalidRequest(f'Linha {number}: mês "{cell("month")}" não reconhecido.')
+  if not circuit or not component: raise InvalidRequest(f'Linha {number}: falta o circuito ou o componente.')
+  if not amount or not int(amount[1]): raise InvalidRequest(f'Linha {number}: a quantia de defeitos precisa começar com um número.')
+  planned=''
+  for value in (cell('new_date'),cell('date')):
+   if not value: continue
+   try: planned=datetime.datetime.strptime(value,'%d/%m/%Y').date().isoformat(); break
+   except ValueError: raise InvalidRequest(f'Linha {number}: data "{value}" inválida. Use dia/mês/ano.')
+  row={'month':f'{year}-{MONTH_NAMES.index(name)+1:02d}','circuit':circuit,'component':component,'quantity':int(amount[1]),'kind':amount[2].strip(),'team_type':cell('team_type'),'planned_date':planned,'si':cell('si')}
+  key=(row['month'],circuit,component)
+  if key in seen: raise InvalidRequest(f'Linha {number}: {circuit}, componente {component}, está repetido na lista.')
+  seen.add(key); rows.append(row)
+ return rows
+
+def efficiency_match(kind,service):
+ """A lista separa postes e podas; o resto (OPEX) vale para qualquer serviço do componente."""
+ kind,service=service_price_key(kind),service_price_key(service)
+ word=next((word for word in ('POSTE','PODA') if word in kind),'')
+ return word in service
+
+def efficiency_order_state(programs,since,today,month):
+ """Situação de uma ordem dentro da meta. O que já estava executado antes da lista não conta (None)."""
+ dated=[row for row in programs if row['scheduled_date'] and row['team_code']]; fresh=[row for row in dated if row['scheduled_date']>=since]
+ done=[row for row in fresh if row['status']=='Executado']
+ if done: return 'done',done[-1]
+ if fresh and not fresh[-1]['status']:
+  row=fresh[-1]; return ('waiting' if row['scheduled_date']<today else 'outside' if row['scheduled_date'][:7]>month else 'planned'),row
+ if not fresh and any(row['status']=='Executado' for row in dated): return None,None
+ if not dated: return 'open',None
+ # Programação antiga ainda sem retorno: espera o retorno por um mês; depois disso a data não vale mais.
+ return ('back' if dated[-1]['status'] else 'waiting' if dated[-1]['scheduled_date']>=(datetime.date.fromisoformat(since)-datetime.timedelta(days=30)).isoformat() else 'open'),dated[-1]
+
+EFFICIENCY_RANK={'open':0,'back':1,'outside':2,'planned':3,'waiting':4,'done':5}
+def efficiency_month(c,user,month=None):
+ """Situação da lista do mês: por circuito, por defeito e por ordem. Um defeito vale pela ordem mais atrasada dele."""
+ months=[row[0] for row in c.execute('SELECT DISTINCT month FROM efficiency_targets ORDER BY month')]
+ if not months: return {'months':[],'month':'','targets':[],'totals':{},'reasons':[]}
+ today=datetime.date.today().isoformat()
+ if month not in months: month=next((value for value in months if value>=today[:7]),months[-1])
+ orders,components=defect_index(c); names=planner_names(c); group=planner_group(user); targets=[]; wanted=set()
+ for row in c.execute('SELECT * FROM efficiency_targets WHERE month=? ORDER BY circuit,component',(month,)):
+  target=dict(row); included=json.loads(row['included']); excluded=set(json.loads(row['excluded']))
+  found=[order for order in components.get((row['circuit'],row['component']),[]) if efficiency_match(row['kind'],orders[order]['service'])]
+  target['orders']=[order for order in dict.fromkeys(found+included)]; target['excluded']=excluded; wanted.update(target['orders']); targets.append(target)
+ programs={}; wanted=sorted(wanted)
+ for start in range(0,len(wanted),500):
+  batch=wanted[start:start+500]
+  for row in c.execute('SELECT execution_order,scheduled_date,team_code,status,reason FROM program_services WHERE execution_order IN ('+','.join('?' for _ in batch)+') ORDER BY scheduled_date,id',batch):
+   programs.setdefault(row['execution_order'],[]).append({**dict(row),'status':normalize_return_status(row['status'])})
+ result=[]; totals=dict.fromkeys(('quantity','done','planned','unscheduled','outside','missing'),0); reasons={}
+ for target in targets:
+  defects={}; removed=[]
+  for order in target['orders']:
+   defect=orders.get(order,{}); rows=programs.get(order,[]); state,row=efficiency_order_state(rows,target['since'],today,month)
+   if state is None and order not in json.loads(target['included']): continue
+   if state is None: state,row='done',next(item for item in reversed(rows) if item['status']=='Executado')
+   returns=[item for item in rows if item['status'] in ('Reprogramar','Não executado')]
+   entry={'order':order,'state':state,'date':row['scheduled_date'] if row else '','team':row['team_code'] if row else '','returns':len(returns),'reason':returns[-1]['reason'] if returns else '','service':defect.get('service',''),'pole':defect.get('pole',''),'type':defect.get('type','')}
+   if order in target['excluded']: removed.append(entry); continue
+   for item in returns:
+    if item['scheduled_date']>=target['since']:
+     for part in str(item['reason'] or '').split(','):
+      name=' '.join(part.split()) or 'Sem motivo informado'; key=service_price_key(name); reasons.setdefault(key,[REASON_NAMES.get(key,name),0])[1]+=1
+   key=(defect.get('inspection'),defect.get('item')) if defect.get('inspection') and defect.get('item') else order
+   defects.setdefault(key,[]).append(entry)
+  states=[min((item['state'] for item in items),key=EFFICIENCY_RANK.get) for items in defects.values()]
+  count=lambda *wanted: sum(state in wanted for state in states)
+  done,planned,unscheduled,outside=count('done'),count('planned','waiting'),count('open','back'),count('outside'); missing=max(0,target['quantity']-len(states))
+  entries=sorted((item for items in defects.values() for item in items),key=lambda item:(EFFICIENCY_RANK[item['state']],item['date'],item['order']))
+  types={item['type'] for item in entries if item['state'] in ('open','back')}; owners=[name for name,group_ in PLANNER_GROUPS.items() if {item['type'] for item in entries}&set(group_['types'])]
+  coming=min(((item['date'],item['team']) for item in entries if item['state']=='planned'),default=None)
+  result.append({**{name:target[name] for name in ('id','circuit','component','quantity','kind','team_type','planned_date','si')},'included':json.loads(target['included']),
+   'tone':'open' if unscheduled else 'outside' if outside else 'missing' if missing else 'planned' if planned else 'done','found':len(states),'done':done,'planned':planned,'unscheduled':unscheduled,'outside':outside,'missing':missing,
+   'mine':not group or not types or bool(types&set(PLANNER_GROUPS[group]['types'])),
+   'owners':[names[name] for name in owners],'next':{'date':coming[0],'team':coming[1]} if coming else None,'defects':entries,'removed':removed})
+  for name,value in (('quantity',target['quantity']),('done',min(done,target['quantity'])),('planned',planned),('unscheduled',unscheduled),('outside',outside),('missing',missing)): totals[name]+=value
+ rank={'open':0,'outside':1,'missing':2,'planned':3,'done':4}
+ result.sort(key=lambda item:(rank[item['tone']],item['circuit'],item['component']))
+ return {'months':months,'month':month,'targets':result,'totals':totals,'reasons':[{'reason':name,'total':total} for name,total in sorted(reasons.values(),key=lambda item:(-item[1],item[0]))]}
+
+def efficiency_missing_text(data):
+ return '; '.join(f"{item['circuit']}, componente {item['component']}: {item['missing']}" for item in data['targets'] if item['missing'])
+
+def save_efficiency_list(c,user,text,year):
+ """Inclui ou atualiza as linhas da lista. Não apaga linhas antigas e avisa os administradores do que falta cadastrar."""
+ rows=parse_efficiency_list(text,year); now=datetime.datetime.now().isoformat(timespec='seconds'); who=user['display_name']
+ for row in rows:
+  c.execute("""INSERT INTO efficiency_targets(month,circuit,component,quantity,kind,team_type,planned_date,si,since,updated_by,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)
+   ON CONFLICT(month,circuit,component) DO UPDATE SET quantity=excluded.quantity,kind=excluded.kind,team_type=excluded.team_type,planned_date=excluded.planned_date,si=excluded.si,updated_by=excluded.updated_by,updated_at=excluded.updated_at""",
+   (*(row[name] for name in ('month','circuit','component','quantity','kind','team_type','planned_date','si')),now[:10],who,now))
+ for month in sorted({row['month'] for row in rows}):
+  data=efficiency_month(c,user,month); missing=efficiency_missing_text(data)
+  if missing: chat_notice(c,f"Meta de eficiência {month[5:]}/{month[:4]}: {data['totals']['missing']} defeito(s) da lista não estão na Base de Dados. Falta cadastrar: {missing}.")
+ return efficiency_month(c,user,rows[0]['month'])
+
+def update_efficiency_target(c,user,p):
+ """Ajuste de uma linha: quantidade, ordens ligadas à mão, ordens fora da meta ou retirada da lista."""
+ try: tid=int(p.get('id'))
+ except (TypeError,ValueError): raise InvalidRequest('Linha da meta não encontrada.')
+ row=c.execute('SELECT * FROM efficiency_targets WHERE id=?',(tid,)).fetchone()
+ if not row: raise InvalidRequest('Esta linha não está mais na meta. Atualize a página.')
+ if p.get('remove') is True: c.execute('DELETE FROM efficiency_targets WHERE id=?',(tid,)); return efficiency_month(c,user,row['month'])
+ quantity=p.get('quantity',row['quantity'])
+ if isinstance(quantity,bool) or not isinstance(quantity,int) or not 1<=quantity<=9999: raise InvalidRequest('Informe a quantidade de defeitos, de 1 a 9999.')
+ lists={}
+ for name in ('included','excluded'):
+  value=p.get(name,json.loads(row[name]))
+  if not isinstance(value,list) or len(value)>500 or not all(isinstance(item,str) and item.strip() for item in value): raise InvalidRequest('Informe números de ordem válidos.')
+  lists[name]=list(dict.fromkeys(order_text(item) for item in value))
+ known=defect_index(c)[0]; unknown=[order for order in lists['included'] if order not in known]
+ if unknown: raise InvalidRequest('Ordem que não está na Base de Dados: '+', '.join(unknown[:8])+'.')
+ c.execute('UPDATE efficiency_targets SET quantity=?,included=?,excluded=?,updated_by=?,updated_at=? WHERE id=?',(quantity,json.dumps(lists['included']),json.dumps(lists['excluded']),user['display_name'],datetime.datetime.now().isoformat(timespec='seconds'),tid))
+ return efficiency_month(c,user,row['month'])
 
 def normalize_sheet_header(value):
  text=unicodedata.normalize('NFKD',str(value or '').strip())
@@ -2641,7 +2797,7 @@ def weather_loop():
 
 def my_day(c,user):
  """Tela inicial: o que precisa de ação hoje, dentro das equipes da conta."""
- if user.get('profile')=='planner': return {**planner_schedule(c,user),**team_overview(c,user)}
+ if user.get('profile')=='planner': return {**planner_schedule(c,user),**team_overview(c,user),'efficiency':efficiency_month(c,user)}
  scoped=user.get('profile')=='supervisor'
  allowed=lambda team: not scoped or team in user['team_codes']
  today=datetime.date.today()
@@ -2674,7 +2830,7 @@ def my_day(c,user):
  sources=latest_service_payloads(c,(item['execution_order'] for item in missing[:7]))
  for item in missing[:7]: item['description']=(sources.get(item['execution_order']) or {}).get('DESCRIÇÃO DA AÇÃO P/ DEF') or ''
  overview=team_overview(c,user)
- return {**overview,**({'login_ready':login_ready(),'sheet_check':sheet_check_summary(c) if sheet_check_active() else None} if user.get('role')=='admin' else {}),'missing_since':min((item['scheduled_date'] for item in missing),default=''),
+ return {**overview,**({'efficiency':efficiency_month(c,user)} if user.get('profile')!='finance' else {}),**({'login_ready':login_ready(),'sheet_check':sheet_check_summary(c) if sheet_check_active() else None} if user.get('role')=='admin' else {}),'missing_since':min((item['scheduled_date'] for item in missing),default=''),
   'plan':supervisor_schedule(c,user) if scoped else None,'today':day,'missing_total':len(missing),'missing_siga_done':done,'missing':missing[:7],
   'teams':[{'team':team,'total':values[0],'returned':values[1]} for team,values in sorted(teams.items(),key=lambda pair:(order.get(pair[0],999),pair[0]))],
   'extra_today':extra_today,'next_date':next_day,'next_total':sum(next_teams.values()),
@@ -3167,6 +3323,7 @@ class Handler(BaseHTTPRequestHandler):
   if method=='GET':
    allowed=(path in PROFILE_READ or (profile=='finance' and path=='/api/finance/closing') or (profile in ('planner','supervisor') and 'planning' in self.user['write_modules'] and path=='/api/planning/suggestions') or (self.user['can_view_values'] and path in PROFILE_FINANCE_READ)
     or (profile=='supervisor' and path in PROFILE_SUPERVISOR_READ)
+    or (profile in ('planner','supervisor') and path=='/api/efficiency')
     or (profile=='supervisor' and self.user['can_export'] and self.user['can_view_values'] and path=='/api/services/export')
     or bool(re.fullmatch(r'/api/program-services/[0-9]+',path)) or bool(re.fullmatch(r'/api/siga/photos/[0-9]+',path)) or bool(re.fullmatch(r'/api/avatars/[0-9]{1,9}',path)))
   elif method=='POST':
@@ -3265,6 +3422,8 @@ class Handler(BaseHTTPRequestHandler):
   if path=='/api/sheet-check':
    if not self._require_admin(): return
    with database() as c: return send(self,200,{'active':sheet_check_active(),'result':saved_sheet_check(c)})
+  if path=='/api/efficiency':
+   with database() as c: return send(self,200,efficiency_month(c,self.user,(q.get('month') or [''])[0]))
   if path=='/api/my-day':
    with database() as c: return send(self,200,{**my_day(c,self.user),'weather':weather_summary()})
   if path=='/api/operations/pending':
@@ -4421,6 +4580,14 @@ class Handler(BaseHTTPRequestHandler):
      except sqlite3.IntegrityError: pass
      c.commit()
      return send(self,201,{'ok':True,'name':name})
+   if path in ('/api/efficiency/import','/api/efficiency/target'):
+    if not self._require_admin(): return
+    year=p.get('year')
+    if path.endswith('import') and (isinstance(year,bool) or not isinstance(year,int) or not 2026<=year<=2100): raise InvalidRequest('Informe o ano da lista.')
+    with database() as c:
+     c.execute('BEGIN IMMEDIATE')
+     result=update_efficiency_target(c,self.user,p) if path.endswith('target') else save_efficiency_list(c,self.user,p.get('text'),year)
+    return send(self,200,result)
    if path=='/api/sheet-check':
     if not self._require_admin(): return
     if not sheet_check_active(): return send(self,409,{'error':'A conferência com a planilha terminou com o lançamento oficial.'})

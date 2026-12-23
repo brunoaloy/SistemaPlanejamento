@@ -996,6 +996,54 @@ class GoogleImportTest(unittest.TestCase):
         self.assertEqual([day["total"] for day in planner["schedule"][0]["days"]], [1, 1, 0, 0, 0])
         self.assertEqual(planner["unscheduled"], 0)
 
+    def test_efficiency_goal_follows_the_monthly_list(self):
+        team = self.app.PRIMARY_TEAMS[0]
+        today = datetime.now().date()
+        month = (today.replace(day=1) + timedelta(days=32)).replace(day=1)
+        inside, before = (month + timedelta(days=4)).isoformat(), (today - timedelta(days=10)).isoformat()
+        name = self.app.MONTH_NAMES[month.month - 1].title()
+        head = "EFICIENCIA MÊS\tSEAL INSPEÇÃO\tNº COMP INSPEÇÃO\tEQUIPE\tDATA PROGRAMAÇÃO\tSI\tNOVA DATA\tQUANTIA DEFEITOS"
+        text = "\n".join((head, f"{name}\tMOS-2\t100\tLM\t\t\t\t1 POSTE MT", f"{name}\tTOR-6\t200\tPO\t{(month + timedelta(days=5)).strftime('%d/%m/%Y')}\t95882\t\t3 PODAS"))
+        base = (("901", "MOS-2", "100", "Substituir poste", "1"), ("902", "MOS-2", "100", "Instalar pára-raio", "2"),
+                ("911", "TOR-6", "200", "Podar árvore", "1"), ("912", "TOR-6", "200", "Podar árvore", "1"), ("913", "TOR-6", "200", "Podar bambu", "2"), ("914", "TOR-6", "200", "Podar bambu", "3"), ("915", "", "", "", ""))
+        with closing(self.app.connect()) as db, db:
+            db.execute("PRAGMA foreign_keys=OFF")
+            for row, (order, circuit, component, service, item) in enumerate(base, 1):
+                db.execute("INSERT INTO services(batch_id,source_row,source_payload,execution_order,imported_at) VALUES(1,?,?,?,?)", (row, json.dumps({"AL": circuit, "Nº COMP INSPEÇÃO": component, "DESCRIÇÃO DA AÇÃO P/ DEF": service, "ORDEM DE INSPEÇÃO": "77" if item else "", "TEXTO ADICIONAL DEFEITO": item, "EQUIPE PEP": "LM"}), order, before))
+            add = lambda order, day, state="", reason="": db.execute("INSERT INTO program_services(execution_order,team_code,scheduled_date,status,reason,created_at,updated_at) VALUES(?,?,?,?,?,?,?)", (order, team, day, state, reason, before, before))
+            add("901", before, "Reprogramar", "Chuva"); add("911", inside); add("914", before, "Executado")
+        send = lambda path, body, user="admin-a": self.call("/efficiency/" + path, user, body)
+        self.assertEqual(send("import", {"text": text, "year": month.year}, "usuario")[0], 403)
+        self.assertEqual([send("import", {"text": bad, "year": month.year})[0] for bad in ("", "a\tb\tc\td\n1\t2\t3\t4", text.replace("3 PODAS", "PODAS"), text + "\n" + text.split("\n")[1])], [400] * 4)
+        status, data = send("import", {"text": text, "year": month.year})
+        self.assertEqual((status, data["month"]), (200, month.isoformat()[:7]))
+        rows = {item["circuit"]: item for item in data["targets"]}
+        # só o poste conta no MOS-2; ele voltou e está sem data nova
+        self.assertEqual([(item["order"], item["state"], item["reason"]) for item in rows["MOS-2"]["defects"]], [("901", "back", "Chuva")])
+        # o defeito 1 tem duas ordens (fases) e só uma programada: continua sem programação. O já executado antes da lista não conta
+        self.assertEqual([rows["TOR-6"][key] for key in ("tone", "found", "unscheduled", "planned", "missing", "si")], ["open", 2, 2, 0, 1, "95882"])
+        self.assertIn("TOR-6, componente 200: 1", self.call("/admin/chat", "admin-b")[1]["messages"][-1]["text"])
+        with closing(self.app.connect()) as db, db:
+            for order, day in (("901", inside), ("912", inside), ("913", (month + timedelta(days=40)).isoformat())):
+                db.execute("INSERT INTO program_services(execution_order,team_code,scheduled_date,created_at,updated_at) VALUES(?,?,?,?,?)", (order, team, day, before, before))
+        rows = {item["circuit"]: item for item in self.call("/my-day", "admin-a")[1]["efficiency"]["targets"]}
+        self.assertEqual((rows["MOS-2"]["tone"], rows["MOS-2"]["next"]["date"], rows["TOR-6"]["tone"], rows["TOR-6"]["planned"]), ("planned", inside, "outside", 1))
+        # ajuste do administrador: tirar uma ordem, ligar outra pelo número e corrigir a quantidade
+        target = rows["TOR-6"]["id"]
+        self.assertEqual(send("target", {"id": target, "included": ["999"]})[0], 400)
+        row = next(item for item in send("target", {"id": target, "quantity": 2, "excluded": ["913"], "included": ["915"]})[1]["targets"] if item["id"] == target)
+        self.assertEqual((row["found"], row["missing"], row["tone"], [item["order"] for item in row["removed"]]), (2, 0, "open", ["913"]))
+        # a lista colada de novo atualiza sem duplicar nem perder o ajuste
+        again = send("import", {"text": text, "year": month.year})[1]["targets"]
+        self.assertEqual((len(again), next(item for item in again if item["id"] == target)["included"]), (2, ["915"]))
+        with closing(self.app.connect()) as db, db: db.execute("UPDATE program_services SET status='Executado' WHERE execution_order='901' AND scheduled_date=?", (inside,))
+        self.assertEqual(self.call(f"/admin/users/{self.user_ids['usuario']}/role", "admin-a", {"role": "planner", "team_codes": [team]})[0], 200)
+        status, data = self.call("/efficiency?month=" + month.isoformat()[:7], "usuario")
+        self.assertEqual((status, next(item["tone"] for item in data["targets"] if item["circuit"] == "MOS-2"), data["totals"]["done"]), (200, "done", 1))
+        self.assertEqual(self.call(f"/admin/users/{self.user_ids['usuario']}/role", "admin-a", {"role": "finance"})[0], 200)
+        self.assertEqual(self.call("/efficiency", "usuario")[0], 403)
+        self.assertEqual([item["circuit"] for item in send("target", {"id": target, "remove": True})[1]["targets"]], ["MOS-2"])
+
     def test_chat_unread_messages_per_admin(self):
         self.assertEqual(self.call("/admin/chat/unread", "usuario")[0], 403)
         self.assertEqual(self.call("/admin/chat/read", "usuario", {"last_id": 1})[0], 403)
