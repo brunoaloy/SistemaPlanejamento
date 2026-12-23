@@ -32,6 +32,13 @@ if($ethernet.Count -gt 0){$addresses=$ethernet}
   addresses=@($addresses | Select-Object InterfaceAlias,IPAddress)} | ConvertTo-Json -Compress
 """
 
+# Inicia na sessão do Windows em uso: numa sessão travada o Python sobe sem conferir senhas.
+START_TASK = r"""
+try{$s=New-Object -ComObject Schedule.Service;$s.Connect()
+$null=$s.GetFolder('\').GetTask($env:PLANEJAMENTO_TASK).RunEx($null,4,(Get-Process -Id $PID).SessionId,$null)}
+catch{Start-ScheduledTask -TaskName $env:PLANEJAMENTO_TASK}
+"""
+
 
 def powershell(command, env):
     setup = "$ErrorActionPreference='Stop'; [Console]::OutputEncoding=[System.Text.Encoding]::UTF8;"
@@ -48,7 +55,9 @@ def powershell(command, env):
 def server_ready(port):
     try:
         with LOCAL_HTTP.open(f"http://127.0.0.1:{port}/api/health", timeout=2) as response:
-            return json.load(response).get("ok") is True
+            health = json.load(response)
+            # Servidor no ar sem conferir senhas não está pronto: ninguém conseguiria entrar.
+            return health.get("ok") is True and health.get("login") is not False
     except (OSError, URLError, ValueError, AttributeError):
         return False
 
@@ -151,9 +160,9 @@ def run():
         elif args.action == "Iniciar":
             pause_flag.unlink(missing_ok=True)
             if info["state"] != "Running":
-                powershell("Start-ScheduledTask -TaskName $env:PLANEJAMENTO_TASK", env)
+                powershell(START_TASK, env)
             if not wait_for(lambda: server_ready(args.port)):
-                raise RuntimeError("O servidor não confirmou a retomada. Confira com V.")
+                raise RuntimeError("O servidor não confirmou a retomada ou o login não funciona. Confira com V.")
             print("Servidor online. A API respondeu.")
             show_access(admin_flag)
         elif args.action == "Avisar":

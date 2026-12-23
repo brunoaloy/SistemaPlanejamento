@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Download } from 'lucide-react';
 import type { GoalProgress } from './teamGoals';
+import ReasonReport from './ReasonReport';
 
 export type WeeklyMetrics = {
   scheduled: number; executed: number; not_executed: number; reschedule: number;
@@ -257,5 +258,6 @@ export default function WeeklyReports({ initialWeek, revision, onOpenOrder, allo
       <div><span>Valor de referência</span><strong>{reportMoney.format(report.totals.price_cents / 100)}</strong></div>
     </div>}
   </section>
+  <ReasonReport revision={revision}/>
   </>;
 }

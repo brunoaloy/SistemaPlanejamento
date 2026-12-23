@@ -1,6 +1,7 @@
 """Registra mudanças de disponibilidade sem usar a base operacional."""
 import argparse
 import json
+import os
 import sqlite3
 import subprocess
 import time
@@ -16,6 +17,27 @@ from urllib.request import ProxyHandler, Request, build_opener, urlopen
 DEFAULT_DB = Path(__file__).resolve().parents[1] / "dados" / "monitor.db"
 
 
+LOGIN_FAILED = "O login parou: o servidor não consegue conferir senhas."
+# Reinicia de verdade e na sessão do Windows em uso. Só "iniciar" não faz nada se a tarefa já consta como em execução.
+RESTART = r"""
+$ErrorActionPreference='Stop'
+Stop-ScheduledTask -TaskName $env:PLANEJAMENTO_TASK
+Start-Sleep -Seconds 2
+try{$s=New-Object -ComObject Schedule.Service;$s.Connect()
+$null=$s.GetFolder('\').GetTask($env:PLANEJAMENTO_TASK).RunEx($null,4,(Get-Process -Id $PID).SessionId,$null)}
+catch{Start-ScheduledTask -TaskName $env:PLANEJAMENTO_TASK}
+"""
+
+
+def notify(message):
+    """Aviso na tela deste computador, que fica até alguém fechar."""
+    try:
+        subprocess.run(["msg.exe", os.environ.get("USERNAME", "*"), "/TIME:43200", message], timeout=10,
+                       capture_output=True, creationflags=subprocess.CREATE_NO_WINDOW)
+    except (OSError, subprocess.SubprocessError):
+        pass
+
+
 def probe(url):
     started=time.monotonic()
     try:
@@ -24,6 +46,8 @@ def probe(url):
         opener=build_opener(ProxyHandler({})).open if local else urlopen
         with opener(url+'?monitor=1' if local else url,timeout=5) as response:
             data=json.loads(response.read(4096))
+        if isinstance(data,dict) and data.get("ok") is True and data.get("login") is False:
+            return "indisponivel",LOGIN_FAILED,None
         if isinstance(data,dict) and data.get("ok") is True:
             return "disponivel","API respondeu normalmente.",{**(data.get("runtime") or {}),"latency_ms":round((time.monotonic()-started)*1000,1)}
         return "indisponivel","A API respondeu sem confirmar disponibilidade.",None
@@ -254,8 +278,8 @@ def analyze_with_ollama(path, counts):
 def request_recovery(db, task):
     try:
         subprocess.run(
-            ["schtasks.exe", "/Run", "/TN", task],
-            check=True, timeout=10, capture_output=True, creationflags=subprocess.CREATE_NO_WINDOW,
+            ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", RESTART],
+            env={**os.environ, "PLANEJAMENTO_TASK": task}, check=True, timeout=40, capture_output=True, creationflags=subprocess.CREATE_NO_WINDOW,
         )
         status = "solicitado"
     except (OSError, subprocess.SubprocessError):
@@ -342,6 +366,7 @@ def main():
         ai_worker = None
         agent_flag = (args.base_operacional or args.banco).resolve().parent / "agent_request.flag"
         next_recovery = 0.0
+        next_notice = 0.0
         consecutive_failures = 0
         try:
             while True:
@@ -360,6 +385,10 @@ def main():
                     if not maintenance_flag.is_file():
                         request_recovery(db, args.tarefa_reinicio)
                         next_recovery = time.monotonic() + 180
+                # Primeiro tenta resolver sozinho; se continuar, chama alguém.
+                if consecutive_failures >= 6 and time.monotonic() >= next_notice:
+                    notify(f"Sistema de Planejamento: {message} O reinício automático não resolveu. Reinicie este computador ou avise o administrador.")
+                    next_notice = time.monotonic() + 3600
                 if state != "manutencao" and args.base_operacional:
                     clock = time.monotonic()
                     automatic = clock >= next_analysis

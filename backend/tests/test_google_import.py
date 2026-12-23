@@ -4,10 +4,11 @@ import shutil
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Barrier, Thread
+from unittest.mock import patch
 from urllib.error import HTTPError
 from urllib.parse import quote
 from urllib.request import Request, urlopen
@@ -593,6 +594,64 @@ class GoogleImportTest(unittest.TestCase):
         self.assertEqual(self.call("/finance/reopen", "admin-a", reopen)[0], 409)
         self.assertEqual([row["cents"] for row in self.call(query, "usuario")[1]["open"]], [99900 + 25125])
         self.assertEqual(self.call("/finance/closing?start=2026-01-01&end=2026-12-31", "admin-a")[0], 400)
+
+    def test_open_past_login_health_sheet_check_and_reasons(self):
+        team, other = "RS-OSO-P001M", "RS-OSO-V002M"
+        today = date.today(); past = (today - timedelta(days=3)).isoformat(); ahead = (today + timedelta(days=(7 - today.weekday()) % 7 or 7)).isoformat()
+        with closing(self.app.connect()) as db, db:
+            db.execute("PRAGMA foreign_keys=OFF")
+            for row, order in enumerate(("9101", "9102", "9103"), 1):
+                db.execute("INSERT INTO services(batch_id,source_row,source_payload,execution_order,imported_at) VALUES(1,?,?,?,'2026-12-01')", (700 + row, json.dumps({"EQUIPE PEP": "PV"}), order))
+            for order in ("9101", "9102"):
+                db.execute("INSERT INTO program_services(execution_order,team_code,scheduled_date,status,created_at,updated_at) VALUES(?,?,?,'','x','x')", (order, team, past))
+        def role(name, **extra):
+            self.assertEqual(self.call(f"/admin/users/{self.user_ids['usuario']}/role", "admin-a", {"role": name, "team_codes": [team, other], **extra})[0], 200)
+        def launch(user, **item):
+            body = {"items": [{"execution_order": "9101", **item}], "team_code": other, "scheduled_date": ahead}
+            status, data = self.call("/program-services/bulk", user, body)
+            return self.call("/program-services/bulk", user, {**body, "unavailability_ack": data["acknowledgment"]}) if "acknowledgment" in data else (status, data)
+        # aberta em data antiga: mostra onde está e só aceita com o retorno daquele dia
+        opened = self.call("/program-services/bulk-preview?orders=9101", "admin-a")[1]["items"][0]["open_past"]
+        self.assertEqual((opened["team_code"], opened["scheduled_date"], opened["can_return"]), (team, past, True))
+        before = {"program_service_id": opened["id"], "status": "Reprogramar", "reason": "Clima / Tempo"}
+        self.assertEqual(launch("admin-a")[0], 409)
+        self.assertEqual(launch("admin-a", previous={**before, "reason": ""})[0], 409)
+        self.assertEqual(launch("admin-a", previous={**before, "status": "Executado"})[0], 409)
+        role("planner")
+        self.assertFalse(self.call("/program-services/lookup?os=9101", "usuario")[1]["open_past"]["can_return"])
+        self.assertEqual(launch("usuario", previous=before)[0], 409)
+        with closing(self.app.connect()) as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM service_return_history WHERE execution_order='9101'").fetchone()[0], 0)
+        role("supervisor")
+        self.assertEqual(launch("usuario", previous=before)[0], 201)
+        with closing(self.app.connect()) as db:
+            self.assertEqual([tuple(row) for row in db.execute("SELECT team_code,scheduled_date,status,reason FROM program_services WHERE execution_order='9101' ORDER BY id")], [(team, past, "Reprogramar", "Clima / Tempo"), (other, ahead, "", "")])
+        # sem o componente de senhas o servidor assume a falha, em vez de dizer que a senha está errada
+        self.assertTrue(self.call("/health")[1]["login"])
+        with patch.object(self.app.hashlib, "pbkdf2_hmac", side_effect=AttributeError):
+            self.assertFalse(self.call("/health")[1]["login"])
+            self.assertEqual(self.call("/auth/login", None, {"username": "admin-a", "password": "x"})[0], 503)
+            self.assertFalse(self.call("/my-day", "admin-a")[1]["login_ready"])
+        # conferência com a planilha: só aponta, separando o que falta, o retorno e o que sobra
+        blank = dict.fromkeys(self.app.PROGRAM_SHEET_FIELDS, "")
+        rows = [(2, ("9103", ahead, team), blank), (3, ("7777", ahead, team), blank), (4, ("9102", past, team), {**blank, "status": "Executado", "reason": "Executado"}), (5, ("9101", past, team), {**blank, "status": "Reprogramar"})]
+        absence = {"start_date": ahead, "end_date": ahead, "team_code": other, "type": "Folga", "description": "", "observation": ""}
+        with closing(self.app.connect()) as db:
+            found = self.app.sheet_check_compare(db, rows, [("unavailability", 2, absence)], today.isoformat())
+        self.assertEqual({name: [item["order"] for item in items] for name, items in found.items()}, {"missing": ["7777", "9103"], "returns": ["9102"], "extra": ["9101"], "absences": ["Folga"]})
+        self.assertEqual(self.call("/sheet-check", "usuario")[0], 403)
+        with patch.object(self.app, "SHEET_CHECK_UNTIL", "2999-01-01"), patch.object(self.app, "read_program_sheet", side_effect=self.app.InvalidRequest("sem acesso")):
+            self.assertEqual(self.call("/sheet-check", "admin-a", {})[1]["result"]["error"], "sem acesso")
+            self.assertEqual(self.call("/my-day", "admin-a")[1]["sheet_check"]["error"], "sem acesso")
+        # motivos do mês: dois motivos contam nos dois e nomes equivalentes se juntam
+        with closing(self.app.connect()) as db, db:
+            for reason in ("Poste Podre / Poste torto, Clima / Tempo", "Poste podre", ""):
+                db.execute("INSERT INTO program_services(execution_order,team_code,scheduled_date,status,reason,created_at,updated_at) VALUES('9102',?,'2025-03-10','Reprogramar',?,'x','x')", (other, reason))
+        report = self.call("/reports/reasons?month=2025-03", "admin-a")[1]
+        self.assertEqual((report["lost"], {item["reason"]: item["total"] for item in report["reasons"]}), (3, {"Poste podre": 2, "Clima / Tempo": 1, "Sem motivo informado": 1}))
+        self.assertEqual(self.call("/reports/reasons?month=2025-04", "admin-a")[1]["previous"]["reasons"]["POSTE PODRE"], 2)
+        self.assertEqual(self.call("/reports/reasons?month=x", "admin-a")[0], 400)
+        self.assertEqual(self.call("/reports/reasons?month=2025-03", "usuario")[0], 200)
 
     def test_usage_rules_agreed_for_launch(self):
         team = next(code for code in self.app.PRIMARY_TEAMS if "-T" in code)

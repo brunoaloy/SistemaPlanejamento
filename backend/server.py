@@ -146,7 +146,7 @@ PROFILE_READ={
  '/api/my-day','/api/emergency-calendar','/api/services/return-history','/api/services/timeline','/api/activities','/api/map/services','/api/operations/pending','/api/calendar/route-preview','/api/shutdowns/today','/api/map/unscheduled','/api/planner-handoffs'
 }
 PROFILE_SUPERVISOR_READ={'/api/services','/api/services/schema','/api/services/filter-options','/api/services/data','/api/elisandro','/api/elisandro/changes','/api/bulk-change-audit'}
-PROFILE_FINANCE_READ={'/api/service-prices','/api/reports/daily','/api/reports/weekly',
+PROFILE_FINANCE_READ={'/api/service-prices','/api/reports/reasons','/api/reports/daily','/api/reports/weekly',
  '/api/overview','/api/measurement/production','/api/measurement/budget','/api/intelligence'}
 PROFILE_PLANNING_WRITE={
  '/api/program-services','/api/program-services/bulk','/api/program-services/change-dates','/api/program-services/bulk-edit',
@@ -211,7 +211,7 @@ def runtime_metrics():
    handle=ctypes.windll.kernel32.GetCurrentProcess()
    if ctypes.windll.psapi.GetProcessMemoryInfo(wintypes.HANDLE(handle),ctypes.byref(counters),counters.cb):
     result['working_set_bytes']=counters.WorkingSetSize
-  except (AttributeError,OSError): pass
+  except (ImportError,AttributeError,OSError): pass
  return result
 
 def security_event(c,event,ip,user_id=None):
@@ -768,6 +768,30 @@ def programming_state(c, os):
   return 'Já programada'
  return 'Encontrada e disponível'
 
+def open_past(c,user,os):
+ """Programação que passou do dia sem retorno e por isso trava a ordem, ou None."""
+ row=c.execute('SELECT id,team_code,scheduled_date,status FROM program_services WHERE execution_order=? ORDER BY scheduled_date DESC,created_at DESC,id DESC LIMIT 1',(os,)).fetchone()
+ if not row or str(row['status'] or '').strip() or not row['team_code'] or not plausible_schedule_date(row['scheduled_date']) or row['scheduled_date']>=datetime.date.today().isoformat(): return None
+ return {'id':row['id'],'team_code':row['team_code'],'scheduled_date':row['scheduled_date'],'can_return':can_return_for(user,row['team_code'])}
+
+def can_return_for(user,team):
+ if not user.get('profile'): return True
+ return user['profile']=='supervisor' and 'returns' in user['write_modules'] and team in user['team_codes']
+
+def close_open_past(c,user,os,previous,actor,now):
+ """Registra o que houve na data antiga, para a ordem poder ser programada de novo na mesma gravação."""
+ opened=open_past(c,user,os)
+ if not isinstance(previous,dict) or not opened or previous.get('program_service_id')!=opened['id']: raise ValueError(f'Ordem {os}: a programação anterior mudou. Consulte as ordens de novo.')
+ if not opened['can_return']: raise ValueError(f'Ordem {os}: sua conta não registra retorno dessa equipe. Peça ao supervisor.')
+ status=normalize_return_status(str(previous.get('status',''))); reason=str(previous.get('reason','')).strip(); observation=str(previous.get('observation','')).strip()
+ if status not in ('Reprogramar','Não executado') or not reason: raise ValueError(f'Ordem {os}: informe o que houve na data anterior e o motivo.')
+ refusal=return_refusal(c,user,opened['id'],opened['scheduled_date'],status,reason)
+ if refusal: raise ValueError(f'A ordem {os} {refusal}')
+ c.execute('INSERT INTO service_return_history(execution_order,status,reason,observation,changed_by,changed_at,team_code,scheduled_date,program_service_id) VALUES(?,?,?,?,?,?,?,?,?)',(os,status,reason,observation,actor,now,opened['team_code'],opened['scheduled_date'],opened['id']))
+ c.execute('UPDATE program_services SET status=?,reason=?,observation=?,updated_at=? WHERE id=?',(status,reason,observation,now,opened['id']))
+ add_history(c,opened['id'],opened['team_code'],opened['scheduled_date'],status,reason,actor,'Retorno de campo')
+ refresh_current_return(c,os)
+
 def service_price_key(description):
  text=unicodedata.normalize('NFKD',str(description or ''))
  return ' '.join(''.join(char for char in text if not unicodedata.combining(char)).upper().split())
@@ -994,6 +1018,11 @@ def password_hash(password, salt=None):
  salt=salt or secrets.token_bytes(16)
  digest=hashlib.pbkdf2_hmac('sha256',password.encode('utf-8'),salt,PASSWORD_ITERATIONS)
  return f'pbkdf2_sha256${PASSWORD_ITERATIONS}${salt.hex()}${digest.hex()}'
+
+def login_ready():
+ """Falso quando o Python subiu sem o componente que confere senhas: aí toda senha pareceria errada."""
+ try: return len(hashlib.pbkdf2_hmac('sha256',b'planejamento',b'teste',1))==32
+ except Exception: return False
 
 def verify_password(password, encoded):
  try:
@@ -1261,6 +1290,97 @@ def apply_program_sync(c,spreadsheet_id,changes,adopted,actor):
  for key,data in adopted:
   save_program_sheet_snapshot(c,spreadsheet_id,key,data)
  return inserted,updated
+
+# Até o lançamento oficial, a planilha e o sistema andam juntos; depois a conferência para sozinha.
+SHEET_CHECK_UNTIL='2027-01-04'
+_sheet_check_lock=threading.Lock()
+
+def sheet_check_active(): return datetime.date.today().isoformat()<=SHEET_CHECK_UNTIL
+
+def sheet_check_compare(c,rows,ancillary,today):
+ """Diferenças entre a planilha oficial e o sistema. Só lê, nunca corrige."""
+ recent=(datetime.date.fromisoformat(today)-datetime.timedelta(days=30)).isoformat()
+ programs={}
+ for row in c.execute('SELECT id,execution_order,scheduled_date,team_code,status FROM program_services'): programs.setdefault(row['execution_order'],[]).append(row)
+ known={order_text(row[0]) for row in c.execute('SELECT DISTINCT execution_order FROM services')}
+ day=lambda value:'/'.join(reversed(value.split('-')[1:]))
+ sheet={}; missing=[]; returns=[]
+ for line,key,data in rows: sheet.setdefault(key,data)
+ for (order,date,team),data in sheet.items():
+  if not date or not team: continue
+  local=programs.get(order,[]); same=next((row for row in local if row['scheduled_date']==date and row['team_code']==team),None)
+  item={'order':order,'date':date,'team':team}
+  if same:
+   if data['status'] and not str(same['status'] or '').strip() and date>=recent: returns.append({**item,'note':data['status']+(' · '+data['reason'] if data['reason'] and data['reason']!=data['status'] else '')})
+  elif date>=today and not data['status']:
+   latest=max(local,key=lambda row:(row['scheduled_date'],row['id'])) if local else None
+   if order not in known: note='A ordem não existe na Base de Dados'
+   elif not latest: note='Sem programação no sistema'
+   elif not latest['scheduled_date'] or not latest['team_code']: note='No sistema está sem data ou sem equipe'
+   else: note=f"No sistema está em {day(latest['scheduled_date'])}, {latest['team_code']}, {(latest['status'] or 'sem retorno').lower()}"
+   missing.append({**item,'note':note})
+ extra=[{'order':order,'date':row['scheduled_date'],'team':row['team_code'],'note':'Não está na planilha nesse dia e equipe'} for order,items in programs.items() for row in items
+  if row['scheduled_date']>=today and row['team_code'] and (order,row['scheduled_date'],row['team_code']) not in sheet]
+ off={ancillary_key('unavailability',row) for row in c.execute('SELECT * FROM unavailabilities')}
+ absences=[{'order':row['type'],'date':row['start_date'],'team':row['team_code'],'note':'Indisponibilidade que está só na planilha'} for kind,_,row in ancillary
+  if kind=='unavailability' and row['end_date']>=today and ancillary_key(kind,row) not in off]
+ order=lambda item:(item['date'],item['team'],item['order'])
+ return {name:sorted(items,key=order) for name,items in (('missing',missing),('returns',returns),('extra',extra),('absences',absences))}
+
+def run_sheet_check():
+ """Lê a planilha, compara e guarda o resultado do dia."""
+ if not _sheet_check_lock.acquire(blocking=False): raise InvalidRequest('A conferência já está em andamento. Aguarde um instante.')
+ try:
+  now=datetime.datetime.now(); result={'at':now.isoformat(timespec='seconds'),'error':''}
+  try:
+   with database() as c: sheet=google_sheet_config(c)['spreadsheet_id']
+   rows,_=program_sheet_rows(read_program_sheet(sheet)); ancillary,_=ancillary_source(sheet)
+   with database() as c: result.update(sheet_check_compare(c,rows,ancillary,now.date().isoformat()))
+  except (InvalidRequest,ValueError) as error: result['error']=str(error)
+  with database() as c: set_app_setting(c,'sheet_check',json.dumps(result,ensure_ascii=False))
+  return result
+ finally: _sheet_check_lock.release()
+
+def saved_sheet_check(c):
+ try: return json.loads(app_setting(c,'sheet_check','')) or None
+ except ValueError: return None
+
+def sheet_check_summary(c):
+ saved=saved_sheet_check(c)
+ return None if not saved else {'at':saved['at'],'error':saved['error'],**{name:len(saved.get(name,[])) for name in ('missing','returns','extra','absences')}}
+
+def sheet_check_loop():
+ """Uma conferência por dia, de manhã; se falhar, tenta de novo a cada hora."""
+ while sheet_check_active():
+  try:
+   now=datetime.datetime.now()
+   with database() as c: saved=saved_sheet_check(c)
+   last=saved['at'] if saved else ''
+   if now.hour>=6 and (last[:10]<now.date().isoformat() or saved['error'] and last<(now-datetime.timedelta(hours=1)).isoformat()): run_sheet_check()
+  except InvalidRequest: pass
+  except Exception: LOGGER.exception('Falha na conferência diária com a planilha')
+  time.sleep(300)
+
+REASON_NAMES={'POSTE PODRE / POSTE TORTO':'Poste podre','CABO 4 SEM ALMA / MUITA EMENDA':'Cabo 4 sem alma'}
+
+def reason_report(c,start,end):
+ """Motivos do que não foi executado, por equipe. Uma ordem com dois motivos conta nos dois."""
+ names={}; counts={}; teams={}; lost=0
+ for row in c.execute('SELECT team_code,status,reason FROM program_services WHERE scheduled_date BETWEEN ? AND ?',(start,end)):
+  status=normalize_return_status(row['status']); team=row['team_code'].strip(); entry=teams.setdefault(team,{'team':team,'scheduled':0,'executed':0,'lost':0}); entry['scheduled']+=1
+  if status=='Executado': entry['executed']+=1
+  if status not in ('Não executado','Reprogramar'): continue
+  lost+=1; entry['lost']+=1
+  found={}
+  for part in str(row['reason'] or '').split(','):
+   key=service_price_key(part)
+   if key: found.setdefault(service_price_key(REASON_NAMES.get(key,key)),REASON_NAMES.get(key) or ' '.join(part.split()))
+  for key,name in (found or {'':'Sem motivo informado'}).items():
+   names.setdefault(key,name); by_team=counts.setdefault(key,{}); by_team[team]=by_team.get(team,0)+1
+ position={team:index for index,team in enumerate(PRIMARY_TEAMS)}
+ return {'start':start,'end':end,'lost':lost,'scheduled':sum(entry['scheduled'] for entry in teams.values()),'executed':sum(entry['executed'] for entry in teams.values()),
+  'teams':sorted(teams.values(),key=lambda entry:(position.get(entry['team'],999),entry['team'])),
+  'reasons':sorted(({'key':key,'reason':names[key],'total':sum(by_team.values()),'teams':by_team} for key,by_team in counts.items()),key=lambda item:(-item['total'],item['reason']))}
 
 def normalize_sheet_header(value):
  text=unicodedata.normalize('NFKD',str(value or '').strip())
@@ -2345,7 +2465,7 @@ def my_day(c,user):
  overview=team_overview(c,user)
  if not user.get('profile'):
   for row in overview['rows']: row['cents']=admin_values.get((row['team'],day),[0])[0]
- return {**overview,'missing_since':min((item['scheduled_date'] for item in missing),default=''),
+ return {**overview,**({'login_ready':login_ready(),'sheet_check':sheet_check_summary(c) if sheet_check_active() else None} if user.get('role')=='admin' else {}),'missing_since':min((item['scheduled_date'] for item in missing),default=''),
   **({'value':[{'cents':sum(value[0] for (_,date),value in admin_values.items() if date==wanted),'unpriced':sum(value[1] for (_,date),value in admin_values.items() if date==wanted)} for wanted in (day,next_day)]} if not user.get('profile') else {}),
   'plan':supervisor_schedule(c,user) if scoped else None,'today':day,'missing_total':len(missing),'missing_siga_done':done,'missing':missing[:7],
   'teams':[{'team':team,'total':values[0],'returned':values[1]} for team,values in sorted(teams.items(),key=lambda pair:(order.get(pair[0],999),pair[0]))],
@@ -2897,7 +3017,7 @@ class Handler(BaseHTTPRequestHandler):
     return send(self,200,{'items':siga_pending(c)} if path.endswith('/pending') else siga_photo_status(c))
   if path=='/api/version': return send(self,200,{'version':WEB_VERSION,'restart_in':restart_in()})
   if path=='/api/health':
-   health={'ok':True,'storage':'local','database':DB.name}
+   health={'ok':True,'login':login_ready(),'storage':'local','database':DB.name}
    if self.client_address[0] in ('127.0.0.1','::1') and q.get('monitor',[''])[0]=='1': health['runtime']=runtime_metrics()
    return send(self,200,health)
   if path=='/api/auth/status':
@@ -2919,6 +3039,9 @@ class Handler(BaseHTTPRequestHandler):
    except ValueError: return send(self,400,{'error':'Informe um período de até 3 meses.'})
    with database() as c: result=finance_closing(c,start.isoformat(),end.isoformat())
    return send(self,200,result)
+  if path=='/api/sheet-check':
+   if not self._require_admin(): return
+   with database() as c: return send(self,200,{'active':sheet_check_active(),'result':saved_sheet_check(c)})
   if path=='/api/my-day':
    with database() as c: return send(self,200,my_day(c,self.user))
   if path=='/api/operations/pending':
@@ -3313,6 +3436,12 @@ class Handler(BaseHTTPRequestHandler):
      return send(self,400,{'error':'Informe uma data válida para o resumo diário.'})
     c.execute('BEGIN')
     return send(self,200,weekly_report(c,date,date,include_details=True))
+   elif path=='/api/reports/reasons':
+    try: first=datetime.date.fromisoformat(q.get('month',[''])[0]+'-01')
+    except ValueError: return send(self,400,{'error':'Informe um mês válido.'})
+    last=first.replace(day=monthrange(first.year,first.month)[1]); before=first-datetime.timedelta(days=1)
+    previous=reason_report(c,before.replace(day=1).isoformat(),before.isoformat())
+    return send(self,200,{**reason_report(c,first.isoformat(),last.isoformat()),'previous':{'lost':previous['lost'],'scheduled':previous['scheduled'],'reasons':{item['key']:item['total'] for item in previous['reasons']}}})
    elif path=='/api/reports/weekly':
     try:
      start,end=siprog_week(q.get('start',[None])[0],q.get('end',[None])[0])
@@ -3430,7 +3559,7 @@ class Handler(BaseHTTPRequestHandler):
       })
      send(self,200,{'rows':result,'total':len(result),'start':start,'end':end})
    elif path=='/api/program-services/lookup':
-    os=order_text(q.get('os',[''])[0]); found=service_lookup(c,os); state=programming_state(c,os) if found else 'Não encontrada na Base de dados'; send(self,200,{'found':bool(found),'data':found,'state':state,'already_registered':state=='Já programada','eligible':bool(found and state=='Encontrada e disponível')})
+    os=order_text(q.get('os',[''])[0]); found=service_lookup(c,os); state=programming_state(c,os) if found else 'Não encontrada na Base de dados'; send(self,200,{'found':bool(found),'data':found,'state':state,'already_registered':state=='Já programada','open_past':open_past(c,self.user,os) if state=='Já programada' else None,'eligible':bool(found and state=='Encontrada e disponível')})
    elif path=='/api/program-services/bulk-preview':
     raw=q.get('orders',[''])[0]; orders=[]; seen=set()
     for line in raw.splitlines():
@@ -3440,7 +3569,7 @@ class Handler(BaseHTTPRequestHandler):
     prices=service_prices(c)
     for os in orders:
      data=service_lookup(c,os); state=programming_state(c,os) if data else 'Não encontrada na Base de dados'; registered=state=='Já programada'; eligible=bool(data and state=='Encontrada e disponível')
-     results.append({'execution_order':os,'found':bool(data),'already_registered':registered,'eligible':eligible,'state':state,'data':data,'issue':state,'service_price':price_for(prices,data.get('descricao')) if data else None})
+     results.append({'execution_order':os,'found':bool(data),'already_registered':registered,'eligible':eligible,'state':state,'data':data,'issue':state,'open_past':open_past(c,self.user,os) if registered else None,'service_price':price_for(prices,data.get('descricao')) if data else None})
     send(self,200,{'items':results,'total':len(results),'duplicates_in_paste':len(raw.splitlines())-len(orders)})
    else: send(self,404,{'error':'Rota não encontrada.'})
  def _commit_google_import(self,p):
@@ -3565,6 +3694,9 @@ class Handler(BaseHTTPRequestHandler):
      if auth_attempt(('login-block-log',self.client_address[0]),1):
       with database() as c: security_event(c,'login_bloqueado',self.client_address[0])
      return send(self,429,{'error':'Muitas tentativas. Aguarde cinco minutos e tente novamente.'})
+    if not login_ready():
+     LOGGER.critical('Conferência de senhas indisponível neste processo; o servidor precisa ser reiniciado.')
+     return send(self,503,{'error':'O servidor não está conseguindo conferir senhas. A sua senha não mudou: avise o administrador e tente de novo em alguns minutos.'})
     with database() as c:
      row=c.execute('SELECT * FROM app_users WHERE username=? COLLATE NOCASE',(username,)).fetchone()
      if not row or not verify_password(password,row['password_hash']):
@@ -4022,6 +4154,10 @@ class Handler(BaseHTTPRequestHandler):
      except sqlite3.IntegrityError: pass
      c.commit()
      return send(self,201,{'ok':True,'name':name})
+   if path=='/api/sheet-check':
+    if not self._require_admin(): return
+    if not sheet_check_active(): return send(self,409,{'error':'A conferência com a planilha terminou com o lançamento oficial.'})
+    return send(self,200,{'active':True,'result':run_sheet_check()})
    if path=='/api/unavailabilities': return self._save_unavailability(p)
    if path=='/api/calendar/reorder':
     team=str(p.get('team_code','')).strip(); date=str(p.get('scheduled_date','')).strip(); ids=p.get('ids',[])
@@ -4355,6 +4491,7 @@ class Handler(BaseHTTPRequestHandler):
        if self.user.get('profile')=='planner' or self.user.get('profile')=='supervisor' and 'returns' not in self.user['write_modules']: item={**item,'status':'','reason':'','observation':''}
        os=order_text(item.get('execution_order','')); found=service_lookup(c,os)
        if not found: raise ValueError(f'Ordem {os}: não encontrada na Base de dados.')
+       if item.get('previous'): close_open_past(c,self.user,os,item['previous'],actor,now)
        state=programming_state(c,os)
        if state!='Encontrada e disponível': raise ValueError(f'Ordem {os}: {state}.')
        refusal=return_refusal(c,self.user,0,date,normalize_return_status(str(item.get('status',''))),str(item.get('reason','')))
@@ -4647,4 +4784,6 @@ if __name__=='__main__':
  print(f'Acesso pela rede: http://IP-DESTE-COMPUTADOR:{PORT}')
  print(f'Banco SQLite: {DB}')
  print('Autenticacao individual por sessao habilitada; o primeiro administrador deve ser configurado em localhost.')
+ if not login_ready(): LOGGER.critical('O servidor subiu sem conseguir conferir senhas; o login não vai funcionar neste processo.')
+ threading.Thread(target=sheet_check_loop,daemon=True).start()
  ThreadingHTTPServer((HOST,PORT),Handler).serve_forever()
