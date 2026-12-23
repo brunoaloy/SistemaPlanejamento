@@ -220,7 +220,7 @@ body, .shell { background:var(--page-background); }
 .unavail-actions { display:flex; gap:6px; } .unavail-actions button { white-space:nowrap; } .unavail-edited { display:block; margin-top:2px; color:var(--muted); }
 
 /* Meta de eficiência */
-.eff { min-width:0; --open:#c4161c; --outside:#c9820e; --missing:#6b7685; --planned:#2c8a57; --finished:#1d5f8a; }
+.eff { min-width:0; --open:#c4161c; --outside:#a1650a; --missing:#6b7685; --planned:#2c8a57; --finished:#1d5f8a; }
 :root[data-theme="dark"] .eff { --open:#f0787c; --outside:#e6a94a; --missing:#9aa7b8; --planned:#63c08d; --finished:#79b8e6; }
 .eff [data-tone=open], .eff [data-tone=back], .eff [data-tone=unscheduled] { --tone:var(--open); } .eff [data-tone=outside] { --tone:var(--outside); } .eff [data-tone=missing] { --tone:var(--missing); } .eff :is([data-tone=planned],[data-tone=waiting]) { --tone:var(--planned); } .eff [data-tone=done] { --tone:var(--finished); }
 .eff .day-title { justify-content:flex-start; align-items:center; gap:12px; } .eff .day-title h2, .eff .day-title h3 { margin:0; } .eff .day-title h3 { font-size:18px; }
@@ -235,3 +235,9 @@ body, .shell { background:var(--page-background); }
 .eff-detail { margin-top:16px; padding:18px; border:1px solid var(--border); border-radius:14px; background:var(--surface); } .eff-detail p { margin:8px 0; } .eff-note { font-weight:600; }
 .eff-pill { color:var(--tone); font-weight:650; white-space:nowrap; } .eff-reasons { margin:14px 0 0; color:var(--muted); font-size:14px; }
 .eff-paste, .eff-edit { display:flex; flex-wrap:wrap; align-items:flex-end; gap:12px; margin-top:12px; } .eff :is(.eff-paste,.eff-edit) label { display:grid; gap:4px; font-size:13.5px; font-weight:600; } .eff-paste label:first-child { flex:1 1 100%; } .eff :is(.eff-paste,.eff-edit) :is(input,textarea) { min-height:38px; padding:8px 10px; border:1px solid var(--border); border-radius:8px; background:var(--surface); color:var(--text); font:inherit; font-weight:400; } .eff :is(.eff-paste,.eff-edit) input[type=number] { width:110px; } .eff :is(.eff-paste,.eff-edit) button { min-height:38px; } .eff-edit .danger { margin-left:auto; }
+/* Textos pequenos com contraste suficiente nos dois temas. */
+.shell .foot { color:var(--muted); }
+:root[data-theme="dark"] .leaflet-bar a { background:var(--surface); color:var(--text); border-color:var(--border); }
+.day { grid-template-columns:minmax(0,1fr); }
+/* No Cadastro, serviço e SI quebram a linha para o valor e as ações caberem em telas de notebook. */
+.shell .svc-table:not(.svc-table-all) td:is(.svc-name,.svc-si) { white-space:normal !important; }

@@ -5196,6 +5196,10 @@ class Handler(BaseHTTPRequestHandler):
  def log_message(self,fmt,*args):
   LOGGER.warning('Falha no processamento HTTP')
 
+class Server(ThreadingHTTPServer):
+ # O padrão aceita só 5 conexões na fila; cada tela abre várias, e o excesso esperava até 1 s ou era recusado.
+ request_queue_size=128
+
 if __name__=='__main__':
  if MAINTENANCE_FLAG.is_file():
   print('Servidor em manutenção. Use o controle do sistema para retomar.')
@@ -5213,4 +5217,4 @@ if __name__=='__main__':
  if not login_ready(): LOGGER.critical('O servidor subiu sem conseguir conferir senhas; o login não vai funcionar neste processo.')
  threading.Thread(target=sheet_check_loop,daemon=True).start()
  threading.Thread(target=weather_loop,daemon=True).start()
- ThreadingHTTPServer((HOST,PORT),Handler).serve_forever()
+ Server((HOST,PORT),Handler).serve_forever()
