@@ -2,6 +2,7 @@ import importlib.util
 import json
 import shutil
 import unittest
+from calendar import monthrange
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from datetime import date, datetime, timedelta, timezone
@@ -526,17 +527,23 @@ class GoogleImportTest(unittest.TestCase):
         with closing(self.app.connect()) as db:
             self.assertEqual(db.execute("SELECT status FROM siga_activities WHERE aid='901'").fetchone()[0],"concluído")
     def test_finance_closing(self):
-        team, day = self.app.PRIMARY_TEAMS[0], "2026-12-10"
-        services = {"9001": ("Serviço A", "1"), "9002": ("Serviço A", "4"), "9003": ("Serviço M", "1"), "9004": ("Sem preço", "1"), "9005": ("Serviço A", "1")}
+        team, other = "RS-OSO-P001M", "RS-OSO-O001M"; today = date.today(); day = (today - timedelta(days=3)).isoformat(); old = (today - timedelta(days=90)).isoformat()
+        serial = lambda text: (date.fromisoformat(text) - date(1899, 12, 30)).days
         with closing(self.app.connect()) as db, db:
             db.execute("PRAGMA foreign_keys=OFF")
             for name, unit in (("Serviço A", "UN"), ("Serviço M", "METRO")):
                 db.execute("INSERT INTO service_price_catalog(description_key,description,amount,unit,status,confidence,codes) VALUES(?,?,'100.50',?,'VALIDADO','ALTA','')", (self.app.service_price_key(name), name, unit))
-            for row, (order, (name, qty)) in enumerate(services.items(), 1):
-                db.execute("INSERT INTO services(batch_id,source_row,source_payload,execution_order,imported_at) VALUES(1,?,?,?,?)", (row, json.dumps({"DESCRIÇÃO DA AÇÃO P/ DEF": name, "qtd_def": qty}), order, day))
-            ids = {}
-            for order, date, status in (("9001", day, "Executado"), ("9002", day, "Executado"), ("9003", day, "Executado"), ("9004", day, "Executado"), ("9005", day, "Executado"), ("9005", "2026-11-05", "Executado"), ("9006", day, "Reprogramar")):
-                ids.setdefault(order, db.execute("INSERT INTO program_services(execution_order,team_code,scheduled_date,status,created_at,updated_at) VALUES(?,?,?,?,?,?)", (order, team, date, status, day, day)).lastrowid)
+            orders = {"900001": day, "900002": day, "900003": day, "900004": day, "900005": day, "900007": day}
+            for row, order in enumerate(orders, 1):
+                db.execute("INSERT INTO services(batch_id,source_row,source_payload,execution_order,imported_at) VALUES(1,?,?,?,?)", (row, json.dumps({"DESCRIÇÃO DA AÇÃO P/ DEF": "Serviço A", "qtd_def": "2"}), order, day))
+            ids = {order: db.execute("INSERT INTO program_services(execution_order,team_code,scheduled_date,status,created_at,updated_at) VALUES(?,?,?,?,?,?)", (order, team, when, "Executado", day, day)).lastrowid for order, when in orders.items()}
+            ids["900006"] = db.execute("INSERT INTO program_services(execution_order,team_code,scheduled_date,status,created_at,updated_at) VALUES('900006',?,?,'Reprogramar',?,?)", (team, day, day, day)).lastrowid
+        header = ["OPEX/CAPEX", "Data de Execução", "Nº Ordem/PEP", "Vínculo", "Ocorrência - SI ", "Equipe", "Serviços executados", "Mês", "Prog/Emer", "Valor PREVISTO", "Coletado", "Valor Fechado"]
+        line = lambda order, value, done="", when=day, who=team: ["OPEX", serial(when), order, "", "", who, "Cobrado", "", "", value, "", done]
+        rows = [header, line(900001, 40), line("900001", 10.5), line("900002", ""), line("900003", 70, 65), line("900006", 20), line("S/N", 9.01, who=f"{team}, {other}"), line("900005", 5, when=old), line("900009", 8, when="2024-01-01")]
+        goals = [["EQUPE"], [""] * 10 + [3100, team]]; entries = [["EQUIPE", "DATA", "VALOR"]]
+        sheet = patch.object(self.app, "measurement_values", side_effect=lambda section: (rows,) if section == "previsto" else (goals, entries))
+        sheet.start(); self.addCleanup(sheet.stop)
         query = f"/finance/closing?start={day}&end={day}"
         self.assertEqual(self.call(query)[0], 401)
         self.assertEqual(self.call(query, "usuario")[0], 403)
@@ -546,56 +553,69 @@ class GoogleImportTest(unittest.TestCase):
         self.assertEqual(self.call(role, "admin-a", {"role": "finance", "can_view_values": True})[0], 200)
         status, data = self.call(query, "usuario")
         self.assertEqual(status, 200)
-        rows = {row["order"]: row for row in data["open"]}
-        self.assertEqual(set(rows), set(services))
-        self.assertEqual((rows["9001"]["cents"], rows["9001"]["reasons"]), (10050, []))
-        self.assertTrue(all(rows[order]["reasons"] and rows[order]["cents"] is None for order in ("9002", "9003", "9004", "9005")))
-        self.assertEqual({order: row["codes"] for order, row in rows.items()}, {"9001": [], "9002": ["quantity"], "9003": ["meter"], "9004": ["price"], "9005": ["repeated"]})
-        self.assertEqual(data["daily_goals"], self.app.TEAM_DAILY_GOALS)
+        found = {row["order"]: row for row in data["open"]}
+        # o previsto vale mais que o catálogo; duas linhas da mesma ordem somam
+        self.assertEqual({order: (row["cents"], row["code"]) for order, row in found.items()}, {"900001": (5050, ""), "900002": (None, "blank"), "900004": (None, "missing"), "900005": (None, "other"), "900007": (None, "missing")})
+        self.assertEqual((found["900001"]["lines"], found["900004"]["catalog_cents"], found["900005"]["catalog_cents"]), ([2, 3], 20100, None))
+        self.assertEqual([(row["line"], row["code"], row["cents"]) for row in data["sheet"]], [(6, "notdone", 2000), (7, "noorder", 901)])
+        self.assertEqual([(row["order"], row["cents"], row["sheet"]) for row in data["closed"]], [("900003", 6500, True)])
+        amounts = {(row["team"], row["stage"]): row["cents"] for row in data["entries"]}
+        self.assertEqual(amounts, {(team, "ready"): 5050 + 2000 + 451, (other, "ready"): 450, (team, "closed"): 7000, (team, "review"): 3 * 20100})
+        self.assertEqual(data["goals"][team]["period"], round(310000 / monthrange(date.fromisoformat(day).year, date.fromisoformat(day).month)[1]))
         close = lambda user, *items: self.call("/finance/close", user, {"items": [{"kind": "program", **item} for item in items]})
-        one = {"id": ids["9001"], "cents": 10050}
-        # serviços somados à ordem entram no total e só mudam enquanto ela está aberta
-        add = {"kind": "program", "id": ids["9001"], "service_id": self.app.service_price_key("Serviço M"), "quantity": "2.5", "cents": 25125}
+        one = {"id": ids["900001"], "cents": 5050}
+        self.assertEqual(close("usuario", {**one, "cents": 20100})[0], 409)
+        # sem previsto só fecha com valor informado; um item inválido não grava nenhum
+        self.assertEqual(close("usuario", one, {"id": ids["900004"], "cents": 20100})[0], 409)
+        self.assertEqual(close("usuario", one, {"id": ids["900003"], "cents": 7000})[0], 409)
+        self.assertEqual(len(self.call(query, "usuario")[1]["closed"]), 1)
+        add = {"kind": "program", "id": ids["900004"], "service_id": self.app.service_price_key("Serviço M"), "quantity": "2.5", "cents": 25125}
         self.assertEqual(self.call("/finance/services", "admin-b", {**add, "cents": 1})[0], 409)
         self.assertEqual(self.call("/finance/services", "admin-b", {**add, "quantity": "0"})[0], 400)
         self.assertEqual(self.call("/finance/services", "admin-b", {**add, "service_id": "NADA"})[0], 400)
-        self.assertEqual(self.call("/finance/services", "admin-b", {**add, "id": ids["9006"]})[0], 409)
-        for _ in range(2):
-            self.assertEqual(self.call("/finance/services", "usuario", add)[0], 200)
-        row = next(row for row in self.call(query, "usuario")[1]["open"] if row["order"] == "9001")
-        self.assertEqual((row["cents"], len(row["added"])), (10050 + 2 * 25125, 2))
+        self.assertEqual(self.call("/finance/services", "admin-b", {**add, "id": ids["900006"]})[0], 409)
+        for _ in range(2): self.assertEqual(self.call("/finance/services", "usuario", add)[0], 200)
+        extra = next(row for row in self.call(query, "usuario")[1]["open"] if row["order"] == "900004")["added"]
+        self.assertEqual(self.call("/finance/services/remove", "usuario", {"id": extra[0]["id"]})[0], 200)
+        self.assertEqual(self.call("/finance/services/remove", "usuario", {"id": extra[0]["id"]})[0], 409)
+        self.assertEqual(close("usuario", one, {"id": ids["900004"], "manual": True, "cents": 3000 + 25125})[0], 200)
         self.assertEqual(close("usuario", one)[0], 409)
-        self.assertEqual(self.call("/finance/services/remove", "usuario", {"id": row["added"][0]["id"]})[0], 200)
-        self.assertEqual(self.call("/finance/services/remove", "usuario", {"id": row["added"][0]["id"]})[0], 409)
-        self.assertEqual(self.call("/finance/services", "usuario", {**add, "id": ids["9004"]})[0], 200)
-        one["cents"] += 25125
-        self.assertEqual(close("usuario", {**one, "cents": 1})[0], 409)
-        # um item inválido não deixa nenhum gravado
-        self.assertEqual(close("usuario", one, {"id": ids["9002"], "cents": 10050})[0], 409)
-        self.assertEqual(self.call(query, "usuario")[1]["closed"], [])
-        self.assertEqual(close("usuario", one, {"id": ids["9002"], "quantity": "4", "cents": 40200}, {"id": ids["9003"], "quantity": "12.5", "cents": 125625}, {"id": ids["9004"], "manual": True, "cents": 5000 + 25125})[0], 200)
-        self.assertEqual(close("usuario", one)[0], 409)
-        self.assertEqual(close("usuario", {"id": ids["9005"], "skip": True, "cents": 0})[0], 400)
-        self.assertEqual(close("usuario", {"id": ids["9005"], "skip": True, "cents": 0, "note": "Já paga em novembro"})[0], 200)
-        self.assertEqual(close("usuario", {"id": ids["9006"], "cents": 10050})[0], 409)
-        # mudança de preço não altera o que foi fechado
-        with closing(self.app.connect()) as db, db:
-            db.execute("UPDATE service_price_catalog SET amount='999.00'")
-            db.execute("UPDATE program_services SET status='Reprogramar' WHERE id=?", (ids["9002"],))
+        self.assertEqual(close("usuario", {"id": ids["900005"], "skip": True, "cents": 0})[0], 400)
+        self.assertEqual(close("usuario", {"id": ids["900005"], "skip": True, "cents": 0, "note": "Já paga antes"})[0], 200)
+        self.assertEqual(close("usuario", {"id": ids["900006"], "cents": 2000})[0], 409)
+        # mudar a planilha depois não altera o que foi fechado
+        rows[1][9] = 999
+        with closing(self.app.connect()) as db, db: db.execute("UPDATE program_services SET status='Reprogramar' WHERE id=?", (ids["900004"],))
         data = self.call(query, "usuario")[1]
         shut = {row["order"]: row for row in data["closed"]}
-        self.assertEqual((data["open"], sum(row["cents"] for row in data["closed"])), ([], 10050 + 40200 + 125625 + 5000 + 2 * 25125))
-        self.assertEqual(([line["cents"] for line in shut["9001"]["added"]], shut["9002"]["added"]), ([25125], []))
-        self.assertEqual(self.call("/finance/services", "usuario", add)[0], 409)
-        self.assertEqual(self.call("/finance/services/remove", "usuario", {"id": shut["9001"]["added"][0]["id"]})[0], 409)
-        self.assertEqual((shut["9001"]["changed"], shut["9002"]["changed"], shut["9005"]["charged"]), (False, True, False))
-        reopen = {"id": shut["9001"]["id"], "reason": "Valor errado"}
+        self.assertEqual(({row["order"] for row in data["open"]}, shut["900001"]["cents"], shut["900004"]["cents"]), ({"900002", "900007"}, 5050, 28125))
+        self.assertEqual((shut["900001"]["changed"], shut["900004"]["changed"], shut["900005"]["charged"]), (False, True, False))
+        self.assertEqual(self.call("/finance/services/remove", "usuario", {"id": extra[1]["id"]})[0], 409)
+        reopen = {"id": shut["900001"]["id"], "reason": "Valor errado"}
         self.assertEqual(self.call("/finance/reopen", "usuario", reopen)[0], 403)
         self.assertEqual(self.call("/finance/reopen", "admin-a", {**reopen, "reason": " "})[0], 400)
         self.assertEqual(self.call("/finance/reopen", "admin-a", reopen)[0], 200)
         self.assertEqual(self.call("/finance/reopen", "admin-a", reopen)[0], 409)
-        self.assertEqual([row["cents"] for row in self.call(query, "usuario")[1]["open"]], [99900 + 25125])
+        self.assertEqual({row["order"]: row["cents"] for row in self.call(query, "usuario")[1]["open"]}["900001"], 99900 + 1050)
         self.assertEqual(self.call("/finance/closing?start=2026-01-01&end=2026-12-31", "admin-a")[0], 400)
+        # planilha fora do ar: avisa e não fecha pelo catálogo
+        with patch.object(self.app, "measurement_values", side_effect=ValueError("fora")):
+            self.assertEqual((self.call(query, "admin-a")[0], close("admin-a", one)[0]), (502, 502))
+
+    def test_production_reads_current_month_and_flags_wrong_dates(self):
+        today = date.today(); first = today.replace(day=1); serial = (today - date(1899, 12, 30)).days
+        goals = [["EQUPE"], ["RS-OSO-P001M", 0, 1, 2] + [""] * 6 + [3100, "RS-OSO-P001M"]]
+        entries = [["EQUIPE", "DATA", "VALOR"], ["RS-OSO-P001M", serial, 100.5], ["RS-OSO-P001M", serial + 0.3333, 50], ["RS-OSO-P001M", serial + 400, 7], ["RS-OSO-P001M", -618483, 9], ["", serial, 1]]
+        sheet = [["", "Data de Execução", "", "", "", "Equipe", "", "", "", "Valor PREVISTO", "", "Valor Fechado"]]
+        self.call(f"/admin/users/{self.user_ids['usuario']}/role", "admin-a", {"role": "planner", "team_codes": ["RS-OSO-P001M"]})
+        with patch.object(self.app, "measurement_values", side_effect=lambda section: (sheet,) if section == "previsto" else (goals, entries)):
+            self.assertEqual(self.call("/measurement/production", "usuario")[0], 403)
+            status, data = self.call("/measurement/production", "admin-a")
+        self.assertEqual((status, data["start"], data["end"], data["last_date"]), (200, first.isoformat(), today.isoformat(), today.isoformat()))
+        row = data["teams"][0]
+        self.assertEqual((row["produced_cents"], row["entries"], row["last_date"], row["waiting"], row["waiting_cents"]), (15050, 2, today.isoformat(), 0, 0))
+        self.assertEqual([(item["line"], item["cents"]) for item in data["wrong_dates"]], [(4, 700), (5, 900)])
+        self.assertEqual(data["months"], [{"month": today.isoformat()[:7], "teams": {"RS-OSO-P001M": 15050}}])
 
     def test_chat_channels_and_commands(self):
         team = "RS-OSO-P001M"; today = date.today().isoformat()
@@ -839,7 +859,9 @@ class GoogleImportTest(unittest.TestCase):
         self.assertEqual(self.call("/services/return-bulk", "usuario", bulk)[0], 400)
         self.assertEqual(save("8132", monday + timedelta(days=1), status="Executado")[0], 409)
         self.assertEqual(back("usuario", "8100", "Executado")[0], 200)
-        self.assertEqual(self.call("/finance/close", "admin-a", {"items": [{"kind": "program", "id": ids["8100"], "cents": 5000, "manual": True}]})[0], 200)
+        sheet = [["", "Data de Execução", "", "", "", "Equipe", "", "", "", "Valor PREVISTO", "", "Valor Fechado"]]
+        with patch.object(self.app, "measurement_values", return_value=(sheet,)):
+            self.assertEqual(self.call("/finance/close", "admin-a", {"items": [{"kind": "program", "id": ids["8100"], "cents": 5000, "manual": True}]})[0], 200)
         self.assertIn("Financeiro", back("usuario", "8100", "Não executado", "Chuva")[1]["error"])
         self.assertEqual(back("admin-a", "8100", "Não executado", "Chuva")[0], 200)
 

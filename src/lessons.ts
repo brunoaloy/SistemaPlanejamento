@@ -62,13 +62,13 @@ export const lessons:Record<GuideRole,Lesson[]>={
  ],
  finance:[
   {title:'O fechamento',steps:[
-   {section:'Fechamento',target:'.finance-filters',title:'Escolha o período',text:'Comece pelas datas e, se quiser, por uma equipe. Só aparecem serviços já executados.'},
-   {section:'Fechamento',target:'.finance .my-day-numbers',title:'Três situações',text:'Prontas para fechar já têm valor. Conferir são as que precisam da sua decisão. Fechadas guarda o que já foi concluído.'},
-   {section:'Fechamento',target:'.finance-list',title:'A lista de ordens',text:'Confira serviço, quantidade e valor. Marque as ordens certas e clique em Fechar.'},
+   {section:'Fechamento',target:'.finance-filters',title:'Escolha o período',text:'Comece pelas datas e, se quiser, por uma equipe. O valor é o previsto da planilha de medição.'},
+   {section:'Fechamento',target:'.finance .my-day-numbers',title:'Quatro situações',text:'Prontas para fechar já têm previsto. Executadas sem previsto faltam na planilha. Só na planilha são lançamentos sem execução no sistema. Fechadas já foram concluídas.'},
+   {section:'Fechamento',target:'.finance-list',title:'A lista de ordens',text:'Confira serviço e valor. Marque as ordens certas e clique em Fechar.'},
    {title:'Fechar é para valer',text:'Depois de fechada, só um administrador reabre a ordem. Na dúvida, deixe para depois ou pergunte antes.'}]},
   {title:'As que precisam de você',steps:[
-   {section:'Fechamento',target:'.finance .my-day-numbers',title:'Conferir uma a uma',text:'Aqui caem as ordens sem preço, por metro ou com algo estranho, como a mesma ordem executada duas vezes. O sistema diz o motivo.'},
-   {title:'Faltou um serviço?',text:'Use Adicionar serviço quando a equipe fez algo a mais na mesma ordem. Se a quantidade está errada, corrija antes de fechar e deixe uma observação.'},
+   {section:'Fechamento',target:'.finance .my-day-numbers',title:'O que falta lançar',text:'Clique em Executadas sem previsto para ver o que ainda não está na planilha e exportar a lista. O sistema diz o motivo de cada uma.'},
+   {title:'Faltou um serviço?',text:'Use Adicionar serviço quando a equipe fez algo a mais na mesma ordem. Se o previsto está errado, corrija na planilha de medição antes de fechar.'},
    {section:'Valores',target:'.service-values',title:'Consulte o preço',text:'Procure o serviço pelo nome para ver o valor do catálogo e calcular pela quantidade.'}]},
   {title:'Relatórios',steps:[dailyReport,reasons,{section:'Visão Geral',title:'Visão Geral',text:'Resume a semana: produzido, meta e as equipes abaixo dela. Bom para acompanhar sem abrir ordem por ordem.'}]},
   {title:'Orçamento e produção',steps:[

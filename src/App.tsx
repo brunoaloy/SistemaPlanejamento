@@ -1795,7 +1795,7 @@ setProgramConflict(false);setModalDirty(false);setEditing(p);setOs(p.execution_o
  {section==='Agenda de emergências'&&<EmergencyCalendar/>}
  {section==='Fechamento'&&profileSectionAllowed(currentUser,section)&&<FinanceClosing admin={currentUser.role==='admin'} allowExport={!currentUser.profile||!!currentUser.can_export} onNotice={setNotice}/>}
  {section==='Valores'&&<ServiceValues/>}
- {section==='Produção'&&<ProductionSheet/>}
+ {section==='Produção'&&<ProductionSheet calendarTeams={teams.map(team=>team.code)}/>}
  {section==='Orçamento'&&<ServiceBudget allowExport={!currentUser.profile||!!currentUser.can_export} teamCodes={teams.map(team=>team.code)}/>}
  {section==='Calendário'?<><div className="cal-head">
   <div className="cal-nav"><button type="button" aria-label="Período anterior" onClick={()=>moveCalendarPeriod(-1)}><ChevronLeft/></button><button type="button" aria-label="Próximo período" onClick={()=>moveCalendarPeriod(1)}><ChevronRight/></button>

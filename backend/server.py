@@ -1795,6 +1795,7 @@ def emergency_calendar(start,end):
 def measurement_values(section):
  ranges={
   'production':("'PRODUÇÃO'!A:N","'BASE.PRODUCAO'!A:C"),
+  'previsto':("'RECOLHA'!A:P",),
   'budget':("'CAD.OPEX'!A:D","'CAD.CAPEX'!A:D","'CAD.OBRAS'!A:D"),
  }[section]
  with _measurement_lock:
@@ -1829,15 +1830,26 @@ def measurement_decimal(value):
  if not re.fullmatch(r'-?\d+(?:\.\d{3})*(?:,\d+)?',text): return None
  return Decimal(text.replace('.','').replace(',','.'))
 
+def measurement_day(value):
+ # A planilha às vezes traz a hora junto com a data (46246,33): vale só o dia.
+ return program_sheet_date(int(value) if type(value) is float else value)
+
+def measurement_day_ok(day):
+ today=datetime.date.today()
+ return bool(day) and (today-datetime.timedelta(days=366)).isoformat()<=day<=today.isoformat()
+
+def measurement_read_at(section):
+ cached=_measurement_cache.get(section)
+ age=max(0,90-(cached[0]-time.monotonic())) if cached else 0
+ return (datetime.datetime.now()-datetime.timedelta(seconds=age)).isoformat(timespec='seconds')
+
 def measurement_production(period=None):
  goals,entries=measurement_values('production')
  if not goals or not entries or service_price_key(goals[0][0]) not in ('EQUPE','EQUIPE') or entries[0][:3]!=['EQUIPE','DATA','VALOR']:
   raise ValueError('Estrutura da aba de produção mudou.')
  if period is None:
-  first=program_sheet_date(goals[1][2])
-  last=program_sheet_date(goals[1][3])
-  if not first or not last: raise ValueError('Período da produção indisponível.')
-  period=(datetime.date.fromisoformat(first),datetime.date.fromisoformat(last))
+  # As datas digitadas na aba PRODUÇÃO ficam paradas; o padrão é o mês atual até hoje.
+  period=(datetime.date.today().replace(day=1),datetime.date.today())
  start,end=period
  first,last=start.isoformat(),end.isoformat()
  monthly_targets={}
@@ -1848,12 +1860,19 @@ def measurement_production(period=None):
   if target is not None: monthly_targets.setdefault(str(row[11]).strip(),target)
  totals={}
  counts={}
- for row in entries[1:]:
+ months={}; last_days={}; wrong=[]
+ for line,row in enumerate(entries[1:],2):
   if len(row)<3 or not str(row[0]).strip(): continue
-  day=program_sheet_date(row[1])
+  day=measurement_day(row[1])
   value=measurement_decimal(row[2])
-  if day and first<=day<=last and value is not None:
-   team=str(row[0]).strip()
+  if value is None: continue
+  name=str(row[0]).strip()
+  if not measurement_day_ok(day): wrong.append({'line':line,'team':name,'date':day or str(row[1]),'cents':service_price_cents(value)})
+  else:
+   months.setdefault(day[:7],{}); months[day[:7]][name]=months[day[:7]].get(name,Decimal(0))+value
+   last_days[name]=max(last_days.get(name,''),day)
+  if day and first<=day<=last:
+   team=name
    totals[team]=totals.get(team,Decimal(0))+value
    counts[team]=counts.get(team,0)+1
  days=(end-start).days+1
@@ -1863,12 +1882,13 @@ def measurement_production(period=None):
   goal=monthly_targets.get(team)
   period_goal=goal*days/denominator if goal is not None else None
   produced=totals.get(team,Decimal(0))
-  result.append({'team':team,'entries':counts.get(team,0),'produced_cents':service_price_cents(produced),
+  result.append({'team':team,'last_date':last_days.get(team,''),'entries':counts.get(team,0),'produced_cents':service_price_cents(produced),
    'monthly_goal_cents':service_price_cents(goal) if goal is not None else None,
    'period_goal_cents':service_price_cents(period_goal) if period_goal is not None else None,
    'monthly_ratio':float(produced/goal) if goal else None,
    'period_ratio':float(produced/period_goal) if period_goal else None})
- return {'start':first,'end':last,'teams':result,'source_url':
+ return {'start':first,'end':last,'teams':result,'wrong_dates':wrong,'last_date':max(last_days.values(),default=''),'read_at':measurement_read_at('production'),
+  'months':[{'month':month,'teams':{team:service_price_cents(value) for team,value in months[month].items()}} for month in sorted(months)[-6:]],'source_url':
   f'https://docs.google.com/spreadsheets/d/{MEASUREMENT_SPREADSHEET_ID}/edit?gid={MEASUREMENT_PRODUCTION_GID}'}
 
 def measurement_budget_items():
@@ -2466,58 +2486,127 @@ def ensure_finance(c):
  c.execute("CREATE INDEX IF NOT EXISTS idx_finance_services ON finance_services(kind,source_id) WHERE removed_at=''")
 
 FINANCE_EXTRA_DATE="COALESCE(NULLIF(TRIM(e.completion_date),''),e.scheduled_date)"
-def finance_open(c,start='',end='',program_ids=None,extra_ids=None):
- """Ordens executadas ainda sem fechamento, com o valor calculado e os motivos para conferir."""
- chosen=program_ids is not None
- programs=c.execute("SELECT p.id,TRIM(p.execution_order) AS execution_order,p.team_code,p.scheduled_date AS day,'program' AS kind FROM program_services p WHERE TRIM(p.status)='Executado' AND "
-  +('p.id IN (SELECT value FROM json_each(?))' if chosen else 'p.scheduled_date BETWEEN ? AND ?')
-  +" AND NOT EXISTS(SELECT 1 FROM finance_closings f WHERE f.kind='program' AND f.source_id=p.id AND f.reopened_at='') ORDER BY day,p.team_code,p.id",
-  (json.dumps(program_ids),) if chosen else (start,end)).fetchall()
- extras=c.execute(f"SELECT e.id,TRIM(e.execution_order) AS execution_order,e.team_code,{FINANCE_EXTRA_DATE} AS day,'extra' AS kind,e.anomaly_description,e.defect_qty FROM extra_demands e WHERE TRIM(e.status)='Executado' AND "
-  +('e.id IN (SELECT value FROM json_each(?))' if chosen else FINANCE_EXTRA_DATE+' BETWEEN ? AND ?')
-  +" AND NOT EXISTS(SELECT 1 FROM finance_closings f WHERE f.kind='extra' AND f.source_id=e.id AND f.reopened_at='') ORDER BY day,e.team_code,e.id",
-  (json.dumps(extra_ids or []),) if chosen else (start,end)).fetchall()
- prices=service_prices(c); sources=latest_service_payloads(c,(row['execution_order'] for row in programs))
- orders=json.dumps(sorted({row['execution_order'] for row in (*programs,*extras) if any(char.isdigit() for char in row['execution_order'])}))
- repeated={}
- for row in c.execute(f'''SELECT 'program' AS kind,p.id,TRIM(p.execution_order) AS execution_order,p.team_code,p.scheduled_date AS day FROM program_services p WHERE TRIM(p.status)='Executado' AND TRIM(p.execution_order) IN (SELECT value FROM json_each(?))
-  UNION ALL SELECT 'extra',e.id,TRIM(e.execution_order),e.team_code,{FINANCE_EXTRA_DATE} FROM extra_demands e WHERE TRIM(e.status)='Executado' AND TRIM(e.execution_order) IN (SELECT value FROM json_each(?))''',(orders,orders)):
-  repeated.setdefault(row['execution_order'],[]).append(row)
- closed={(row['kind'],row['source_id']) for row in c.execute("SELECT kind,source_id FROM finance_closings WHERE reopened_at=''")}
+FINANCE_EXECUTED=f"""(SELECT 'program' AS kind,p.id,TRIM(p.execution_order) AS execution_order,p.team_code,p.scheduled_date AS day,'' AS description,'' AS amount FROM program_services p WHERE TRIM(p.status)='Executado'
+ UNION ALL SELECT 'extra',e.id,TRIM(e.execution_order),e.team_code,{FINANCE_EXTRA_DATE},e.anomaly_description,e.defect_qty FROM extra_demands e WHERE TRIM(e.status)='Executado') r"""
+FINANCE_SHEET_DAYS=45
+def br_day(day): return '/'.join(reversed((day or '').split('-'))) or 'sem data'
+
+def finance_sheet_lines():
+ """Linhas da aba RECOLHA, com o previsto e o fechado que o Financeiro lança. Ler antes de abrir o banco."""
+ rows=measurement_values('previsto')[0]
+ names=[service_price_key(value) for value in (rows[0] if rows else [])]
+ if [names[index] for index in (1,5,9,11) if index<len(names)]!=['DATA DE EXECUCAO','EQUIPE','VALOR PREVISTO','VALOR FECHADO']:
+  raise ValueError('Estrutura da aba RECOLHA mudou.')
+ lines=[]
+ for number,row in enumerate(rows[1:],2):
+  row=[*row,*['']*16][:16]; day=measurement_day(row[1]) if row[1] else ''
+  teams=[code.strip().upper() for code in str(row[5]).split(',') if code.strip()]
+  if not teams or not measurement_day_ok(day): continue
+  planned,done=(None if value is None else service_price_cents(value) for value in (measurement_decimal(row[9]),measurement_decimal(row[11])))
+  lines.append({'line':number,'type':str(row[0]).strip(),'date':day,'order':str(row[2]).strip(),'orders':re.findall(r'\d{6,}',str(row[2])),'occurrence':str(row[4]).strip(),
+   'teams':teams,'team':', '.join(teams),'service':str(row[6]).strip() or str(row[14]).strip(),'cents':planned,'closed_cents':done})
+ return lines
+
+def finance_match(c,lines):
+ """Liga cada linha da planilha à execução mais próxima da mesma ordem, com até 45 dias de diferença."""
+ executed={}
+ for row in c.execute(f'SELECT * FROM {FINANCE_EXECUTED} WHERE execution_order IN (SELECT value FROM json_each(?))',(json.dumps(sorted({order for line in lines for order in line['orders']})),)):
+  executed.setdefault(row['execution_order'],[]).append(row)
+ owned={}
+ for line in lines:
+  options=[]
+  for row in (row for order in line['orders'] for row in executed.get(order,[])):
+   if not plausible_schedule_date(row['day']): continue
+   gap=abs((datetime.date.fromisoformat(row['day'])-datetime.date.fromisoformat(line['date'])).days)
+   if gap<=FINANCE_SHEET_DAYS: options.append((gap,row['kind']=='extra',row['id'],row['kind']))
+  line['owner']=(min(options)[3],min(options)[2]) if options else None
+  if options: owned.setdefault(line['owner'],[]).append(line)
+ return owned
+
+def finance_sheet_closed(found):
+ priced=[line for line in found if line['cents'] is not None]
+ return bool(priced) and all(line['closed_cents'] is not None for line in priced)
+
+def finance_open(c,lines,start='',end='',keys=None,owned=None):
+ """Ordens executadas sem fechamento. O valor é o previsto da planilha; sem ele, a ordem espera o lançamento."""
+ if owned is None: owned=finance_match(c,lines)
+ # Quem já foi lançado entra no dia da planilha; quem não foi, no dia da execução.
+ dated={key:max(line['date'] for line in found) for key,found in owned.items()}
+ rows=[row for row in c.execute(f"SELECT * FROM {FINANCE_EXECUTED} WHERE NOT EXISTS(SELECT 1 FROM finance_closings f WHERE f.kind=r.kind AND f.source_id=r.id AND f.reopened_at='')")
+  if ((row['kind'],row['id']) in keys if keys is not None else start<=dated.get((row['kind'],row['id']),row['day'] or '')<=end)]
+ prices=service_prices(c); sources=latest_service_payloads(c,(row['execution_order'] for row in rows if row['kind']=='program'))
  added={}
  for item in c.execute("SELECT id,kind,source_id,service,quantity,unit_cents,total_cents FROM finance_services WHERE removed_at='' ORDER BY id"):
   added.setdefault((item['kind'],item['source_id']),[]).append({'id':item['id'],'service':item['service'],'quantity':item['quantity'],'unit_cents':item['unit_cents'],'cents':item['total_cents']})
+ by_order={}
+ for line in lines:
+  for order in line['orders']: by_order.setdefault(order,[]).append(line)
  result=[]
- for row in (*programs,*extras):
-  services=added.get((row['kind'],row['id']),[])
-  extra=row['kind']=='extra'; source={} if extra else sources.get(row['execution_order'],{})
-  service=str((row['anomaly_description'] if extra else source.get('DESCRIÇÃO DA AÇÃO P/ DEF')) or '').strip()
-  amount=str((row['defect_qty'] if extra else source.get('qtd_def')) or '').strip()
-  price=price_for(prices,service); unit=service_price_cents(price['amount']) if price else None
-  by_meter=bool(price) and price['program_cents'] is None
-  quantity=str(int(amount)) if re.fullmatch(r'\d{1,6}',amount) and int(amount)>0 else '1'
-  reasons=[]; codes=[code for code,active in (('extra',extra),('price',not price),('meter',by_meter),('quantity',bool(price) and not by_meter and quantity!='1')) if active]
-  if extra: reasons.append('Demanda extra: confirme o serviço e o valor.')
-  if not price: reasons.append('Serviço sem preço no catálogo: informe o valor.')
-  elif by_meter: reasons.append('Cobrada por metro: informe a metragem.')
-  elif quantity!='1': reasons.append(f'A base indica quantidade {quantity}: confirme quantos serão cobrados.')
-  for other in repeated.get(row['execution_order'],[]):
-   if (other['kind'],other['id'])==(row['kind'],row['id']): continue
-   day='/'.join(reversed((other['day'] or '').split('-'))) or 'sem data'
-   if 'repeated' not in codes: codes.append('repeated')
-   reasons.append(f"Também consta como executada em {day} ({other['team_code'] or 'sem equipe'})"+(', já fechada.' if (other['kind'],other['id']) in closed else '.'))
-  result.append({'key':f"{row['kind']}-{row['id']}",'kind':row['kind'],'id':row['id'],'order':row['execution_order'] or 'Sem ordem','team':row['team_code'] or '','date':row['day'] or '','service':service,
-   'unit':price['unit'] if price else '','unit_cents':unit,'by_meter':by_meter,'quantity':'' if by_meter else quantity,
-   'cents':unit+sum(item['cents'] for item in services) if price and not reasons else None,'reasons':reasons,'codes':codes,'added':services})
+ for row in sorted(rows,key=lambda row:(dated.get((row['kind'],row['id']),row['day'] or ''),row['team_code'] or '',row['kind'],row['id'])):
+  key=(row['kind'],row['id']); found=owned.get(key,[]); services=added.get(key,[])
+  if finance_sheet_closed(found): continue
+  priced=[line for line in found if line['cents'] is not None]
+  source=sources.get(row['execution_order'],{}) if row['kind']=='program' else {}
+  service=str(row['description'] or source.get('DESCRIÇÃO DA AÇÃO P/ DEF') or '').strip()
+  amount=str(row['amount'] or source.get('qtd_def') or '').strip()
+  price=price_for(prices,service)
+  catalog=price['program_cents']*(int(amount) if re.fullmatch(r'\d{1,6}',amount) and int(amount)>0 else 1) if price and price['program_cents'] is not None else None
+  code=reason=''
+  if not priced:
+   others=[line for line in by_order.get(row['execution_order'],[]) if line not in found]
+   if found: code,reason='blank',f"Está na linha {found[0]['line']} da planilha, mas sem valor previsto."
+   elif others: code,reason='other',f"O previsto desta ordem foi lançado em {br_day(others[-1]['date'])} ({others[-1]['team']})."
+   else: code,reason='missing','Ainda não foi lançada na planilha.'
+  result.append({'key':f"{row['kind']}-{row['id']}",'kind':row['kind'],'id':row['id'],'order':row['execution_order'] or 'Sem ordem','team':found[0]['team'] if found else row['team_code'] or '','date':dated.get(key,row['day'] or ''),
+   'service':service,'charged':' + '.join(dict.fromkeys(line['service'] for line in priced if line['service'])),'lines':[line['line'] for line in found],
+   'catalog_cents':None if code=='other' else catalog,'cents':sum(line['cents'] for line in priced)+sum(item['cents'] for item in services) if priced else None,'code':code,'reasons':[reason] if reason else [],'added':services})
  return result
 
-def finance_closing(c,start,end):
+def finance_sheet_only(c,lines):
+ """Linhas da planilha sem execução correspondente no sistema, com a situação de cada ordem."""
+ latest={row['o']:row for row in c.execute("SELECT TRIM(execution_order) AS o,status,scheduled_date,team_code FROM program_services WHERE TRIM(execution_order) IN (SELECT value FROM json_each(?)) ORDER BY scheduled_date,id",
+  (json.dumps(sorted({order for line in lines for order in line['orders']})),))}
+ result=[]
+ for line in sorted(lines,key=lambda line:(line['date'],line['line'])):
+  row=next((latest[order] for order in line['orders'] if order in latest),None)
+  if row: code,text='notdone',f"No sistema: {row['status'] or 'Sem retorno'}, {br_day(row['scheduled_date'])} ({row['team_code'] or 'sem equipe'})"
+  elif line['orders']: code,text='notfound','Ordem que não foi programada no sistema.'
+  else: code,text='noorder','Lançamento sem número de ordem.'
+  result.append({**{key:line[key] for key in ('line','type','date','order','occurrence','team','service','cents','closed_cents')},'code':code,'status':text})
+ return result
+
+def finance_closing(c,lines,start,end,goals=None):
  ensure_finance(c)
- closed=[{'id':row['id'],'kind':row['kind'],'order':row['execution_order'],'team':row['team_code'],'date':row['service_date'],'service':row['service'],'quantity':row['quantity'],
-  'unit_cents':row['unit_cents'],'cents':row['total_cents'],'charged':bool(row['charged']),'note':row['note'],'closed_by':row['closed_by'],'closed_at':row['closed_at'],'changed':row['current']!='Executado','added':json.loads(row['services'])}
+ owned=finance_match(c,lines); items=finance_open(c,lines,start,end,owned=owned)
+ closed=[{'id':row['id'],'kind':row['kind'],'order':row['execution_order'],'team':row['team_code'],'date':row['service_date'],'service':row['service'],
+  'cents':row['total_cents'],'charged':bool(row['charged']),'note':row['note'],'closed_by':row['closed_by'],'closed_at':row['closed_at'],'changed':row['current']!='Executado','added':json.loads(row['services']),'sheet':False}
   for row in c.execute('''SELECT f.*,TRIM(COALESCE(CASE f.kind WHEN 'program' THEN (SELECT status FROM program_services WHERE id=f.source_id) ELSE (SELECT status FROM extra_demands WHERE id=f.source_id) END,'')) AS current
    FROM finance_closings f WHERE f.reopened_at='' AND f.service_date BETWEEN ? AND ? ORDER BY f.closed_at DESC,f.id DESC''',(start,end))]
- return {'start':start,'end':end,'open':finance_open(c,start,end),'closed':closed,'daily_goals':TEAM_DAILY_GOALS}
+ here={(row['kind'],row['source_id']) for row in c.execute("SELECT kind,source_id FROM finance_closings WHERE reopened_at=''")}
+ inside=[line for line in lines if start<=line['date']<=end]; only=[]; entries={}
+ def add(teams,day,stage,cents):
+  # Lançamento de várias equipes é dividido por igual, como faz a planilha.
+  for index,team in enumerate(teams):
+   key=(day,team,stage); entries[key]=entries.get(key,0)+cents//len(teams)+(index<cents%len(teams))
+ for line in inside:
+  done=line['owner'] in here or (finance_sheet_closed(owned[line['owner']]) if line['owner'] else line['closed_cents'] is not None)
+  add(line['teams'],line['date'],'closed' if done else 'ready',line['cents'] or 0)
+  if line['owner'] in here: continue
+  if done: closed.append({'id':-line['line'],'kind':'sheet','order':line['order'] or 'Sem ordem','team':line['team'],'date':line['date'],'service':line['service'],'cents':line['closed_cents'] or 0,
+   'charged':True,'note':'','closed_by':'Planilha','closed_at':'','changed':False,'added':[],'sheet':True})
+  elif not line['owner']: only.append(line)
+ seen=set()
+ for item in items:
+  # A mesma ordem executada duas vezes sem lançamento conta uma vez só na estimativa.
+  if item['cents'] is None and item['catalog_cents'] and item['order'] not in seen: seen.add(item['order']); add([item['team']],item['date'],'review',item['catalog_cents'])
+ return {'start':start,'end':end,'open':items,'closed':closed,'sheet':finance_sheet_only(c,only),'entries':[{'date':day,'team':team,'stage':stage,'cents':cents} for (day,team,stage),cents in entries.items() if cents],
+  'goals':goals or {},'last_date':max((line['date'] for line in lines),default=''),'read_at':measurement_read_at('previsto')}
+
+def finance_goals(start,end):
+ """Meta de cada equipe na planilha: a do período, proporcional até hoje, e a de um dia."""
+ last=min(end,datetime.date.today())
+ if last<start: return {}
+ return {row['team']:{'period':row['period_goal_cents'],'day':round(row['monthly_goal_cents']/monthrange(start.year,start.month)[1])} for row in measurement_production((start,last))['teams'] if row['monthly_goal_cents']}
 
 def finance_quantity(value,by_meter):
  text=str(value)
@@ -2525,10 +2614,10 @@ def finance_quantity(value,by_meter):
  return text
 def finance_total(unit,quantity): return int((Decimal(unit)*Decimal(quantity)).quantize(Decimal(1),rounding=ROUND_HALF_UP))
 
-def finance_add_service(c,p,actor):
+def finance_add_service(c,p,actor,lines):
  kind,source_id=p.get('kind'),p.get('id')
  if kind not in ('program','extra') or type(source_id) is not int: raise InvalidRequest('Ordem inválida.')
- if not finance_open(c,program_ids=[source_id] if kind=='program' else [],extra_ids=[source_id] if kind=='extra' else []):
+ if not finance_open(c,lines,keys={(kind,source_id)}):
   raise FinanceConflict('Esta ordem já foi fechada ou não está mais como Executado.')
  price=c.execute('SELECT description,amount,unit FROM service_price_catalog WHERE description_key=?',(str(p.get('service_id') or ''),)).fetchone()
  if not price: raise InvalidRequest('Selecione um serviço do catálogo.')
@@ -2545,7 +2634,7 @@ def finance_remove_service(c,service_id,actor):
   (actor,datetime.datetime.now().isoformat(timespec='seconds'),service_id)).rowcount
  if not changed: raise FinanceConflict('Este serviço já foi removido ou a ordem já está fechada.')
 
-def finance_close(c,items,actor):
+def finance_close(c,items,actor,lines):
  """Grava os fechamentos; o valor é sempre recalculado aqui e precisa bater com o que a pessoa viu."""
  if not isinstance(items,list) or not 1<=len(items)<=3000: raise InvalidRequest('Selecione as ordens do fechamento.')
  wanted={}
@@ -2553,29 +2642,26 @@ def finance_close(c,items,actor):
   if not isinstance(item,dict) or item.get('kind') not in ('program','extra') or type(item.get('id')) is not int or type(item.get('cents')) is not int: raise InvalidRequest('Fechamento inválido.')
   wanted[(item['kind'],item['id'])]=item
  if len(wanted)!=len(items): raise InvalidRequest('A mesma ordem foi enviada duas vezes.')
- found={(row['kind'],row['id']):row for row in finance_open(c,program_ids=[key[1] for key in wanted if key[0]=='program'],extra_ids=[key[1] for key in wanted if key[0]=='extra'])}
+ found={(row['kind'],row['id']):row for row in finance_open(c,lines,keys=set(wanted))}
  now=datetime.datetime.now().isoformat(timespec='seconds')
  for key,item in wanted.items():
   row=found.get(key)
   if not row: raise FinanceConflict('Uma das ordens já foi fechada ou não está mais como Executado. A lista foi atualizada.')
-  note=str(item.get('note') or '').strip()[:300]; charged=True; unit=row['unit_cents']; quantity=''
+  note=str(item.get('note') or '').strip()[:300]; charged=True
   services=row['added']; extra=sum(service['cents'] for service in services)
   if item.get('skip') is True:
    if not note: raise InvalidRequest('Informe por que a ordem não será cobrada.')
-   charged=False; cents=0; unit=None; services=[]; extra=0
+   charged=False; cents=0; services=[]; extra=0
   elif item.get('manual') is True:
-   cents=item['cents']-extra; unit=None
+   cents=item['cents']-extra
    if not 0<cents<=10_000_000_00: raise InvalidRequest('Informe um valor maior que zero.')
-  elif 'quantity' in item:
-   if unit is None: raise InvalidRequest('Informe o valor desta ordem.')
-   quantity=finance_quantity(item['quantity'],row['by_meter']); cents=finance_total(unit,quantity)
   else:
-   if row['reasons']: raise FinanceConflict(f"A ordem {row['order']} precisa ser conferida antes de fechar.")
-   cents=unit; quantity='1'
+   if row['cents'] is None: raise FinanceConflict(f"A ordem {row['order']} ainda não tem previsto na planilha.")
+   cents=row['cents']-extra
   cents+=extra
   if cents!=item['cents']: raise FinanceConflict(f"O valor da ordem {row['order']} mudou. Confira de novo antes de fechar.")
   c.execute('INSERT INTO finance_closings(kind,source_id,execution_order,team_code,service_date,service,quantity,unit_cents,total_cents,charged,note,closed_by,closed_at,services) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
-   (*key,row['order'],row['team'],row['date'],row['service'],quantity,unit,cents,charged,note,actor,now,json.dumps(services,ensure_ascii=False)))
+   (*key,row['order'],row['team'],row['date'],row['charged'] or row['service'],'',None,cents,charged,note,actor,now,json.dumps(services,ensure_ascii=False)))
  return len(wanted)
 
 class FinanceConflict(Exception): pass
@@ -3358,6 +3444,12 @@ class Handler(BaseHTTPRequestHandler):
   """Demanda ainda sem equipe pode ser programada por quem cuida da equipe escolhida."""
   return self._teams_allowed(new) if not str(current or '').strip() else self._teams_allowed(current,new)
 
+ def _finance_lines(self):
+  try: return finance_sheet_lines()
+  except ValueError as error:
+   LOGGER.warning('Falha ao ler o previsto: %s',error)
+   send(self,502,{'error':'Não foi possível ler o previsto na planilha de medição. Tente de novo em instantes.'})
+
  def _require_finance(self):
   if self.user.get('role')=='admin' or self.user.get('profile')=='finance' and self.user['can_view_values']: return True
   send(self,403,{'error':'Acesso restrito ao financeiro.'}); return False
@@ -3416,7 +3508,11 @@ class Handler(BaseHTTPRequestHandler):
     start,end=(datetime.date.fromisoformat(q.get(name,[''])[0]) for name in ('start','end'))
     if not 0<=(end-start).days<=92: raise ValueError
    except ValueError: return send(self,400,{'error':'Informe um período de até 3 meses.'})
-   with database() as c: result=finance_closing(c,start.isoformat(),end.isoformat())
+   lines=self._finance_lines()
+   if lines is None: return
+   try: goals=finance_goals(start,end)
+   except ValueError: goals={}
+   with database() as c: result=finance_closing(c,lines,start.isoformat(),end.isoformat(),goals)
    return send(self,200,result)
   if path=='/api/account/tutorial':
    with database() as c: return send(self,200,tutorial_state(c,self.user['id'],self.session_token_hash))
@@ -3568,6 +3664,17 @@ class Handler(BaseHTTPRequestHandler):
      return send(self,400,{'error':'Selecione um período de produção válido.'})
    try:
     result=measurement_production(period) if path.endswith('/production') else {'items':measurement_budget_items()}
+    if path.endswith('/production'):
+     lines=finance_sheet_lines()
+     with database() as c:
+      ensure_finance(c); waiting=[item for item in finance_open(c,lines,result['start'],result['end']) if item['code'] in ('missing','blank')]
+     known={row['team'] for row in result['teams']}
+     # Equipe com serviço executado que ainda não existe na planilha também aparece.
+     result['teams']+=[{'team':team,'last_date':'','entries':0,'produced_cents':0,'monthly_goal_cents':None,'period_goal_cents':None,'monthly_ratio':None,'period_ratio':None}
+      for team in sorted({item['team'] for item in waiting}-known) if team]
+     for row in result['teams']:
+      row['waiting']=sum(item['team']==row['team'] for item in waiting)
+      row['waiting_cents']=sum(item['catalog_cents'] or 0 for item in waiting if item['team']==row['team'])
    except ValueError as error:
     LOGGER.warning('Falha ao ler dados de medição: %s',error)
     return send(self,502,{'error':'Não foi possível carregar os dados da planilha de medição. Tente novamente.'})
@@ -4112,19 +4219,23 @@ class Handler(BaseHTTPRequestHandler):
     LAST_SEEN.pop(self.user['id'],None); return send(self,200,{'ok':True})
    if path=='/api/finance/close':
     if not self._require_finance(): return
+    lines=self._finance_lines()
+    if lines is None: return
     try:
      with database() as c:
       ensure_finance(c); c.commit(); c.execute('BEGIN IMMEDIATE')
-      total=finance_close(c,p.get('items'),self.user['display_name'])
+      total=finance_close(c,p.get('items'),self.user['display_name'],lines)
     except FinanceConflict as error: return send(self,409,{'error':str(error)})
     return send(self,200,{'closed':total})
    if path in ('/api/finance/services','/api/finance/services/remove'):
     if not self._require_finance(): return
+    lines=[] if path.endswith('/remove') else self._finance_lines()
+    if lines is None: return
     try:
      with database() as c:
       ensure_finance(c); c.commit(); c.execute('BEGIN IMMEDIATE')
       if path.endswith('/remove'): finance_remove_service(c,p.get('id'),self.user['display_name'])
-      else: finance_add_service(c,p,self.user['display_name'])
+      else: finance_add_service(c,p,self.user['display_name'],lines)
     except FinanceConflict as error: return send(self,409,{'error':str(error)})
     return send(self,200,{'ok':True})
    if path=='/api/finance/reopen':
