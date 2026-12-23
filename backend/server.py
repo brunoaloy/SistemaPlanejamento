@@ -395,6 +395,7 @@ def init_db():
   CREATE TABLE IF NOT EXISTS security_events(id INTEGER PRIMARY KEY,event TEXT NOT NULL,ip TEXT NOT NULL,user_id INTEGER,created_at TEXT NOT NULL);
   CREATE INDEX IF NOT EXISTS idx_security_events_created ON security_events(created_at);
   CREATE TABLE IF NOT EXISTS permission_audit(id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL, account TEXT NOT NULL, actor TEXT NOT NULL, changed_at TEXT NOT NULL, before_json TEXT NOT NULL, after_json TEXT NOT NULL);
+  CREATE TABLE IF NOT EXISTS assistant_log(id INTEGER PRIMARY KEY AUTOINCREMENT,step TEXT NOT NULL,feedback_id INTEGER,text TEXT NOT NULL,commit_id TEXT NOT NULL DEFAULT '',created_at TEXT NOT NULL,note TEXT NOT NULL DEFAULT '',noted_at TEXT NOT NULL DEFAULT '');
   CREATE TABLE IF NOT EXISTS user_feedback(
    id INTEGER PRIMARY KEY, author TEXT NOT NULL, module TEXT NOT NULL,
    kind TEXT NOT NULL CHECK(kind IN ('problem','improvement')), title TEXT NOT NULL,
@@ -2022,6 +2023,12 @@ def planning_suggestions(c,user,date,teams,limit):
    for item in group['items']: item.pop('cents',None)
  return {'date':date,'limit':limit,'groups':groups,'candidates':len(candidates),'skipped':skipped,'incompatible':incompatible,'no_room':no_room}
 
+def assistant_state(c):
+ """Assistente de chamados: ligado ou não e o que registrou por ferramentas/assistente.py."""
+ return {'enabled':app_setting(c,'assistant_enabled','1')!='0','changed_at':app_setting(c,'assistant_changed_at',''),
+  'open_tickets':c.execute("SELECT COUNT(*) FROM user_feedback WHERE status<>'resolved'").fetchone()[0],
+  'entries':[dict(row) for row in c.execute('SELECT l.id,l.step,l.feedback_id,f.title AS feedback_title,l.text,l.commit_id,l.created_at,l.note FROM assistant_log l LEFT JOIN user_feedback f ON f.id=l.feedback_id ORDER BY l.id DESC LIMIT 100')]}
+
 def agent_status():
  path=DATA_DIR/'monitor.db'
  result={'snapshot':None,'analysis':None,'pending':(DATA_DIR/'agent_request.flag').exists(),'model':'qwen2.5:1.5b'}
@@ -3026,6 +3033,10 @@ class Handler(BaseHTTPRequestHandler):
   if self.user.get('role')=='admin' or self.user.get('profile')=='finance' and self.user['can_view_values']: return True
   send(self,403,{'error':'Acesso restrito ao financeiro.'}); return False
 
+ def _require_primary(self):
+  if self.user and self.user.get('role')=='admin' and self.user.get('is_primary'): return True
+  send(self,403,{'error':'Acesso restrito ao administrador principal.'}); return False
+
  def _require_admin(self):
   if not self.user or self.user.get('role')!='admin':
    send(self,403,{'error':'Acesso restrito aos administradores.'}); return False
@@ -3124,6 +3135,9 @@ class Handler(BaseHTTPRequestHandler):
   if path=='/api/admin/operations':
    if not self._require_admin(): return
    with database() as c: return send(self,200,operational_dashboard(c))
+  if path=='/api/assistant':
+   if not self._require_primary(): return
+   with database() as c: return send(self,200,assistant_state(c))
   if path=='/api/admin/agent':
    if not self._require_admin(): return
    return send(self,200,agent_status())
@@ -3832,6 +3846,16 @@ class Handler(BaseHTTPRequestHandler):
      mid=c.execute('INSERT INTO admin_chat(user_id,author,text,created_at) VALUES(?,?,?,?)',
       (self.user['id'],self.user['display_name'],text,datetime.datetime.now().isoformat(timespec='seconds'))).lastrowid
     return send(self,200,{'id':mid})
+   if path=='/api/assistant':
+    if not self._require_primary(): return
+    now=datetime.datetime.now().isoformat(timespec='seconds')
+    with database() as c:
+     if type(p.get('enabled')) is bool:
+      set_app_setting(c,'assistant_enabled','1' if p['enabled'] else '0'); set_app_setting(c,'assistant_changed_at',now)
+     elif type(p.get('entry')) is int and isinstance(p.get('note'),str):
+      if not c.execute('UPDATE assistant_log SET note=?,noted_at=? WHERE id=?',(p['note'].strip()[:1000],now,p['entry'])).rowcount: return send(self,404,{'error':'Registro não encontrado.'})
+     else: return send(self,400,{'error':'Pedido inválido.'})
+     return send(self,200,assistant_state(c))
    if path=='/api/admin/agent/run':
     if not self._require_admin(): return
     flag=DATA_DIR/'agent_request.flag'

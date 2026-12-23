@@ -595,6 +595,24 @@ class GoogleImportTest(unittest.TestCase):
         self.assertEqual([row["cents"] for row in self.call(query, "usuario")[1]["open"]], [99900 + 25125])
         self.assertEqual(self.call("/finance/closing?start=2026-01-01&end=2026-12-31", "admin-a")[0], 400)
 
+    def test_assistant_tab_only_for_primary_admin(self):
+        spec = importlib.util.spec_from_file_location("assistente", Path(__file__).resolve().parents[2] / "ferramentas" / "assistente.py")
+        tool = importlib.util.module_from_spec(spec); spec.loader.exec_module(tool)
+        with closing(self.app.connect()) as db, db:
+            db.execute("UPDATE app_users SET is_primary=(id=?)", (self.user_ids["admin-a"],))
+        self.assertEqual([self.call("/assistant", user)[0] for user in ("admin-a", "admin-b", "usuario", None)], [200, 403, 403, 401])
+        self.assertEqual(self.call("/assistant", "admin-b", {"enabled": False})[0], 403)
+        run = lambda *args: tool.main(list(args), self.app.DB)
+        self.assertEqual((run("status"), run("registrar", "--etapa", "analise", "--texto", "Causa encontrada")), (0, 0))
+        entry = self.call("/assistant", "admin-a")[1]["entries"][0]
+        self.assertEqual((entry["step"], entry["text"]), ("analise", "Causa encontrada"))
+        self.assertEqual(self.call("/assistant", "admin-a", {"entry": entry["id"], "note": "Não era isso"})[1]["entries"][0]["note"], "Não era isso")
+        # desligado: o registro continua, mas o assistente recebe a ordem de parar
+        self.assertFalse(self.call("/assistant", "admin-a", {"enabled": False})[1]["enabled"])
+        self.assertEqual((run("status"), run("registrar", "--etapa", "fim", "--texto", "Parei")), (tool.OFF, tool.OFF))
+        self.assertTrue(self.call("/assistant", "admin-a", {"enabled": True})[1]["enabled"])
+        self.assertEqual([self.call("/assistant", "admin-a", body)[0] for body in ({"enabled": "x"}, {"entry": 999, "note": "x"})], [400, 404])
+
     def test_open_past_login_health_sheet_check_and_reasons(self):
         team, other = "RS-OSO-P001M", "RS-OSO-V002M"
         today = date.today(); past = (today - timedelta(days=3)).isoformat(); ahead = (today + timedelta(days=(7 - today.weekday()) % 7 or 7)).isoformat()
