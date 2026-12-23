@@ -13,7 +13,7 @@ from io import BytesIO
 import gzip
 from xml.sax.saxutils import escape
 from zipfile import ZipFile, ZIP_DEFLATED
-import sqlite3, json, datetime, re, sys, time, unicodedata, uuid, base64, math
+import sqlite3, json, datetime, re, sys, time, unicodedata, uuid, base64, math, heapq
 
 BASE=Path(__file__).resolve().parent
 DATA_DIR=BASE.parent/'dados'; DATA_DIR.mkdir(exist_ok=True)
@@ -2141,67 +2141,133 @@ def team_accepts_service(team,service_type):
  match=re.fullmatch(r'RS-OSO-([A-Z])\d+M',team or '')
  return bool(match) and match.group(1) in allowed
 
-def planning_suggestions(c,user,date,teams,limit):
- if not 1<=limit<=100 or not teams or len(teams)>len(PRIMARY_TEAMS):
-  raise InvalidRequest('Selecione equipes e um limite diário de 1 a 100.')
- if datetime.date.fromisoformat(date)<datetime.date.today(): raise InvalidRequest('Selecione hoje ou uma data futura.')
- active={row['code'] for row in c.execute("SELECT code FROM teams WHERE active=1")}
+# Motivos que se resolvem sozinhos: a ordem pode voltar para a rua. Qualquer outro pede solução antes.
+READY_REASON=re.compile(r'CLIMA|EMERGENC|FALTA DE TEMPO|FOLGA|OFICINA|PLANEJAMENTO|CARROS')
+PLANNING_WEIGHT={'A':3,'P1':2}
+
+def planning_pace(c):
+ """Ordens por dia de cada equipe: a mediana dos dias programados nos últimos 60 dias."""
+ today=datetime.date.today(); days={}
+ for row in c.execute('SELECT team_code,COUNT(DISTINCT execution_order) AS total FROM program_services WHERE scheduled_date BETWEEN ? AND ? GROUP BY team_code,scheduled_date',
+  ((today-datetime.timedelta(days=60)).isoformat(),today.isoformat())): days.setdefault(row['team_code'],[]).append(row['total'])
+ return {team:max(1,sorted(days[team])[len(days[team])//2]) if team in days else 10 for team in PRIMARY_TEAMS}
+
+def planning_team_accepts(team,kind): return team_accepts_service(team,kind) or (kind,team_letter(team)) in ROUTINE_EXCEPTIONS
+
+def map_km(point): return point[0]*111.2,point[1]*96.5  # plano em km na latitude da região; basta para comparar vizinhos
+
+def nearby_group(items,size,radius,anchors,avoid):
+ """Escolhe até size ordens próximas entre si, com as mais urgentes primeiro, já na sequência do caminho.
+ Com anchors (serviços do dia ou ponto escolhido) parte deles; sem, procura a região com mais serviço junto."""
+ poles={}; cells={}
+ for item in sorted(items,key=lambda item:-item['weight']): poles.setdefault(map_km((item['lat'],item['lng'])),[]).append(item)
+ # Cada ordem a mais no mesmo poste pesa menos, para um poste só não ganhar de uma rua inteira.
+ for (y,x),same in poles.items(): cells.setdefault((y//radius,x//radius),[]).append((y,x,[item['weight']/math.sqrt(index) for index,item in enumerate(same,1)]))
+ def around(y,x):
+  near=((math.hypot(spot[0]-y,spot[1]-x),spot) for dy in (-1,0,1) for dx in (-1,0,1) for spot in cells.get((y//radius+dy,x//radius+dx),()))
+  return [(gap,spot) for gap,spot in near if gap<=radius]
+ near=[]; start=None
+ if anchors:
+  near=[spot for point in anchors for _,spot in around(*map_km(point))]; start=map_km(anchors[-1])
+ else:
+  # Um ponto de partida por quadra; fica a região que soma mais serviço urgente e perto.
+  seeds={}; best=0; away=[map_km(point) for point in avoid]; block=max(1,radius/3)
+  for y,x in poles: seeds.setdefault((y//block,x//block),(y,x))
+  for y,x in seeds.values():
+   if any(math.hypot(y-other[0],x-other[1])<radius for other in away): continue
+   found=around(y,x); total=sum(heapq.nlargest(size,(value/(1+gap) for gap,spot in found for value in spot[2])))
+   if total>best: best,start,near=total,(y,x),[spot for _,spot in found]
+  if not start: return []
+ pool={item['order']:(y,x,item) for y,x,_ in near for item in poles[(y,x)]}
+ chosen=[]; y,x=start
+ while pool and len(chosen)<size:
+  spot=min(pool.values(),key=lambda spot:((.15+math.hypot(spot[0]-y,spot[1]-x))/spot[2]['weight'],spot[2]['order']))
+  del pool[spot[2]['order']]; chosen.append(spot[2]); y,x=spot[0],spot[1]
+ return short_route(chosen,anchors[-1] if anchors else None)
+
+def short_route(items,start=None):
+ """Desfaz cruzamentos do caminho, trocando trechos enquanto a distância diminuir."""
+ points=([start] if start else [])+[(item['lat'],item['lng']) for item in items]; offset=1 if start else 0
+ path=list(range(len(points))); gap=lambda a,b:math.hypot(places[a][0]-places[b][0],places[a][1]-places[b][1]); places=[map_km(point) for point in points]; better=len(path)>2; rounds=0
+ while better and rounds<12:
+  better=False; rounds+=1
+  for i in range(offset,len(path)-1):
+   for j in range(i+1,len(path)):
+    before=(gap(path[i-1],path[i]) if i else 0)+(gap(path[j],path[j+1]) if j+1<len(path) else 0)
+    after=(gap(path[i-1],path[j]) if i else 0)+(gap(path[i],path[j+1]) if j+1<len(path) else 0)
+    if after<before-1e-6: path[i:j+1]=reversed(path[i:j+1]); better=True
+ return [items[index-offset] for index in path[offset:]]
+
+def planning_suggestions(c,user,date,teams,limit=0,radius=5,area='',package='',start=None,avoid=(),taken=(),blocked=False):
+ """Sugere, por equipe, ordens da base ainda sem data: do tipo certo, perto umas das outras e na sequência do caminho.
+ limit 0 usa o ritmo de cada equipe. Sem equipes, devolve só as opções dos filtros."""
+ if not 0<=limit<=100 or len(teams)>len(PRIMARY_TEAMS): raise InvalidRequest('Informe até 100 ordens por equipe.')
+ if not 1<=radius<=50: raise InvalidRequest('Informe uma distância de 1 a 50 km.')
+ if not plausible_schedule_date(date) or date<datetime.date.today().isoformat(): raise InvalidRequest('Selecione hoje ou uma data futura.')
+ active={row['code'] for row in c.execute('SELECT code FROM teams WHERE active=1')}
  if any(team not in PRIMARY_TEAMS or team not in active for team in teams): raise InvalidRequest('Selecione equipes primárias ativas.')
- if user.get('profile') in ('planner','supervisor') and any(team not in user['team_codes'] for team in teams):
-  raise PermissionError('Selecione somente equipes vinculadas à sua conta.')
+ scoped=user.get('profile') in ('planner','supervisor')
+ if scoped and any(team not in user['team_codes'] for team in teams): raise PermissionError('Selecione somente equipes vinculadas à sua conta.')
+ scope=teams or [team for team in PRIMARY_TEAMS if team in active and (not scoped or team in user['team_codes'])]
+ pace=planning_pace(c); rows,places=unscheduled_orders(c); waiting,_=planner_handoffs(c)
+ accepted={}
+ def accepts(team,kind):
+  key=(team,kind)
+  if key not in accepted: accepted[key]=planning_team_accepts(team,kind)
+  return accepted[key]
+ clean=lambda value:' '.join(str(value or '').split()); names={'area':{},'package':{}}; reasons={}; suspects=[]
+ counts=dict.fromkeys(('total','ready','no_gps','suspect','blocked','handoff','no_team'),0); items=[]; taken=set(taken)
+ # Centro de cada alimentador: posição a mais de 20 km dele e sem vizinha do mesmo alimentador é provável erro de digitação.
+ feeders={}
+ for row in rows:
+  if row['point']: feeders.setdefault(clean(row['source'].get('AL')),[]).append(row['point'])
+ centers={name:(sorted(p[0] for p in points)[len(points)//2],sorted(p[1] for p in points)[len(points)//2]) for name,points in feeders.items() if name and len(points)>=8}
+ for row in rows:
+  source=row['source']; kind=clean(source.get('EQUIPE PEP')).upper(); place=clean(source.get('CONJUNTO')).upper() or 'SEM ÁREA'; pack=clean(source.get('Pacote_Mês')) or 'SEM PACOTE'
+  counts['total']+=1
+  if not any(accepts(team,kind) for team in scope): counts['no_team']+=1; continue
+  for key,value in (('area',place),('package',pack)): names[key][value]=names[key].get(value,0)+1
+  if (area and place!=area) or (package and pack!=package): continue
+  if row['order'] in waiting: counts['handoff']+=1; continue
+  reason=row['reason'] if row['kind'] else ''
+  if reason and any(part.strip() and not READY_REASON.search(service_price_key(part)) for part in reason.split(',')):
+   counts['blocked']+=1; reasons[reason]=reasons.get(reason,0)+1
+   if not blocked: continue
+  if not row['point']: counts['no_gps']+=1; continue
+  feeder=clean(source.get('AL')); center=centers.get(feeder)
+  if center and route_distance(row['point'],center)>20 and sum(route_distance(row['point'],other)<3 for other in feeders[feeder])<4:
+   counts['suspect']+=1; suspects.append({'order':row['order'],'al':feeder,'km':round(route_distance(row['point'],center))}); continue
+  counts['ready']+=1
+  if row['order'] in taken: continue
+  priority=clean(source.get('PRIO DEF')).upper().strip('-')
+  items.append({'order':row['order'],'type':kind,'lat':round(row['point'][0],6),'lng':round(row['point'][1],6),'recovered':row['recovered'],'area':place,'al':feeder,'priority':priority,'package':pack,
+   'description':clean(source.get('DESCRIÇÃO DA AÇÃO P/ DEF')),'kind':row['kind'],'reason':reason,'last_date':row['date'],'weight':PLANNING_WEIGHT.get(priority,1)+(.5 if row['kind'] else 0)})
+ ranked=lambda values:[{'name':name,'total':total} for name,total in sorted(values.items(),key=lambda item:(-item[1],item[0]))]
+ result={'date':date,'counts':counts,'areas':ranked(names['area']),'packages':ranked(names['package']),'reasons':ranked(reasons)[:6],'suspects':sorted(suspects,key=lambda item:-item['km'])[:60],
+  'pace':{team:pace[team] for team in scope},'weather':weather_day(date) if teams else None,'groups':[]}
+ if not teams: return result
+ show_items=not user.get('profile') or user.get('can_view_values'); show_total=show_items or user.get('profile')=='planner'; prices=service_prices(c) if show_total else {}
+ price=lambda text:(price_for(prices,text) or {}).get('program_cents')
+ planned={}
+ for row in c.execute('SELECT DISTINCT execution_order,team_code FROM program_services WHERE scheduled_date=? AND team_code IN (SELECT value FROM json_each(?)) ORDER BY sequence_no,id',(date,json.dumps(teams))): planned.setdefault(row['team_code'],[]).append(row['execution_order'])
+ off={row['team_code']:row['type'] for row in c.execute("SELECT team_code,type FROM unavailabilities WHERE start_date<=? AND end_date>=? AND type<>'Sobreaviso'",(date,date))}
+ values=scheduled_values(c,date,date,teams) if show_total else {}
  groups=[]
- planned=c.execute('SELECT execution_order,team_code FROM program_services WHERE scheduled_date=? AND team_code IN (SELECT value FROM json_each(?))',(date,json.dumps(teams))).fetchall()
- planned_sources=latest_service_payloads(c,(row['execution_order'] for row in planned))
- prices=service_prices(c)
- for team in sorted(set(teams)):
-  load=day_planning_load(c,team,date)
-  conflict=bool(scheduling_conflict(c,team,date,None))
-  existing=[planned_sources.get(row['execution_order'],{}) for row in planned if row['team_code']==team]
-  current_cents=sum((price_for(prices,source.get('DESCRIÇÃO DA AÇÃO P/ DEF')) or {}).get('program_cents') or 0 for source in existing)
-  points=[point for source in existing if (point:=coordinates(source))]
-  groups.append({'team':team,'load':load,'capacity':max(0,limit-load) if not conflict else 0,'unavailable':conflict,'items':[],
-   'current_cents':current_cents,'suggested_cents':0,'target_cents':TEAM_DAILY_GOALS.get(team),'_points':points})
- candidates=c.execute("""SELECT id,revision,execution_order,team_code,scheduled_date,status FROM program_services p
-  WHERE (TRIM(scheduled_date)='' OR TRIM(team_code)='') AND (TRIM(team_code)='' OR team_code IN (SELECT value FROM json_each(?)))
-  ORDER BY created_at,id LIMIT 300""",(json.dumps(teams),)).fetchall()
- sources=latest_service_payloads(c,(row['execution_order'] for row in candidates))
- seen=set(); skipped=0; incompatible=0
- no_room=0
- priorities={'A':0,'P1':1,'P2':2}
- candidates=sorted(candidates,key=lambda row:(priorities.get(str((sources.get(row['execution_order']) or {}).get('PRIO DEF') or '').upper(),3),row['id']))
- for row in candidates:
-  order=row['execution_order']
-  if order in seen or order not in sources or programming_state(c,order)!='Encontrada e disponível':
-   skipped+=1
-   continue
-  source=sources[order]
-  service_type=str(source.get('EQUIPE PEP') or '').strip().upper()
-  compatible=[group for group in groups if (not row['team_code'] or row['team_code']==group['team']) and team_accepts_service(group['team'],service_type)]
-  if not compatible:
-   incompatible+=1
-   continue
-  eligible=[group for group in compatible if len(group['items'])<group['capacity']]
-  if not eligible:
-   no_room+=1
-   continue
-  point=coordinates(source)
-  cents=(price_for(prices,source.get('DESCRIÇÃO DA AÇÃO P/ DEF')) or {}).get('program_cents')
-  def score(value):
-   distance=min((route_distance(point,other) for other in value['_points']),default=0) if point and value['_points'] else 0
-   target=value['target_cents']
-   attainment=(value['current_cents']+value['suggested_cents'])/target if target else 0
-   return (value['load']+len(value['items'])+min(distance/10,5)+min(attainment,2),value['team'])
-  group=min(eligible,key=score)
-  if point: group['_points'].append(point)
-  group['suggested_cents']+=cents or 0
-  group['items'].append({'id':row['id'],'revision':row['revision'],'order':order,'description':source.get('DESCRIÇÃO DA AÇÃO P/ DEF') or '', 'al':source.get('AL') or '','service_type':service_type,'priority':source.get('PRIO DEF') or '', 'cents':cents})
-  seen.add(order)
- for group in groups:
-  group.pop('_points',None)
-  if user.get('profile') and not user['can_view_values']:
-   for key in ('current_cents','suggested_cents','target_cents'): group.pop(key,None)
-   for item in group['items']: item.pop('cents',None)
- return {'date':date,'limit':limit,'groups':groups,'candidates':len(candidates),'skipped':skipped,'incompatible':incompatible,'no_room':no_room}
+ for team in dict.fromkeys(teams):
+  points=[[order,round(places[order][0],6),round(places[order][1],6)] for order in planned.get(team,[]) if places.get(order)]; load=day_planning_load(c,team,date); goal=limit or pace[team]
+  groups.append({'team':team,'load':load,'limit':goal,'off':off.get(team,''),'planned':points,'items':[],'km':0})
+ # Quem já tem serviço no dia escolhe primeiro, perto dele; as equipes P, que aceitam mais tipos, por último.
+ for group in sorted(groups,key=lambda group:(not group['planned'],'VOTP'.find(team_letter(group['team'])),group['team'])):
+  size=0 if group['off'] else max(0,group['limit']-group['load'])
+  anchors=[start] if start else [(lat,lng) for _,lat,lng in group['planned']]
+  if size: group['items']=nearby_group([item for item in items if accepts(group['team'],item['type'])],size,radius,anchors,avoid)
+  used={item['order'] for item in group['items']}; items=[item for item in items if item['order'] not in used]
+  spots=[(item['lat'],item['lng']) for item in group['items']]; group['poles']=len(set(spots)); group['left']=sum((item['lat'],item['lng']) in spots and accepts(group['team'],item['type']) for item in items)
+  group['km']=round(sum(route_distance(a,b) for a,b in zip(spots,spots[1:])),1)
+  if show_total: group.update(planned_cents=values.get((group['team'],date),[0])[0],suggested_cents=sum(price(item['description']) or 0 for item in group['items']),goal_cents=TEAM_DAILY_GOALS.get(group['team']))
+  group['items']=[{**{key:value for key,value in item.items() if key!='weight'},**({'cents':price(item['description'])} if show_items else {})} for item in group['items']]
+ result['groups']=groups
+ return result
 
 TUTORIAL_LESSONS=5
 def tutorial_state(c,user_id,session):
@@ -2803,30 +2869,46 @@ def team_overview(c,user):
   'extras_waiting':c.execute("""SELECT COUNT(*) FROM extra_demands WHERE status IN ('Pendente','Reprogramada')
    AND (TRIM(team_code)='' OR (COALESCE(scheduled_date,'')='' AND COALESCE(completion_date,'')=''))""").fetchone()[0]}
 
-def unscheduled_map(c,user):
- """Ordens da Base de Dados que ainda precisam de data, com a área (CONJUNTO) e a posição.
- Tipos: 0 nunca programada ou sem equipe/data, 1 para reprogramar, 2 não executada. Executadas e já programadas ficam fora."""
+def unscheduled_orders(c):
+ """Ordens da Base de Dados que ainda precisam de data, e a posição de cada ordem da base.
+ Tipos: 0 nunca programada ou sem equipe/data, 1 para reprogramar, 2 não executada. Executadas e já programadas ficam fora.
+ Sem GPS, vale a posição das outras ordens do mesmo poste (GEO ANTIGO), quando elas concordam entre si."""
  sources=[(row['order_key'],json.loads(row['source_payload'])) for row in c.execute("""SELECT latest.order_key,service.source_payload FROM
   (SELECT TRIM(execution_order) AS order_key,MAX(id) AS latest_id FROM services GROUP BY TRIM(execution_order)) AS latest JOIN services AS service ON service.id=latest.latest_id
   WHERE latest.order_key<>'' AND latest.order_key NOT IN (SELECT TRIM(execution_order) FROM service_base_exclusions)""")]
- programmed=[row[0] for row in c.execute('SELECT DISTINCT execution_order FROM program_services')]
- returns,latest=current_program_state_maps(c,programmed)
- show_values=not user.get('profile') or user.get('can_view_values'); prices=service_prices(c) if show_values else {}
- names={'area':{},'type':{},'service':{}}; points=[]; cents_of={}; types=order_types(c); waiting,_=planner_handoffs(c); sides=shared_sides(c,types); owners=['VP','OT','']
- index=lambda kind,value: names[kind].setdefault(value,len(names[kind]))
+ pole=lambda source:str(source.get('GEO ANTIGO') or '').strip(); places={}; poles={}
  for order,source in sources:
+  places[order]=coordinates(source)
+  if places[order] and re.search(r'\d{5}',pole(source)): poles.setdefault(pole(source),[]).append(places[order])
+ programmed=[row[0] for row in c.execute('SELECT DISTINCT execution_order FROM program_services')]
+ returns,latest=current_program_state_maps(c,programmed); rows=[]
+ for order,source in sources:
+  recovered=False
+  if not places[order]:
+   same=poles.get(pole(source))
+   if same and all(route_distance(same[0],other)<.3 for other in same): places[order]=same[0]; recovered=True
   program=latest.get(order); result=returns.get(order) or {}; status=result.get('status')
-  if status=='Executado': continue
+  if status=='Executado' or normalize_return_status(str(source.get('Executado') or '').strip())=='Executado': continue
   if not program or not program['scheduled_date'] or not program['team_code']: kind=0
   elif status=='Reprogramar': kind=1
   elif status=='Não executado': kind=2
   else: continue
-  lat=parse_coordinate(source.get('LATITUDE DEFEITO'),90); lng=parse_coordinate(source.get('LONGITUDE DEFEITO'),180)
+  rows.append({'order':order,'source':source,'kind':kind,'point':places[order],'recovered':recovered,'date':program['scheduled_date'] if program and kind else '','reason':str(result.get('reason') or '').strip()})
+ return rows,places
+
+def unscheduled_map(c,user):
+ """As ordens sem data para o mapa por área (CONJUNTO)."""
+ rows,_=unscheduled_orders(c)
+ show_values=not user.get('profile') or user.get('can_view_values'); prices=service_prices(c) if show_values else {}
+ names={'area':{},'type':{},'service':{}}; points=[]; cents_of={}; types=order_types(c); waiting,_=planner_handoffs(c); sides=shared_sides(c,types); owners=['VP','OT','']
+ index=lambda kind,value: names[kind].setdefault(value,len(names[kind]))
+ for row in rows:
+  order,source,kind=row['order'],row['source'],row['kind']; lat,lng=row['point'] or (None,None)
   service=str(source.get('DESCRIÇÃO DA AÇÃO P/ DEF') or '').strip()
   if show_values and service not in cents_of: cents_of[service]=(price_for(prices,service) or {}).get('program_cents')
   points.append([order,index('area',' '.join(str(source.get('CONJUNTO') or '').split()).upper() or 'SEM ÁREA'),index('type',str(source.get('EQUIPE PEP') or '').strip().upper().strip('-') or 'Sem tipo'),kind,
-   round(lat,6) if lat is not None and lng is not None else None,round(lng,6) if lat is not None and lng is not None else None,str(source.get('AL') or '').strip(),index('service',service),
-   program['scheduled_date'] if program and kind else '',cents_of.get(service),owners.index(order_group(types,waiting,order,sides))])
+   round(lat,6) if row['point'] else None,round(lng,6) if row['point'] else None,str(source.get('AL') or '').strip(),index('service',service),
+   row['date'],cents_of.get(service),owners.index(order_group(types,waiting,order,sides))])
  return {'areas':list(names['area']),'types':list(names['type']),'services':list(names['service']),'values':bool(show_values),'planners':planner_names(c),'group':planner_group(user),'points':points}
 
 def supervisor_schedule(c,user):
@@ -3625,11 +3707,13 @@ class Handler(BaseHTTPRequestHandler):
    except ValueError as error: return send(self,400,{'error':str(error)})
   if path=='/api/planning/suggestions':
    try:
-    date=datetime.date.fromisoformat(q.get('date',[''])[0]).isoformat()
-    teams=q.get('team',[])
+    first=lambda key,value='':q.get(key,[value])[0]
+    points=[(parse_coordinate(lat,90),parse_coordinate(lng,180)) for lat,_,lng in (text.partition(',') for text in (first('start'),*q.get('avoid',[])) if text)]
+    if any(None in point for point in points): raise InvalidRequest('Ponto do mapa inválido.')
+    start=points.pop(0) if first('start') else None
     with database() as c:
      c.execute('BEGIN')
-     return send(self,200,planning_suggestions(c,self.user,date,teams,int(q.get('limit',['10'])[0])))
+     return send(self,200,planning_suggestions(c,self.user,first('date') or datetime.date.today().isoformat(),q.get('team',[]),int(first('limit','0')),float(first('radius','5')),first('area'),first('package'),start,points,first('taken').split(','),first('blocked')=='1'))
    except PermissionError as error: return send(self,403,{'error':str(error)})
    except ValueError as error: return send(self,400,{'error':str(error)})
   if path=='/api/admin/notifications':
@@ -5001,18 +5085,7 @@ class Handler(BaseHTTPRequestHandler):
       if state!='Encontrada e disponível':
        return send(self,409,{'error':f'Ordem {order}: {state}. Revise a seleção.'})
       rows.append(row)
-     capacity=p.get('capacity_limit')
-     if capacity is not None:
-      if type(capacity) is not int or not 1<=capacity<=100: raise InvalidRequest('Limite de capacidade inválido.')
-      if datetime.date.fromisoformat(date)<datetime.date.today() or scheduling_conflict(c,team,date,None):
-       return send(self,409,{'error':'A data ou a disponibilidade da equipe mudou. Gere uma nova sugestão.'})
-      if day_planning_load(c,team,date)+len(rows)>capacity:
-       return send(self,409,{'error':'A capacidade da equipe mudou. Gere uma nova sugestão.'})
-      payloads=latest_service_payloads(c,(row['execution_order'] for row in rows))
-      wrong=[row['execution_order'] for row in rows if not team_accepts_service(team,str((payloads.get(row['execution_order']) or {}).get('EQUIPE PEP') or '').strip().upper())]
-      if wrong:
-       return send(self,409,{'error':f'Ordem {wrong[0]} é de outro tipo de equipe. Gere uma nova sugestão.'})
-     conflict=scheduling_conflict(c,team,date,p.get('unavailability_ack'),None if capacity is not None else [(team,row['execution_order']) for row in rows])
+     conflict=scheduling_conflict(c,team,date,p.get('unavailability_ack'),[(team,row['execution_order']) for row in rows])
      if conflict: return send(self,409,conflict)
      sequence=c.execute('SELECT COALESCE(MAX(sequence_no),0) FROM program_services WHERE team_code=? AND scheduled_date=?',(team,date)).fetchone()[0]
      now=datetime.datetime.now().isoformat(timespec='seconds')
@@ -5043,8 +5116,13 @@ class Handler(BaseHTTPRequestHandler):
        refusal=return_refusal(c,self.user,0,date,normalize_return_status(str(item.get('status',''))),str(item.get('reason','')))
        if refusal: raise ValueError(f'A ordem {os} {refusal}')
        next_seq=c.execute('SELECT COALESCE(MAX(sequence_no),0)+1 AS n FROM program_services WHERE team_code=? AND scheduled_date=?',(team,date)).fetchone()['n']
-       cur=c.execute('INSERT INTO program_services(execution_order,origin,team_code,scheduled_date,authorization,status,reason,observation,created_at,updated_at,sequence_no,shutdown_mode,support_teams) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)',(os,'PLANO DE MANUTENÇÃO',team,date,str(item.get('authorization','')),str(item.get('status','')),str(item.get('reason','')),str(item.get('observation','')),now,now,next_seq,shutdown_mode(item.get('shutdown_mode','')),bulk_support_teams(c,item,team)))
-       sid=cur.lastrowid
+       queued=c.execute("SELECT id FROM program_services WHERE execution_order=? AND TRIM(COALESCE(status,''))='' AND (TRIM(scheduled_date)='' OR TRIM(team_code)='') AND TRIM(team_code) IN ('',?) ORDER BY id DESC LIMIT 1",(os,team)).fetchone()
+       if queued:
+        # A ordem já esperava na fila sem data: completa esse cadastro em vez de criar outro.
+        sid=queued['id']; c.execute('UPDATE program_services SET team_code=?,scheduled_date=?,authorization=?,status=?,reason=?,observation=?,updated_at=?,sequence_no=?,shutdown_mode=?,support_teams=? WHERE id=?',(team,date,str(item.get('authorization','')),str(item.get('status','')),str(item.get('reason','')),str(item.get('observation','')),now,next_seq,shutdown_mode(item.get('shutdown_mode','')),bulk_support_teams(c,item,team),sid))
+       else:
+        cur=c.execute('INSERT INTO program_services(execution_order,origin,team_code,scheduled_date,authorization,status,reason,observation,created_at,updated_at,sequence_no,shutdown_mode,support_teams) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)',(os,'PLANO DE MANUTENÇÃO',team,date,str(item.get('authorization','')),str(item.get('status','')),str(item.get('reason','')),str(item.get('observation','')),now,now,next_seq,shutdown_mode(item.get('shutdown_mode','')),bulk_support_teams(c,item,team)))
+        sid=cur.lastrowid
        if date and team: add_history(c,sid,team,date,str(item.get('status','')),str(item.get('reason','')),actor,'Cadastro')
        refresh_current_return(c,os)
        created.append(sid)

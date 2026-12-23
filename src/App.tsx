@@ -1,7 +1,8 @@
 import SyncCenter from './SyncCenter';
 import {AccountPreferenceContext,useAccountPreference,isStringArray} from './accountPreferences';
 import PendingCenter from './PendingCenter';
-import {OperationalIntelligence,SmartPlanning,AgentPanel} from './Intelligence';
+import {OperationalIntelligence,AgentPanel} from './Intelligence';
+import SmartPlanning from './SmartPlanning';
 
 import TablePreferences, {ConfigurableTable} from './TablePreferences';
 import {WorkspaceTools, AccountMenu} from './WorkspaceTools';
@@ -1298,9 +1299,9 @@ setProgramConflict(false);setModalDirty(false);setEditing(p);setOs(p.execution_o
   setBulkOpen(true);
   if(draft?.items.length&&draft.previewed===draft.text)void previewBulk(draft.text,true);
  }
- function scheduleFromMap(orders:string[]){
+ function scheduleFromMap(orders:string[],team='',date=''){
   if(bulkDraft&&!window.confirm('Há um rascunho no Lançamento em massa. Descartar e começar com as ordens escolhidas?'))return;
-  openBulkLaunch({at:0,team:'',date:'',intervention:'',supportTeams:[],text:orders.join('\n'),previewed:null,items:[]});
+  openBulkLaunch({at:0,team,date,intervention:'',supportTeams:[],text:orders.join('\n'),previewed:null,items:[]});
   void previewBulk(orders.join('\n'));
  }
  async function previewBulk(text=bulkText,keepOrder=bulkPreviewText===bulkText){setBusy(true);try{const r=await fetch(`${API}/api/program-services/bulk-preview?orders=${encodeURIComponent(text)}`);const d=await r.json();if(!r.ok)throw Error(d.error);setBulkItems(previous=>{
@@ -1921,7 +1922,7 @@ setProgramConflict(false);setModalDirty(false);setEditing(p);setOs(p.execution_o
  {section==='Central operacional'&&currentUser.role==='admin'&&<OperationsCenter onOpenOrder={openProgramById}/>}
 {section==='Chat dos admins'&&currentUser.role==='admin'&&<AdminChat onPhoto={()=>setCurrentUser(user=>user&&{...user,avatar_version:Math.floor(Date.now()/1000)})} online={onlineUsers} sound={chatSound==='on'} onSound={on=>setChatSound(on?'on':'off')} editorOpen={showAdd||!!returning} onReturn={id=>void openReturnById(id)} onOpenOrder={id=>void openProgramById(id)} onOpenReports={()=>setSection('Relatos')}/>}
  {section==='Inteligência operacional'&&profileSectionAllowed(currentUser,section)&&<OperationalIntelligence/>}
- {section==='Planejamento inteligente'&&profileSectionAllowed(currentUser,section)&&<SmartPlanning teams={teams.filter(team=>team.category==='primaria'&&(!currentUser.profile||currentUser.team_codes?.includes(team.code))).map(team=>team.code)} onChanged={()=>void refresh()}/>}
+ {section==='Planejamento inteligente'&&profileSectionAllowed(currentUser,section)&&<SmartPlanning teams={teams.filter(team=>team.category==='primaria'&&(!currentUser.profile||currentUser.team_codes?.includes(team.code))).map(team=>team.code)} submit={submitProgramming} onAdjust={scheduleFromMap} onChanged={()=>void refresh()}/>}
  {section==='Apresentação'&&profileSectionAllowed(currentUser,section)&&<PresentationMode capacityLimit={capacityLimit} onExit={()=>{setSection('Visão Geral');setWorkspaceExpanded(false);if(document.fullscreenElement)void document.exitFullscreen().catch(()=>{})}}/>}
  {section==='Atividades'&&<ActivityCenter teams={teams.map(team=>team.code)} onOpenOrder={id=>void openProgramById(id)} onOpenTimeline={setTimelineOrder}/>}
  {section==='Mapa'&&<MapSection teams={Array.from(new Set([...teams.filter(team=>team.category==='primaria').map(team=>team.code),...(mapSelection?.team?[mapSelection.team]:[])]))} initialDate={mapSelection?.date} initialTeam={mapSelection?.team} canPlan={canPlan} onSchedule={scheduleFromMap}/>}

@@ -1,0 +1,161 @@
+import {useEffect,useMemo,useRef,useState} from 'react';
+import L from 'leaflet';
+import 'leaflet/dist/leaflet.css';
+import {CloudRain,Crosshair,RefreshCw,Sparkles,X} from 'lucide-react';
+import {br,iso,todayISO} from './calendarDates';
+import './intelligence.css';
+
+type Item={order:string;type:string;lat:number;lng:number;recovered:boolean;area:string;al:string;priority:string;package:string;description:string;kind:number;reason:string;last_date:string;cents?:number|null};
+type Group={team:string;load:number;limit:number;off:string;planned:[string,number,number][];items:Item[];km:number;poles:number;left:number;planned_cents?:number;suggested_cents?:number;goal_cents?:number|null};
+type Named={name:string;total:number};
+type Result={date:string;counts:Record<'total'|'ready'|'no_gps'|'suspect'|'blocked'|'handoff'|'no_team',number>;areas:Named[];packages:Named[];reasons:Named[];suspects:{order:string;al:string;km:number}[];pace:Record<string,number>;weather:{kind:string;when:string[]}|null;groups:Group[]};
+type Submit=(url:string,method:string,payload:Record<string,unknown>)=>Promise<{created:number}|null>;
+type Point=[number,number];
+
+const palette=['#2563eb','#c2410c','#15803d','#9333ea','#b91c1c','#0e7490','#be185d','#4d7c0f','#6d28d9','#a16207','#0f766e','#334155','#4f46e5'];
+const number=new Intl.NumberFormat('pt-BR',{maximumFractionDigits:1});
+const reais=new Intl.NumberFormat('pt-BR',{style:'currency',currency:'BRL',maximumFractionDigits:0});
+const money=(cents:number)=>reais.format(cents/100);
+const orders=(total:number)=>`${number.format(total)} ${total===1?'ordem':'ordens'}`;
+const title=(name:string)=>name.toLocaleLowerCase('pt-BR').replace(/(^|\s)\S/g,letter=>letter.toLocaleUpperCase('pt-BR')).replace(/\sD(a|e|o)\s/g,' d$1 ');
+const plan=(name:string)=>title(name.replaceAll('_',' '));
+const short=(team:string)=>team.replace('RS-OSO-','');
+const escape=(value:string)=>value.replace(/[&<>"']/g,char=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]!));
+const PERIODS:Record<string,string>={manha:'de manhã',tarde:'à tarde',noite:'à noite'};
+const message=(error:unknown)=>error instanceof Error?error.message:'Não foi possível concluir.';
+function nextWorkday(){const day=new Date();do day.setDate(day.getDate()+1);while([0,6].includes(day.getDay()));return iso(day)}
+// Distância em linha reta, para refazer a conta quando uma ordem é desmarcada.
+function distance(points:Point[]){let total=0;for(let i=1;i<points.length;i++)total+=Math.hypot((points[i][0]-points[i-1][0])*111.2,(points[i][1]-points[i-1][1])*96.5);return total}
+async function load(query:URLSearchParams,signal?:AbortSignal):Promise<Result>{
+ const response=await fetch('/api/planning/suggestions?'+query,{signal}),data=await response.json();
+ if(!response.ok)throw Error(data.error||'Falha ao calcular a sugestão.');
+ return data;
+}
+
+export default function SmartPlanning({teams,submit,onAdjust,onChanged}:{teams:string[];submit:Submit;onAdjust:(orders:string[],team:string,date:string)=>void;onChanged:()=>void}){
+ const [date,setDate]=useState(nextWorkday),[picked,setPicked]=useState<string[]>(()=>teams.length<=6?teams:[]);
+ const [limit,setLimit]=useState(''),[radius,setRadius]=useState('5'),[area,setArea]=useState(''),[pack,setPack]=useState(''),[blocked,setBlocked]=useState(false);
+ const [start,setStart]=useState<Point|null>(null),[placing,setPlacing]=useState(false);
+ const [options,setOptions]=useState<Result|null>(null),[result,setResult]=useState<Result|null>(null);
+ const [off,setOff]=useState<Set<string>>(new Set()),[done,setDone]=useState<string[]>([]),[open,setOpen]=useState(''),[avoid,setAvoid]=useState<Record<string,Point[]>>({});
+ const [busy,setBusy]=useState(''),[error,setError]=useState(''),[notice,setNotice]=useState('');
+ const element=useRef<HTMLDivElement>(null),map=useRef<L.Map|null>(null),layer=useRef<L.LayerGroup|null>(null),place=useRef<(point:Point)=>void>(()=>{});
+ const color=(team:string)=>palette[Math.max(0,teams.indexOf(team))%palette.length];
+
+ useEffect(()=>{const controller=new AbortController();load(new URLSearchParams({date:todayISO()}),controller.signal).then(setOptions).catch(failure=>{if(!controller.signal.aborted)setError(message(failure))});return ()=>controller.abort()},[]);
+ useEffect(()=>{
+  if(!element.current)return;
+  const instance=L.map(element.current).setView([-29.8,-50.2],9);map.current=instance;
+  L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,referrerPolicy:'strict-origin-when-cross-origin',attribution:'&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'}).addTo(instance);
+  layer.current=L.layerGroup().addTo(instance);
+  instance.on('click',event=>place.current([event.latlng.lat,event.latlng.lng]));
+  return ()=>{instance.remove();map.current=null};
+ },[]);
+ place.current=point=>{if(placing){setStart(point);setPlacing(false);clear()}};
+
+ function clear(){setResult(null);setAvoid({});setOff(new Set());setDone([]);setOpen('');setNotice('');setError('')}
+ const query=(list:string[],extra:Record<string,string>={},away:Point[]=[])=>{
+  const params=new URLSearchParams({date,radius,area,package:pack,...(limit?{limit}:{}),...(blocked?{blocked:'1'}:{}),...(start?{start:start.map(value=>value.toFixed(6)).join(',')}:{}),...extra});
+  list.forEach(team=>params.append('team',team));away.forEach(point=>params.append('avoid',point.join(',')));return params;
+ };
+ async function suggest(){
+  clear();setPlacing(false);setBusy('all');
+  try{const data=await load(query(picked));setResult(data);setOptions(data);setOpen(data.groups.find(group=>group.items.length)?.team||'')}
+  catch(failure){setError(message(failure))}finally{setBusy('')}
+ }
+ // Troca só esta equipe de região, sem mexer nas ordens das outras.
+ async function another(group:Group){
+  if(!result||!group.items.length)return;
+  const away=[...(avoid[group.team]||[]),[group.items[0].lat,group.items[0].lng] as Point],taken=result.groups.filter(item=>item!==group).flatMap(item=>item.items.map(row=>row.order)).join(',');
+  setBusy(group.team);setError('');
+  try{
+   const next=(await load(query([group.team],{taken},away))).groups[0];
+   if(!next.items.length){setAvoid(previous=>({...previous,[group.team]:[]}));setNotice(`Não há outra região para ${short(group.team)} com estes filtros.`);return}
+   setAvoid(previous=>({...previous,[group.team]:away}));setResult(previous=>previous&&{...previous,groups:previous.groups.map(item=>item.team===group.team?next:item)});setOpen(group.team);
+  }catch(failure){setError(message(failure))}finally{setBusy('')}
+ }
+ const chosen=(group:Group)=>group.items.filter(item=>!off.has(item.order));
+ async function program(group:Group){
+  const items=chosen(group);
+  if(!result||!items.length||!window.confirm(`Programar ${orders(items.length)} para ${group.team} em ${br(result.date)}, nesta sequência?`))return;
+  setBusy(group.team);setError('');
+  try{
+   const saved=await submit('/api/program-services/bulk','POST',{team_code:group.team,scheduled_date:result.date,items:items.map(item=>({execution_order:item.order}))});
+   if(!saved)return;
+   setDone(previous=>[...previous,group.team]);
+   setNotice(`${orders(saved.created)} ${saved.created===1?'programada':'programadas'} para ${group.team} em ${br(result.date)}.`);
+   setResult(previous=>previous&&{...previous,groups:previous.groups.map(item=>item.team===group.team?{...item,load:item.load+items.length,planned:[...item.planned,...items.map(row=>[row.order,row.lat,row.lng] as [string,number,number])],planned_cents:item.planned_cents===undefined?undefined:item.planned_cents+selectedCents(item),items:[],km:0,poles:0,left:0}:item)});
+   onChanged();
+  }catch(failure){setError(message(failure))}finally{setBusy('')}
+ }
+ // Quem não vê o preço de cada ordem recebe só o total da sugestão, repartido pela quantidade marcada.
+ const selectedCents=(group:Group)=>group.items.some(item=>item.cents!==undefined)?chosen(group).reduce((total,item)=>total+(item.cents||0),0):Math.round((group.suggested_cents||0)*chosen(group).length/Math.max(1,group.items.length));
+
+ useEffect(()=>{
+  const target=layer.current;if(!target)return;target.clearLayers();
+  if(start)L.marker(start,{icon:L.divIcon({className:'plan-start',html:'<span></span>',iconSize:[22,22],iconAnchor:[11,11]}),title:'Ponto de partida'}).addTo(target);
+  for(const group of result?.groups||[]){
+   if(open&&open!==group.team)continue;
+   for(const [order,lat,lng] of group.planned)L.circleMarker([lat,lng],{radius:6,weight:2,color:color(group.team),fillColor:'#fff',fillOpacity:1}).bindTooltip(`<b>${escape(order)}</b><br>Já programada para ${escape(short(group.team))}`).addTo(target);
+   const items=chosen(group),spots=new Map<string,number[]>();
+   items.forEach((item,index)=>{const key=item.lat+','+item.lng;spots.set(key,[...(spots.get(key)||[]),index])});
+   if(spots.size>1)L.polyline([...spots.keys()].map(key=>key.split(',').map(Number) as Point),{color:color(group.team),weight:3,opacity:.55,dashArray:'6 6'}).addTo(target);
+   for(const list of spots.values()){
+    const item=items[list[0]],label=list.length>1?`${list[0]+1}+`:String(list[0]+1);
+    L.marker([item.lat,item.lng],{icon:L.divIcon({className:'plan-stop',html:`<span style="background:${color(group.team)}">${label}</span>`,iconSize:[28,28],iconAnchor:[14,14]}),title:`${short(group.team)} · ${item.order}`})
+     .bindTooltip(`<b>${escape(short(group.team))}</b> · AL ${escape(item.al||'—')}<br>${list.slice(0,6).map(index=>`${index+1}. ${escape(items[index].order)} · ${escape(items[index].description||'Sem descrição')}`).join('<br>')}${list.length>6?`<br>e mais ${list.length-6}`:''}`).on('click',()=>setOpen(group.team)).addTo(target);
+   }
+  }
+ },[result,off,open,start]);
+ useEffect(()=>{
+  const groups=(result?.groups||[]).filter(group=>!open||group.team===open),suggested=groups.flatMap(group=>group.items.map(item=>[item.lat,item.lng] as Point));
+  // Os já programados podem estar longe: só entram no enquadramento quando não há sugestão.
+  const spots=suggested.length?suggested:groups.flatMap(group=>group.planned.map(([,lat,lng])=>[lat,lng] as Point));
+  if(spots.length)map.current?.fitBounds(L.latLngBounds(spots),{padding:[44,44],maxZoom:16});
+ },[result,open]);
+
+ const pace=useMemo(()=>picked.map(team=>options?.pace[team]).filter((value):value is number=>!!value),[options,picked]);
+ const counts=result?.counts,rain=result?.weather&&['rain','storm'].includes(result.weather.kind);
+ return <div className="intelligence-page plan-page">
+  <section className="panel plan-form">
+   <div className="intelligence-controls">
+    <label>Data<input type="date" min={todayISO()} value={date} onChange={event=>{if(event.target.value){setDate(event.target.value);clear()}}}/></label>
+    <label>Ordens por equipe<input type="number" min={1} max={100} value={limit} placeholder={pace.length?`Ritmo: ${Math.min(...pace)===Math.max(...pace)?pace[0]:`${Math.min(...pace)} a ${Math.max(...pace)}`}`:'Ritmo da equipe'} onChange={event=>{setLimit(event.target.value);clear()}}/></label>
+    <label>Distância máxima<select value={radius} onChange={event=>{setRadius(event.target.value);clear()}}>{[2,5,10,20,40].map(value=><option key={value} value={value}>{value} km</option>)}</select></label>
+    <label>Região<select value={area} onChange={event=>{setArea(event.target.value);clear()}}><option value="">Todas</option>{options?.areas.map(item=><option key={item.name} value={item.name}>{title(item.name)} ({number.format(item.total)})</option>)}</select></label>
+    <label>Plano<select value={pack} onChange={event=>{setPack(event.target.value);clear()}}><option value="">Todos</option>{options?.packages.map(item=><option key={item.name} value={item.name}>{plan(item.name)} ({number.format(item.total)})</option>)}</select></label>
+   </div>
+   <div className="plan-teams" role="group" aria-label="Equipes">{teams.map(team=><button key={team} type="button" aria-pressed={picked.includes(team)} disabled={!!busy} onClick={()=>{setPicked(list=>list.includes(team)?list.filter(item=>item!==team):[...list,team]);clear()}}><i style={{background:color(team)}}/>{short(team)}</button>)}
+    {teams.length>1&&<button type="button" className="plan-link" disabled={!!busy} onClick={()=>{setPicked(picked.length===teams.length?[]:teams);clear()}}>{picked.length===teams.length?'Limpar':'Todas'}</button>}</div>
+   {!teams.length&&<p className="warning">Nenhuma equipe está vinculada à sua conta.</p>}
+   <div className="plan-actions">
+    <button type="button" className="primary" disabled={!!busy||!picked.length||Number(limit||1)<1||Number(limit||1)>100} onClick={()=>void suggest()}><Sparkles size={16}/> {busy==='all'?'Calculando…':'Sugerir programação'}</button>
+    {start?<button type="button" onClick={()=>{setStart(null);clear()}}><X size={15}/> Tirar ponto de partida</button>:<button type="button" aria-pressed={placing} onClick={()=>setPlacing(value=>!value)}><Crosshair size={16}/> {placing?'Clique no mapa':'Escolher ponto de partida'}</button>}
+    <label className="plan-check"><input type="checkbox" checked={blocked} onChange={event=>{setBlocked(event.target.checked);clear()}}/> Incluir as que voltaram com impedimento</label>
+   </div>
+   {error&&<p role="alert" className="warning">{error}</p>}{notice&&<p role="status" className="notice">{notice}</p>}
+   {rain&&<p className="plan-rain"><CloudRain size={17}/> Previsão de {result!.weather!.kind==='storm'?'chuva com trovoada':'chuva'} em Osório neste dia{result!.weather!.when.length?' '+result!.weather!.when.map(name=>PERIODS[name]||name).join(' e '):''}.</p>}
+  </section>
+  <div className="plan-layout">
+   <div ref={element} className="services-map plan-map" data-placing={placing||undefined} role="region" aria-label="Mapa da sugestão"/>
+   <aside className="plan-list" aria-busy={busy==='all'}>
+    {!result&&<p className="muted">{busy==='all'?'Procurando os serviços mais próximos entre si…':options?`${orders(options.counts.ready)} prontas para programar nas suas equipes. Escolha as equipes e peça a sugestão.`:'Lendo a base de dados…'}</p>}
+    {result?.groups.map(group=>{const items=chosen(group),shown=open===group.team,cents=(group.planned_cents||0)+selectedCents(group),places=[...new Set(items.map(item=>title(item.area)))];return <article key={group.team} className="plan-group" data-open={shown||undefined}>
+     <button type="button" className="plan-head" aria-expanded={shown} onClick={()=>setOpen(shown?'':group.team)}><i style={{background:color(group.team)}}/><b>{short(group.team)}</b><span>{group.off?group.off:group.items.length?`${orders(items.length)} em ${new Set(items.map(item=>item.lat+','+item.lng)).size} ${new Set(items.map(item=>item.lat+','+item.lng)).size===1?'poste':'postes'} · ${number.format(distance(items.map(item=>[item.lat,item.lng])))} km`:done.includes(group.team)?'Programada agora':group.load>=group.limit?'Dia completo':'Nenhuma ordem perto'}</span></button>
+     <p>{places.slice(0,3).join(', ')}{places.length>0&&' · '}{group.load?`${number.format(group.load)} já no dia`:'Dia livre'}{group.goal_cents&&group.planned_cents!==undefined?cents?` · ${money(cents)}, ${Math.round(cents/group.goal_cents*100)}% da meta`:' · serviços sem preço no catálogo':''}</p>
+     {group.left>0&&<p className="plan-left">{group.left===1?'Sobra':'Sobram'} {orders(group.left)} nos mesmos postes. Aumente “Ordens por equipe” para fazer tudo de uma vez.</p>}
+     {shown&&group.items.length>0&&<ol>{group.items.map(item=><li key={item.order}><label><input type="checkbox" checked={!off.has(item.order)} disabled={!!busy} onChange={()=>setOff(previous=>{const next=new Set(previous);if(!next.delete(item.order))next.add(item.order);return next})}/><span><b>{item.order}</b><em>{item.type}</em>{item.priority&&<em>{item.priority}</em>}{item.cents?<em>{money(item.cents)}</em>:null}
+      <small>{item.description||'Sem descrição'}{item.al&&` · AL ${item.al}`}</small>{item.kind>0&&<small className="plan-back">Voltou em {br(item.last_date)}{item.reason&&`: ${item.reason}`}</small>}{item.recovered&&<small>Posição de outra ordem do mesmo poste</small>}</span></label></li>)}</ol>}
+     {group.items.length>0&&<div className="plan-group-actions"><button type="button" className="primary" disabled={!!busy||!items.length} onClick={()=>void program(group)}>{busy===group.team?'Aguarde…':`Programar ${items.length}`}</button><button type="button" disabled={!!busy||!items.length} onClick={()=>onAdjust(items.map(item=>item.order),group.team,result.date)}>Ajustar antes</button>{!start&&!group.planned.length&&<button type="button" disabled={!!busy} onClick={()=>void another(group)}><RefreshCw size={14}/> Outra região</button>}</div>}
+    </article>})}
+    {counts&&<details className="plan-out"><summary>O que ficou fora da sugestão</summary><ul>
+     {counts.blocked>0&&<li><b>{number.format(counts.blocked)}</b> {blocked?'voltaram com impedimento e foram incluídas':'voltaram com impedimento e pedem solução antes'}: {result!.reasons.map(item=>`${item.name} (${item.total})`).join(', ')}.</li>}
+     {counts.no_gps>0&&<li><b>{number.format(counts.no_gps)}</b> sem GPS na base de dados.</li>}
+     {counts.suspect>0&&<li><b>{number.format(counts.suspect)}</b> com GPS suspeito, longe do próprio alimentador: {result!.suspects.slice(0,8).map(item=>`${item.order} (${item.al}, ${item.km} km)`).join(', ')}.</li>}
+     {counts.handoff>0&&<li><b>{number.format(counts.handoff)}</b> em repasse entre os programadores.</li>}
+     {counts.no_team>0&&<li><b>{number.format(counts.no_team)}</b> de tipo que as equipes escolhidas não fazem, ou sem tipo.</li>}
+    </ul><p>Distâncias em linha reta. A sugestão usa prioridade, tipo da equipe e proximidade; confira antes de programar.</p></details>}
+   </aside>
+  </div>
+ </div>;
+}

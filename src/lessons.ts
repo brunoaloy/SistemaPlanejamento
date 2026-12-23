@@ -21,6 +21,7 @@ const warnings:LessonStep={title:'Quando aparecer “Confira antes de programar�
 const extras:LessonStep={section:'Demandas Extras',target:'botao:Nova demanda extra',title:'Demandas extras',text:'São os serviços fora do plano. Ela só aparece no calendário quando tem equipe e data de programação.'};
 const absence:LessonStep={section:'Indisponibilidades',target:'botao:Nova indisponibilidade',title:'Folgas e afastamentos',text:'Lance folga, férias ou afastamento das suas equipes. Quem for programar nesse dia recebe um aviso.'};
 const absenceList:LessonStep={section:'Indisponibilidades',target:'.unavailability-panel',title:'Errou? Dá para corrigir',text:'Editar e Excluir aparecem nos lançamentos das suas equipes. A mudança vale para todas as equipes daquele lançamento.'};
+const smart:LessonStep={section:'Planejamento inteligente',target:'.plan-form',title:'Peça uma sugestão',text:'Escolha a data e as equipes. O sistema junta ordens próximas pelo GPS e mostra no mapa. Nada é gravado até você clicar em Programar.'};
 const areaMap:LessonStep={section:'Mapa',target:'.map-tabs',title:'Veja no mapa',text:'O mapa do dia mostra os serviços programados. Falta programar por área mostra onde estão as ordens que ainda esperam data.'};
 const dailyReport:LessonStep={section:'Relatórios',target:'.daily-report',title:'Fechamento do dia por equipe',text:'Escolha a data para ver programadas, executadas, valor e quanto falta para a meta. Clique em um número para ver as ordens.'};
 const reasons:LessonStep={section:'Relatórios',target:'.reason-report',title:'Por que não foi feito',text:'Os motivos do mês, por equipe, comparados com o mês anterior. Ele só é tão bom quanto os motivos que são lançados.'};
@@ -41,7 +42,7 @@ export const lessons:Record<GuideRole,Lesson[]>={
    {title:'Desligamento',text:'Ao programar, escolha Com desligamento, informe a SI e marque as outras equipes que participam. No dia, vocês recebem um aviso ao entrar.'}]},
   {title:'Retorno, mapa e ajuda',steps:[
    {title:'Quem lança o retorno',text:'É o supervisor. Se uma ordem ficou aberta em um dia que já passou, o sistema não deixa programar de novo até o retorno ser lançado. Peça a ele.'},
-   areaMap,search,report,help]},
+   areaMap,smart,search,report,help]},
  ],
  supervisor:[
   {title:'O seu dia',steps:[

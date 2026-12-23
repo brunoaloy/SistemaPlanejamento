@@ -349,25 +349,62 @@ class GoogleImportTest(unittest.TestCase):
         self.assertEqual(self.call(profile,"admin-a",{"role":"viewer","team_codes":[team]})[0],200)
         self.assertEqual(self.call(f"/planning/suggestions?date={tomorrow}&team={team}&limit=2","usuario")[0],403)
         self.assertEqual(self.call(profile,"admin-a",{"role":"planner","team_codes":[team],"write_modules":["planning"]})[0],200)
+        # sem GPS não há sugestão, só a contagem
         status,preview=self.call(f"/planning/suggestions?date={tomorrow}&team={team}&limit=2","usuario")
-        self.assertEqual(status,200)
-        items=preview["groups"][0]["items"]
-        self.assertEqual(len(items),2)
-        batch={"items":[{"id":item["id"],"revision":item["revision"]} for item in items],
-               "team_code":team,"scheduled_date":tomorrow,"capacity_limit":2}
-        self.assertEqual(self.call("/program-services/schedule-pending","usuario",batch)[1].get("scheduled"),2)
-        status,preview=self.call(f"/planning/suggestions?date={tomorrow}&team={team}&limit=2","usuario")
-        self.assertEqual((preview["groups"][0]["load"],preview["groups"][0]["items"]),(2,[]))
-        with closing(self.app.connect()) as db:
-            left=db.execute("SELECT id,revision FROM program_services WHERE execution_order='503'").fetchone()
-        over=dict(batch,items=[{"id":left[0],"revision":left[1]}])
-        self.assertEqual(self.call("/program-services/schedule-pending","usuario",over)[0],409)
+        self.assertEqual((status,preview["counts"]["no_gps"],preview["groups"][0]["items"]),(200,3,[]))
 
         self.assertEqual(self.call("/admin/agent","usuario")[0],403)
         self.assertEqual(self.call("/admin/agent/run","usuario",{})[0],403)
         self.assertEqual(self.call("/admin/agent","admin-a")[1]["pending"],False)
         self.assertEqual(self.call("/admin/agent/run","admin-a",{})[0],202)
         self.assertTrue(self.call("/admin/agent","admin-a")[1]["pending"])
+
+    def test_planning_suggests_nearby_orders_from_the_base(self):
+        team,other="RS-OSO-V002M","RS-OSO-T001M"; when=(datetime.now()+timedelta(days=2)).date().isoformat(); past="2026-12-01"
+        self.call(f"/admin/users/{self.user_ids['usuario']}/role","admin-a",{"role":"planner","team_codes":[team],"write_modules":["planning"]})
+        # rua A: 5 ordens a cada 100 m; longe dali, uma urgente sozinha
+        base={"701":(-29.9000,-50.1),"702":(-29.9010,-50.1),"703":(-29.9020,-50.1),"704":(-29.9030,-50.1),"705":(-29.9040,-50.1),"706":(-29.5,-50.1),
+              "707":None,"708":None,"709":(-29.9005,-50.1),"710":(-29.9006,-50.1),"711":(-29.9007,-50.1),"712":(-29.9008,-50.1),"713":(-29.9009,-50.1)}
+        self.preview("plan",orders=tuple(base))
+        for item in self.app._google_previews["plan"]["items"]:
+            order=item["execution_order"]; point=base[order]
+            item["data"].update({"EQUIPE PEP":"TT" if order=="709" else "LV","PRIO DEF":"A" if order=="706" else "P2","CONJUNTO":"TORRES 1" if order=="706" else "OSORIO 1","GEO ANTIGO":"333333" if order in ("701","707") else order+"000",
+                "LATITUDE DEFEITO":str(point[0]).replace(".",",") if point else "","LONGITUDE DEFEITO":str(point[1]).replace(".",",") if point else ""})
+        self.assertEqual(self.commit("plan")[0],200)
+        with closing(self.app.connect()) as db,db:
+            db.execute("PRAGMA foreign_keys=OFF")
+            for order,status,reason,date_,code in (("710","Executado","",past,team),("711","Não executado","Cesto duplo",past,team),("712","Reprogramar","Clima / Tempo",past,team),("713","","",when,other)):
+                row=db.execute("INSERT INTO program_services(execution_order,team_code,scheduled_date,status,reason,created_at,updated_at) VALUES(?,?,?,?,?,?,?)",(order,code,date_,status,reason,past,past)).lastrowid
+                if status: db.execute("INSERT INTO service_return_history(execution_order,program_service_id,team_code,scheduled_date,status,reason,observation,changed_by,changed_at) VALUES(?,?,?,?,?,?,'','x',?)",(order,row,code,date_,status,reason,past))
+            # 703 já esperava na fila, sem data
+            queued=db.execute("INSERT INTO program_services(execution_order,team_code,scheduled_date,created_at,updated_at) VALUES('703','','',?,?)",(past,past)).lastrowid
+        ask=lambda extra="",user="usuario",code=team: self.call(f"/planning/suggestions?date={when}&team={code}&{extra}",user)
+        orders=lambda reply:[item["order"] for item in reply[1]["groups"][0]["items"]]
+        reply=ask("limit=20"); self.assertEqual(reply[0],200)
+        # fica na rua com mais serviço; 707 usa o GPS do mesmo poste; executada, já programada, impedida, sem GPS e de outro tipo ficam fora
+        self.assertEqual(set(orders(reply)),{"701","702","703","704","705","707","712"})
+        group=reply[1]["groups"][0]
+        self.assertTrue(next(item for item in group["items"] if item["order"]=="707")["recovered"])
+        self.assertLess(group["km"],.6); self.assertNotIn("cents",group["items"][0])
+        self.assertEqual({key:reply[1]["counts"][key] for key in ("no_gps","blocked","no_team","ready")},{"no_gps":1,"blocked":1,"no_team":1,"ready":8})
+        self.assertIn("711",orders(ask("limit=20&blocked=1")))
+        self.assertEqual(orders(ask("limit=5&start=-29.501,-50.1")),["706"])
+        self.assertEqual(orders(ask("limit=5&area=TORRES%201")),["706"])
+        self.assertEqual(orders(ask("limit=5&avoid=-29.902,-50.1")),["706"])
+        self.assertNotIn("701",orders(ask("limit=20&taken=701,702")))
+        for wrong in ("limit=101","radius=0","start=abc,1","limit=x"): self.assertEqual(ask(wrong)[0],400)
+        self.assertEqual(ask(code=other)[0],403)
+        self.assertEqual(self.call(f"/planning/suggestions?date={past}&team={team}","usuario")[0],400)
+        # programar grava na ordem do caminho e completa o cadastro que estava na fila
+        path=orders(reply)
+        status,saved=self.call("/program-services/bulk","usuario",{"team_code":team,"scheduled_date":when,"items":[{"execution_order":order} for order in path]})
+        if status==409: status,saved=self.call("/program-services/bulk","usuario",{"team_code":team,"scheduled_date":when,"items":[{"execution_order":order} for order in path],"unavailability_ack":saved["acknowledgment"]})
+        self.assertEqual((status,saved["created"]),(201,7))
+        with closing(self.app.connect()) as db:
+            self.assertEqual([row[0] for row in db.execute("SELECT execution_order FROM program_services WHERE team_code=? AND scheduled_date=? ORDER BY sequence_no",(team,when))],path)
+            self.assertEqual([row[0] for row in db.execute("SELECT id FROM program_services WHERE execution_order='703'")],[queued])
+        after=ask("limit=10")[1]["groups"][0]
+        self.assertEqual((after["load"],len(after["planned"]),after["items"]),(7,7,[]))
 
     def test_service_type_matches_team_type(self):
         accepts=self.app.team_accepts_service

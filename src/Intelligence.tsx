@@ -1,6 +1,6 @@
 import {useEffect,useState} from 'react';
-import {Activity,BrainCircuit,ChartNoAxesCombined,RefreshCw,CalendarDays,ListChecks} from 'lucide-react';
-import {todayISO,br} from './calendarDates';
+import {Activity,BrainCircuit,ChartNoAxesCombined,RefreshCw,ListChecks} from 'lucide-react';
+import {br} from './calendarDates';
 import './intelligence.css';
 
 type Metrics = {scheduled:number;executed:number;not_executed:number;reschedule:number;no_return:number;overdue:number;ups:number;executed_ups:number;price_cents:number;executed_price_cents:number;executed_without_total:number;without_total:number;extra:number;extra_executed:number;extra_pending:number;shutdown:number;shutdown_executed:number};
@@ -77,59 +77,6 @@ export function OperationalIntelligence(){
    </section>
    <section className="panel"><h2>Motivos de não execução</h2>{report.current.reasons.length?<div className="intelligence-reasons">{report.current.reasons.slice(0,12).map(reason=><div key={reason.label}><span>{reason.label}</span><strong>{reason.count}</strong></div>)}</div>:<p>Nenhum motivo registrado no período.</p>}</section>
   </>}
- </div>;
-}
-
-type Suggestion={id:number;revision:number;order:string;description:string;al:string;service_type:string;priority?:string;cents?:number|null};
-type Group={team:string;load:number;capacity:number;unavailable:boolean;items:Suggestion[];current_cents?:number;suggested_cents?:number;target_cents?:number|null};
-type Preview={date:string;limit:number;groups:Group[];candidates:number;skipped:number;incompatible:number;no_room:number};
-export function SmartPlanning({teams,onChanged}:{teams:string[];onChanged:()=>void}){
- const [date,setDate]=useState(todayISO);
- const [limit,setLimit]=useState(10);
- const [selectedTeams,setSelectedTeams]=useState<string[]>([]);
- const [preview,setPreview]=useState<Preview|null>(null);
- const [selected,setSelected]=useState<number[]>([]);
- const [loading,setLoading]=useState(false);
- const [saving,setSaving]=useState<string|null>(null);
- const [error,setError]=useState('');
- const [notice,setNotice]=useState('');
- function reset(){setPreview(null);setSelected([]);setNotice('');setError('')}
- async function generate(){
-  reset();setLoading(true);
-  try{
-   const query=new URLSearchParams({date,limit:String(limit)});
-   selectedTeams.forEach(team=>query.append('team',team));
-   const result=await request<Preview>('/api/planning/suggestions?'+query);
-   setPreview(result);
-  }catch(error){setError(message(error))}
-  finally{setLoading(false)}
- }
- async function apply(group:Group){
-  if(!preview)return;
-  const items=group.items.filter(item=>selected.includes(item.id)).map(({id,revision})=>({id,revision}));
-  if(!items.length||!window.confirm('Programar '+items.length+' ordem(ns) para '+group.team+' em '+br(preview.date)+'?'))return;
-  setSaving(group.team);setError('');
-  try{
-   const result=await request<{scheduled:number}>('/api/program-services/schedule-pending',{items,team_code:group.team,scheduled_date:preview.date,capacity_limit:preview.limit});
-   setNotice(result.scheduled+' ordem(ns) programada(s) para '+group.team+'. Gere uma nova sugestão para revisar a capacidade.');
-   setPreview(null);setSelected([]);onChanged();
-  }catch(error){setError(message(error))}
-  finally{setSaving(null)}
- }
- return <div className="intelligence-page"><section className="panel">
-  <div className="panelhead"><div><h2><CalendarDays size={19}/> Sugestão de distribuição</h2><p>A sugestão respeita o tipo de cada ordem (EQUIPE PEP): TT só para equipes T, LV e PV só para equipes V e P, LM só para equipes O. A distribuição considera prioridade, proximidade das coordenadas, carga, meta financeira e disponibilidade. Revise a sugestão antes de programar.</p></div></div>
-  <div className="intelligence-controls"><label>Data<input type="date" min={todayISO()} value={date} disabled={loading||!!saving} onChange={event=>{setDate(event.target.value);reset()}}/></label><label>Limite de serviços por equipe<input type="number" min={1} max={100} value={limit} disabled={loading||!!saving} onChange={event=>{setLimit(Number(event.target.value));reset()}}/></label><button className="primary" disabled={loading||!!saving||!selectedTeams.length||!date||limit<1||limit>100} onClick={()=>void generate()}>{loading?'Calculando…':'Gerar sugestão'}</button></div>
-  <fieldset className="intelligence-team-select"><legend>Equipes aptas e autorizadas</legend>{teams.map(team=><label key={team}><input type="checkbox" disabled={loading||!!saving} checked={selectedTeams.includes(team)} onChange={event=>{setSelectedTeams(previous=>event.target.checked?[...previous,team]:previous.filter(code=>code!==team));reset()}}/>{team}</label>)}</fieldset>
-  {!teams.length&&<p className="warning">Nenhuma equipe primária está vinculada ao seu perfil.</p>}
-  {error&&<p role="alert" className="warning">{error}</p>}{notice&&<p role="status" className="notice">{notice}</p>}
- </section>
- {preview&&<section className="panel"><div className="panelhead"><div><h2>Prévia para {br(preview.date)}</h2><p>{preview.candidates} registros da fila avaliados · {preview.skipped} registros sem condição de lançamento · {preview.no_room} sem vaga no limite diário · {preview.incompatible} sem equipe compatível entre as selecionadas (TT só para equipes T; LV e PV só para V e P; PO só para P; LM só para O; tipos não identificados exigem revisão). Selecione as ordens que deseja confirmar.</p></div></div>
-  <div className="intelligence-groups">{preview.groups.map(group=><article className="intelligence-group" key={group.team}><div className="intelligence-group-heading"><div><h3>{group.team}</h3><small>{group.unavailable?'Indisponível no dia':group.load+' serviços/demandas já programados · '+group.capacity+' vagas de referência'}</small>{group.current_cents!==undefined&&<small>Programado {money(group.current_cents)} · Sugestão {money(group.suggested_cents||0)}{group.target_cents?(' · Meta '+money(group.target_cents)):''}</small>}</div>
-   <button className="primary" disabled={!!saving||!group.items.some(item=>selected.includes(item.id))} onClick={()=>void apply(group)}>{saving===group.team?'Programando…':'Confirmar selecionadas'}</button></div>
-   {group.items.length?<><label className="intelligence-select-all"><input type="checkbox" checked={group.items.every(item=>selected.includes(item.id))} disabled={!!saving} onChange={event=>setSelected(previous=>event.target.checked?[...new Set([...previous,...group.items.map(item=>item.id)])]:previous.filter(id=>!group.items.some(item=>item.id===id)))}/> Selecionar todas desta equipe</label>
-    {group.items.map(item=><label className="intelligence-order" key={item.id}><input type="checkbox" checked={selected.includes(item.id)} disabled={!!saving} onChange={event=>setSelected(previous=>event.target.checked?[...previous,item.id]:previous.filter(id=>id!==item.id))}/><span><b>{item.order}</b>{item.service_type&&<em className="service-type">{item.service_type}</em>}{item.priority&&<em className="service-type">{item.priority}</em>}{item.cents!=null&&<small>{money(item.cents)}</small>}<small>{item.description||'Descrição indisponível'}{item.al?' · '+item.al:''}</small></span></label>)}</>:<p>Nenhuma sugestão para esta equipe.</p>}
-  </article>)}</div>
- </section>}
  </div>;
 }
 
