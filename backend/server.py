@@ -4627,7 +4627,7 @@ class Handler(BaseHTTPRequestHandler):
       if not oldrow: results.append({'line':idx,'execution_order':os,'kind':'new','issue':'Nova ordem','data':data,'differences':{}}); continue
       old=payload(oldrow); diffs={k:{'old':str(old.get(k,'') or ''),'new':str(v or '')} for k,v in data.items() if str(old.get(k,'') or '').strip()!=str(v or '').strip()}
       results.append({'line':idx,'execution_order':os,'kind':'update' if diffs else 'same','issue':'Dados diferentes — requer confirmação' if diffs else 'Já existe e está igual','data':data,'differences':diffs})
-    send(self,200,{'items':results,'new_count':sum(x['kind']=='new' for x in results),'changed_count':sum(x['kind']=='update' for x in results),'same_count':sum(x['kind']=='same' for x in results),'invalid_count':sum(x['kind'] in ('invalid','duplicate-paste') for x in results)})
+    return send(self,200,{'items':results,'new_count':sum(x['kind']=='new' for x in results),'changed_count':sum(x['kind']=='update' for x in results),'same_count':sum(x['kind']=='same' for x in results),'invalid_count':sum(x['kind'] in ('invalid','duplicate-paste') for x in results)})
    if path=='/api/settings': return send(self,405,{'error':'A identificação agora vem da conta autenticada.'})
    if path=='/api/base/bulk-save':
     items=p.get('items',[]); approved=set(order_text(x) for x in p.get('approved_updates',[])); month=str(p.get('package_month','')).strip()
