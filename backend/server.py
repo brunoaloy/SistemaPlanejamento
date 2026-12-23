@@ -2427,6 +2427,46 @@ def supervisor_schedule(c,user):
  result['schedule'].sort(key=lambda entry:(not entry['planner'],entry['planner']))
  return result
 
+# Previsão do INMET para Osório, buscada pelo servidor e guardada em memória; a tela nunca espera por ela.
+WEATHER_CITY=('4313508','Osório')
+_weather={}
+
+def fetch_weather():
+ from urllib.request import Request, urlopen
+ with urlopen(Request('https://apiprevmet3.inmet.gov.br/previsao/'+WEATHER_CITY[0],headers={'User-Agent':'weather-client/1.0'}),timeout=20) as response:
+  days=json.loads(response.read(4*1024*1024))[WEATHER_CITY[0]]
+ result={}
+ for day,data in days.items():
+  periods={name:data[name] for name in ('manha','tarde','noite') if isinstance(data.get(name),dict)} or {'dia':data}
+  first=next(iter(periods.values()))
+  result[datetime.datetime.strptime(day,'%d/%m/%Y').date().isoformat()]={'min':int(first['temp_min']),'max':int(first['temp_max']),'periods':{name:str(value['resumo'])[:120] for name,value in periods.items()}}
+ _weather.update(days=result)
+
+def weather_kind(text):
+ text=service_price_key(text)
+ for kind,words in (('storm',('TROVOADA','TEMPESTADE','GRANIZO')),('rain',('CHUVA','CHUVISCO','PANCADA','GAROA')),('cloud',('NUBLADO','ENCOBERTO','MUITAS NUVENS','NEVOEIRO','NEVOA')),('part',('NUVENS',))):
+  if any(word in text for word in words): return kind
+ return 'sun'
+
+def weather_day(day,hour=0):
+ """O pior tempo do que ainda resta do dia, e em que parte dele."""
+ data=_weather.get('days',{}).get(day)
+ if not data: return None
+ left={name:text for name,text in data['periods'].items() if hour<{'manha':12,'tarde':18}.get(name,24)}
+ kinds={name:weather_kind(text) for name,text in left.items()}; rank=['sun','part','cloud','rain','storm']; worst=max(kinds.values(),key=rank.index)
+ where=[name for name,kind in kinds.items() if kind==worst]
+ return {'min':data['min'],'max':data['max'],'kind':worst,'when':where if worst in ('rain','storm') and len(where)<len(kinds) else [],'periods':left}
+
+def weather_summary():
+ now=datetime.datetime.now(); today=weather_day(now.date().isoformat(),now.hour)
+ return {'city':WEATHER_CITY[1],'today':today,'tomorrow':weather_day((now.date()+datetime.timedelta(days=1)).isoformat())} if today else None
+
+def weather_loop():
+ while True:
+  try: fetch_weather(); wait=3600
+  except Exception as error: LOGGER.warning('Previsão do tempo indisponível: %s',type(error).__name__); wait=600
+  time.sleep(wait)
+
 def my_day(c,user):
  """Tela inicial: o que precisa de ação hoje, dentro das equipes da conta."""
  if user.get('profile')=='planner': return {**planner_schedule(c,user),**team_overview(c,user)}
@@ -3043,7 +3083,7 @@ class Handler(BaseHTTPRequestHandler):
    if not self._require_admin(): return
    with database() as c: return send(self,200,{'active':sheet_check_active(),'result':saved_sheet_check(c)})
   if path=='/api/my-day':
-   with database() as c: return send(self,200,my_day(c,self.user))
+   with database() as c: return send(self,200,{**my_day(c,self.user),'weather':weather_summary()})
   if path=='/api/operations/pending':
    try:
     with database() as c:
@@ -4786,4 +4826,5 @@ if __name__=='__main__':
  print('Autenticacao individual por sessao habilitada; o primeiro administrador deve ser configurado em localhost.')
  if not login_ready(): LOGGER.critical('O servidor subiu sem conseguir conferir senhas; o login não vai funcionar neste processo.')
  threading.Thread(target=sheet_check_loop,daemon=True).start()
+ threading.Thread(target=weather_loop,daemon=True).start()
  ThreadingHTTPServer((HOST,PORT),Handler).serve_forever()

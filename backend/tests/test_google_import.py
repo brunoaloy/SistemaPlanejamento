@@ -626,6 +626,13 @@ class GoogleImportTest(unittest.TestCase):
         self.assertEqual(launch("usuario", previous=before)[0], 201)
         with closing(self.app.connect()) as db:
             self.assertEqual([tuple(row) for row in db.execute("SELECT team_code,scheduled_date,status,reason FROM program_services WHERE execution_order='9101' ORDER BY id")], [(team, past, "Reprogramar", "Clima / Tempo"), (other, ahead, "", "")])
+        # previsão do tempo: o pior do que resta do dia, e nada na tela quando não há previsão
+        self.assertIsNone(self.call("/my-day", "usuario")[1]["weather"])
+        days = {today.isoformat(): {"min": 24, "max": 38, "periods": {"manha": "Poucas nuvens", "tarde": "Nublado com pancadas de chuva e trovoadas isoladas", "noite": "Encoberto com chuvisco"}}}
+        with patch.dict(self.app._weather, {"days": days}):
+            self.assertEqual([(day["kind"], day["when"]) for day in (self.app.weather_day(today.isoformat(), 8), self.app.weather_day(today.isoformat(), 19))], [("storm", ["tarde"]), ("rain", [])])
+            for user in ("usuario", "admin-a"):
+                self.assertEqual(self.call("/my-day", user)[1]["weather"]["today"]["max"], 38)
         # sem o componente de senhas o servidor assume a falha, em vez de dizer que a senha está errada
         self.assertTrue(self.call("/health")[1]["login"])
         with patch.object(self.app.hashlib, "pbkdf2_hmac", side_effect=AttributeError):

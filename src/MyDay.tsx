@@ -1,5 +1,5 @@
 import {useEffect,useState} from 'react';
-import {ArrowRight,CheckCircle2,Users} from 'lucide-react';
+import {ArrowRight,CheckCircle2,Cloud,CloudLightning,CloudRain,CloudSun,Sun,Users} from 'lucide-react';
 import {br} from './calendarDates';
 import PlannerDay,{sumDay,type PlannerDayData} from './PlannerDay';
 import {teamKind,teamLetter} from './teamKinds';
@@ -7,7 +7,9 @@ import SheetCheck,{sheetTotal,type SheetSummary} from './SheetCheck';
 
 type Missing={id:number;execution_order:string;team_code:string;scheduled_date:string;days_late:number;siga_status:string;description:string};
 type Row={team:string;today:number;returned:number;next:number;week:number;week_returned:number;off:string;next_off:string;shutdown:boolean;next_shutdown:boolean;goal_cents?:number|null;cents?:number};
-type Overview={rows:Row[];goal?:{cents:number;teams:number};next_date:string;shutdowns_without_si:{date:string;teams:string[];orders:string[]}[];extras_waiting:number;received:number;given_back:number;unscheduled:number;today:string};
+type WeatherDay={min:number;max:number;kind:keyof typeof SKY;when:string[];periods:Record<string,string>};
+type Weather={city:string;today:WeatherDay;tomorrow:WeatherDay|null};
+type Overview={weather?:Weather|null;rows:Row[];goal?:{cents:number;teams:number};next_date:string;shutdowns_without_si:{date:string;teams:string[];orders:string[]}[];extras_waiting:number;received:number;given_back:number;unscheduled:number;today:string};
 type MyDayData=Overview&{
  login_ready?:boolean;sheet_check?:SheetSummary|null;
  plan:PlannerDayData|null;value?:{cents:number;unpriced:number}[];
@@ -26,6 +28,18 @@ export function greeting(name:string){const hour=new Date().getHours();return (h
 export function todayLabel(){return capital(longDay.format(new Date()))}
 // O próximo dia útil só é "amanhã" quando é mesmo o dia seguinte.
 function nextLabel(data:Overview){return dateOf(data.next_date).getTime()-dateOf(data.today).getTime()<30*3600000?'amanhã':weekday.format(dateOf(data.next_date)).replace('-feira','')}
+
+const SKY={sun:[Sun,'Sol'],part:[CloudSun,'Poucas nuvens'],cloud:[Cloud,'Nublado'],rain:[CloudRain,'Chuva'],storm:[CloudLightning,'Chuva com trovoada']} as const;
+const PERIODS:Record<string,[string,string]>={manha:['Manhã','de manhã'],tarde:['Tarde','à tarde'],noite:['Noite','à noite'],dia:['Dia','']};
+const sky=(day:WeatherDay)=>[SKY[day.kind][1],day.when.map(name=>PERIODS[name]?.[1]).join(' e ')].filter(Boolean).join(' ');
+const detail=(title:string,day:WeatherDay)=>`${title}: ${day.min}° a ${day.max}°\n`+Object.entries(day.periods).map(([name,text])=>`${PERIODS[name]?.[0]||name}: ${text}`).join('\n');
+
+// Previsão do INMET, só para consulta. Some da faixa se o servidor não conseguir buscar.
+function WeatherCell({weather}:{weather:Weather}){
+ const {today,tomorrow}=weather,Icon=SKY[today.kind][0];
+ return <div className="day-weather" data-kind={today.kind} title={[detail(`Hoje em ${weather.city}`,today),tomorrow&&detail('Amanhã',tomorrow),'Fonte: INMET'].filter(Boolean).join('\n\n')}>
+  <Icon size={30} aria-hidden="true"/><div><b>{today.min}° a {today.max}° · {weather.city}</b><span>{sky(today)}</span>{tomorrow&&<small>Amanhã: {tomorrow.min}° a {tomorrow.max}°, {sky(tomorrow).toLowerCase()}</small>}</div></div>;
+}
 
 function Progress({label,done,total,tone}:{label:string;done:number;total:number;tone:string}){
  const share=total?Math.round(done/total*100):0;
@@ -90,6 +104,7 @@ export default function MyDay({canReturn,chatUnread,editorOpen,onNavigate,onOpen
    <button type="button" onClick={()=>onOpenDay(result.next_date)}><strong>{number.format(tomorrow)}</strong><span>para {next}</span></button>
    {values&&<button type="button" className="day-money" title={`${capital(next)}: ${money.format(values[1].cents/100)}${values[0].unpriced?`. ${plural(values[0].unpriced,'serviço de hoje sem valor','serviços de hoje sem valor')}`:''}`} onClick={()=>onOpenDay(result.today)}><strong>{reais.format(values[0].cents/100)}</strong><span>programados hoje</span></button>}
    {result.goal&&<button type="button" className="day-money" title={`Soma da meta diária de ${plural(result.goal.teams,'equipe','equipes')}. Equipe de folga, sem serviço no dia, não entra.${values?` O programado hoje é ${Math.floor(values[0].cents/result.goal.cents*100)}% da meta.`:''}`} onClick={()=>onOpenDay(result.today)}><strong>{reais.format(result.goal.cents/100)}</strong><span>meta do dia</span></button>}
+   {result.weather&&<WeatherCell weather={result.weather}/>}
   </section>
   <div className="day-main">
    <section className="day-teams"><h2>{planner?'Sua programação':'Programação das equipes'}</h2>
