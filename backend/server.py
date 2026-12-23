@@ -3855,7 +3855,9 @@ class Handler(BaseHTTPRequestHandler):
      elif type(p.get('entry')) is int and isinstance(p.get('note'),str):
       if not c.execute('UPDATE assistant_log SET note=?,noted_at=? WHERE id=?',(p['note'].strip()[:1000],now,p['entry'])).rowcount: return send(self,404,{'error':'Registro não encontrado.'})
      else: return send(self,400,{'error':'Pedido inválido.'})
-     return send(self,200,assistant_state(c))
+     state=assistant_state(c)
+    # Responde só depois de gravar: quem consultar em seguida já vê o botão como ficou.
+    return send(self,200,state)
    if path=='/api/admin/agent/run':
     if not self._require_admin(): return
     flag=DATA_DIR/'agent_request.flag'

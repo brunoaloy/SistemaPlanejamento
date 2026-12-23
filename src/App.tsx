@@ -980,7 +980,7 @@ export default function App(){
  },[theme]);
  const themeControl=<ThemeSelect value={theme} onChange={setTheme}/>;
  const [saved]=useState(savedScreen);
- const [modalDirty,setModalDirty]=useState(false); const [section,setSectionState]=useState(saved.section||'Meu dia'),[week,setWeek]=useState(()=>saved.week?new Date(saved.week):monday(new Date())),[online,setOnline]=useState(false),[notice,setNotice]=useState(''),[busy,setBusy]=useState(false),[search,setSearch]=useState(saved.search||'');
+ const [modalDirty,setModalDirty]=useState(false); const [section,setSectionState]=useState(saved.section||'Meu dia'),[week,setWeek]=useState(()=>saved.week?new Date(saved.week):monday(new Date())),[online,setOnline]=useState(true),[notice,setNotice]=useState(''),[busy,setBusy]=useState(false),[search,setSearch]=useState(saved.search||'');
  const [calendarData,setCalendarData]=useState<{start:string;end?:string;services:Program[];teams?:string[];dailyGoals?:Record<string,number>;goalWorkdays?:number;shutdowns?:Shutdown[]}>({start:'',services:[]});
  const refreshRequest=useRef<AbortController|null>(null);
  const [pendingPrograms,setPendingPrograms]=useState<Program[]>([]),[teams,setTeams]=useState<Team[]>([]),[unavailabilities,setUnavailabilities]=useState<Unavailability[]>([]),[extraDemands,setExtraDemands]=useState<ExtraDemand[]>([]),[extraCities,setExtraCities]=useState<string[]>([]),[showAdd,setShowAdd]=useState(false),[editing,setEditing]=useState<Program|null>(null);
