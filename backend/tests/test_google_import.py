@@ -402,6 +402,24 @@ class GoogleImportTest(unittest.TestCase):
         for wrong in ("limit=101","radius=0","start=abc,1","limit=x"): self.assertEqual(ask(wrong)[0],400)
         self.assertEqual(ask(code=other)[0],403)
         self.assertEqual(self.call(f"/planning/suggestions?date={past}&team={team}","usuario")[0],400)
+        # sem o OSRM vale a linha reta; com ele, km, minutos e sequência vêm das ruas
+        self.assertFalse(first["road"])
+        self.assertEqual(self.call("/planning/route?points=-29.9,-50.1;-29.8,-50.2","usuario"),(200,{"available":False}))
+        for wrong in ("","-29.9,-50.1","-29.9,x;-29.8,-50.2"): self.assertEqual(self.call(f"/planning/route?points={wrong}","usuario")[0],400)
+        self.assertEqual(self.call("/planning/route?points=-29.9,-50.1;-29.8,-50.2","admin-a")[0],200)
+        def road(service,points,options):
+            size=len(points)
+            if service=="table": return {"destinations":[{"distance":900 if point[0]==-29.904 else 5} for point in points],"distances":[[1000*index for index in range(size)]],"durations":[[60*index for index in range(size)]]}
+            if service=="trip": return {"trips":[{}],"waypoints":[{"waypoint_index":0},*({"waypoint_index":size-1-index} for index in range(1,size-1)),{"waypoint_index":size-1}]}
+            return {"routes":[{"distance":12345,"duration":600,"geometry":{"coordinates":[[-50.1,-29.9],[-50.2,-29.8]]}}],"waypoints":[{"distance":1},{"distance":900}]}
+        with patch.object(self.app,"road_call",side_effect=road):
+            streets=ask("limit=20")[1]["groups"][0]["items"]
+            line=self.call("/planning/route?points=-29.9,-50.1;-29.8,-50.2","usuario")[1]
+        self.assertEqual(line,{"available":True,"km":12.3,"minutes":10,"far":1,"line":[[-29.9,-50.1],[-29.8,-50.2]]})
+        spots=lambda items: list(dict.fromkeys((item["lat"],item["lng"]) for item in items))
+        self.assertEqual(spots(streets),spots(group["items"])[::-1])
+        self.assertEqual({item["order"]:item["road"] for item in streets if item["order"] in ("701","705")},{"701":True,"705":False})
+        self.app._road["base"].clear()
         # programar grava na ordem do caminho e completa o cadastro que estava na fila
         path=orders(reply)
         status,saved=self.call("/program-services/bulk","usuario",{"team_code":team,"scheduled_date":when,"items":[{"execution_order":order} for order in path]})

@@ -13,6 +13,7 @@ from io import BytesIO
 import gzip
 from xml.sax.saxutils import escape
 from zipfile import ZipFile, ZIP_DEFLATED
+import subprocess
 import sqlite3, json, datetime, re, sys, time, unicodedata, uuid, base64, math, heapq
 
 BASE=Path(__file__).resolve().parent
@@ -2147,6 +2148,79 @@ PLANNING_WEIGHT={'A':3,'P1':2}
 
 TEAM_BASE=(-29.8903984,-50.2782501)  # de onde todas as equipes saem, em Osório
 
+# Trajeto pelas ruas: o OSRM roda neste computador, só para o próprio servidor. Sem ele, o sistema usa linha reta.
+ROUTES_DIR=DATA_DIR/'rotas'; ROUTES_PORT=8767
+ROAD_SNAP=500  # metros: ponto mais longe que isso de qualquer rua não tem caminho confiável
+_road={'process':None,'base':{}}; _road_lock=threading.Lock()
+
+def road_job():
+ """Prende o OSRM ao servidor: quando o servidor fecha, de qualquer jeito, o Windows fecha o OSRM junto."""
+ import ctypes
+ kernel=ctypes.WinDLL('kernel32',use_last_error=True); kernel.CreateJobObjectW.restype=ctypes.c_void_p
+ job=ctypes.c_void_p(kernel.CreateJobObjectW(None,None)); limits=(ctypes.c_byte*144)()
+ ctypes.c_uint32.from_buffer(limits,16).value=0x2000  # KILL_ON_JOB_CLOSE
+ if not job or not kernel.SetInformationJobObject(job,9,limits,144): raise OSError('Não foi possível criar o grupo do OSRM.')
+ return kernel,job
+
+def road_loop():
+ """Mantém o OSRM ligado. Se ele cair, tenta de novo com espera cada vez maior."""
+ import ctypes
+ program=ROUTES_DIR/'osrm-routed.exe'
+ if os.name!='nt' or not program.is_file(): LOGGER.info('Mapa de ruas não instalado; distâncias em linha reta.'); return
+ wait=5
+ while True:
+  try:
+   kernel,job=road_job()
+   process=subprocess.Popen([str(program),'-i','127.0.0.1','-p',str(ROUTES_PORT),'-t','2','--algorithm','ch','--max-table-size','300','--max-trip-size','150','--max-viaroute-size','400','litoral.osrm'],
+    cwd=ROUTES_DIR,stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,creationflags=subprocess.CREATE_NO_WINDOW)
+   kernel.AssignProcessToJobObject(job,ctypes.c_void_p(int(process._handle)))
+   _road['process']=process; started=time.time(); process.wait()
+   LOGGER.warning('O OSRM parou (código %s); distâncias em linha reta até voltar.',process.returncode)
+   if time.time()-started>600: wait=5
+  except OSError as error: LOGGER.warning('Não foi possível iniciar o OSRM: %s',error)
+  time.sleep(wait); wait=min(wait*2,600)
+
+def road_call(service,points,options):
+ """Consulta o OSRM local; None quando ele não está disponível ou não acha caminho."""
+ process=_road['process']
+ if not process or process.poll() is not None: return None
+ from http.client import HTTPConnection, HTTPException
+ connection=HTTPConnection('127.0.0.1',ROUTES_PORT,timeout=8)
+ try:
+  connection.request('GET',f"/{service}/v1/driving/{';'.join(f'{lng:.6f},{lat:.6f}' for lat,lng in points)}?{options}"); reply=json.loads(connection.getresponse().read())
+ except (OSError,ValueError,HTTPException): return None
+ finally: connection.close()
+ return reply if reply.get('code')=='Ok' else None
+
+def road_from_base(points):
+ """{ponto: (km, minutos)} da base até cada ponto, pelas ruas. Pontos sem caminho confiável ficam fora."""
+ with _road_lock: known=dict(_road['base'])
+ missing=[point for point in dict.fromkeys(points) if point not in known]
+ for start in range(0,len(missing),200):
+  part=missing[start:start+200]; reply=road_call('table',[TEAM_BASE,*part],'sources=0&annotations=distance,duration')
+  if not reply: break
+  for point,spot,meters,seconds in zip(part,reply['destinations'][1:],reply['distances'][0][1:],reply['durations'][0][1:]):
+   known[point]=(round(meters/1000,1),round(seconds/60)) if meters is not None and spot['distance']<=ROAD_SNAP else None
+ with _road_lock: _road['base'].update({point:known[point] for point in missing if point in known})
+ return {point:known[point] for point in points if known.get(point)}
+
+def road_order(items,origin):
+ """Melhor sequência dos postes pelas ruas, saindo de origin e voltando para a base. Sem o OSRM, mantém a atual."""
+ spots=list(dict.fromkeys((item['lat'],item['lng']) for item in items))
+ if len(spots)<3: return items
+ reply=road_call('trip',[origin,*spots,TEAM_BASE],'source=first&destination=last&roundtrip=false&overview=false')
+ if not reply or len(reply.get('trips',()))!=1: return items
+ place={spot:point['waypoint_index'] for spot,point in zip(spots,reply['waypoints'][1:-1])}
+ return sorted(items,key=lambda item:place[(item['lat'],item['lng'])])
+
+def road_route(points):
+ """Percurso completo pelas ruas, na ordem dada: km, minutos e a linha para o mapa."""
+ reply=road_call('route',points,'overview=full&geometries=geojson&steps=false')
+ if not reply: return {'available':False}
+ route=reply['routes'][0]
+ return {'available':True,'km':round(route['distance']/1000,1),'minutes':round(route['duration']/60),'far':sum(point['distance']>ROAD_SNAP for point in reply['waypoints']),
+  'line':[[round(lat,5),round(lng,5)] for lng,lat in route['geometry']['coordinates']]}
+
 def planning_pace(c):
  """Ordens por dia de cada equipe: a mediana dos dias programados nos últimos 60 dias."""
  today=datetime.date.today(); days={}
@@ -2265,12 +2339,18 @@ def planning_suggestions(c,user,date,teams,limit=0,radius=5,area='',package='',s
  for group in sorted(groups,key=lambda group:(not group['planned'],'VOTP'.find(team_letter(group['team'])),group['team'])):
   size=0 if group['off'] else max(0,group['limit']-group['load'])
   anchors=[start] if start else [(lat,lng) for _,lat,lng in group['planned']]
-  if size: group['items']=nearby_group([item for item in items if accepts(group['team'],item['type'])],size,radius,anchors,avoid,group['planned'][-1][1:] if group['planned'] else TEAM_BASE)
+  origin=tuple(group['planned'][-1][1:]) if group['planned'] else TEAM_BASE
+  if size: group['items']=road_order(nearby_group([item for item in items if accepts(group['team'],item['type'])],size,radius,anchors,avoid,origin),origin)
   used={item['order'] for item in group['items']}; items=[item for item in items if item['order'] not in used]
   spots=[(item['lat'],item['lng']) for item in group['items']]; group['poles']=len(set(spots)); group['left']=sum((item['lat'],item['lng']) in spots and accepts(group['team'],item['type']) for item in items)
   group['km']=round(sum(route_distance(a,b) for a,b in zip(spots,spots[1:])),1)
   if show_total: group.update(planned_cents=values.get((group['team'],date),[0])[0],suggested_cents=sum(price(item['description']) or 0 for item in group['items']),goal_cents=TEAM_DAILY_GOALS.get(group['team']))
   group['items']=[{**{key:value for key,value in item.items() if key!='weight'},**({'cents':price(item['description'])} if show_items else {})} for item in group['items']]
+ roads=road_from_base([(item['lat'],item['lng']) for group in groups for item in group['items']])
+ for group in groups:
+  for item in group['items']:
+   road=roads.get((item['lat'],item['lng'])); item['road']=bool(road)
+   if road: item['base_km'],item['base_min']=road
  result['groups']=groups
  return result
 
@@ -3495,7 +3575,7 @@ class Handler(BaseHTTPRequestHandler):
   if not profile or self.user['role']=='admin': return True
   allowed=False
   if method=='GET':
-   allowed=(path in PROFILE_READ or (profile=='finance' and path=='/api/finance/closing') or (profile in ('planner','supervisor') and 'planning' in self.user['write_modules'] and path=='/api/planning/suggestions') or (self.user['can_view_values'] and path in PROFILE_FINANCE_READ)
+   allowed=(path in PROFILE_READ or (profile=='finance' and path=='/api/finance/closing') or (profile in ('planner','supervisor') and 'planning' in self.user['write_modules'] and path in ('/api/planning/suggestions','/api/planning/route')) or (self.user['can_view_values'] and path in PROFILE_FINANCE_READ)
     or (profile=='supervisor' and path in PROFILE_SUPERVISOR_READ)
     or (profile in ('planner','supervisor') and path=='/api/efficiency')
     or (profile=='supervisor' and self.user['can_export'] and self.user['can_view_values'] and path=='/api/services/export')
@@ -3710,6 +3790,10 @@ class Handler(BaseHTTPRequestHandler):
      c.execute('BEGIN')
      return send(self,200,intelligence_report(c,start,end))
    except ValueError as error: return send(self,400,{'error':str(error)})
+  if path=='/api/planning/route':
+   points=[(parse_coordinate(lat,90),parse_coordinate(lng,180)) for lat,_,lng in (text.partition(',') for text in q.get('points',[''])[0].split(';'))]
+   if not 2<=len(points)<=300 or any(None in point for point in points): return send(self,400,{'error':'Percurso inválido.'})
+   return send(self,200,road_route(points))
   if path=='/api/planning/suggestions':
    try:
     first=lambda key,value='':q.get(key,[value])[0]
@@ -5412,4 +5496,5 @@ if __name__=='__main__':
  if not login_ready(): LOGGER.critical('O servidor subiu sem conseguir conferir senhas; o login não vai funcionar neste processo.')
  threading.Thread(target=sheet_check_loop,daemon=True).start()
  threading.Thread(target=weather_loop,daemon=True).start()
+ threading.Thread(target=road_loop,daemon=True).start()
  Server((HOST,PORT),Handler).serve_forever()
