@@ -1,41 +1,9 @@
-import {useMemo,useRef,useState} from 'react';
-import {ArrowRight,BookOpen,CircleHelp,Search,X} from 'lucide-react';
-import {useAccountPreference} from './accountPreferences';
+import {useEffect,useMemo,useRef,useState} from 'react';
+import {ArrowRight,Check,CircleHelp,GraduationCap,Search,X} from 'lucide-react';
+import Tutorial from './Tutorial';
+import {lessons,type GuideRole} from './lessons';
 
-export type GuideRole='admin'|'planner'|'supervisor'|'finance'|'viewer';
-type Step={section:string;title:string;text:string};
 type Topic={id:string;title:string;section:string;steps:string[];roles?:GuideRole[];needs?:'plan'|'return'};
-
-// Passeio do primeiro acesso: poucas telas, só as que o cargo usa todo dia.
-const tours:Record<GuideRole,Step[]>={
- planner:[
-  {section:'Meu dia',title:'Comece pelo Meu dia',text:'Aqui você vê quantos serviços cada uma das suas equipes tem hoje e nos próximos dias úteis. O zero mostra equipe sem serviço.'},
-  {section:'Cadastro de serviços',title:'Programe no Cadastro de serviços',text:'Novo cadastro lança uma ordem. Lançamento em massa lança várias de uma vez, coladas do Excel. Para mudar data, equipe ou SI, marque o serviço na lista.'},
-  {section:'Calendário',title:'Confira no Calendário',text:'Clique no dia de uma equipe para ver os serviços, ajustar a sequência e copiar a programação para o WhatsApp.'},
-  {section:'Pendências',title:'Olhe as Pendências',text:'Mostra as ordens das suas equipes que precisam de atenção, como as que ficaram sem data ou sem retorno.'},
- ],
- supervisor:[
-  {section:'Meu dia',title:'Comece pelo Meu dia',text:'Mostra os retornos que faltam, os serviços de hoje e do próximo dia útil e a programação de cada equipe.'},
-  {section:'Pendências',title:'Lance os retornos que faltam',text:'As ordens de dias anteriores sem retorno ficam aqui. Quando a ordem não foi executada, o motivo é obrigatório.'},
-  {section:'Calendário',title:'Acompanhe a semana',text:'Clique no dia de uma equipe para abrir os serviços daquele dia.'},
-  {section:'Relatórios',title:'Feche o dia',text:'Escolha a data para ver o resultado por equipe. O relatório semanal fica na mesma tela.'},
- ],
- finance:[
-  {section:'Fechamento',title:'Feche as ordens executadas',text:'Prontas para fechar já têm valor. Conferir reúne as que precisam da sua decisão. Fechadas guarda o que já foi concluído.'},
-  {section:'Valores',title:'Consulte os preços',text:'O valor de referência de cada serviço do catálogo está aqui.'},
-  {section:'Relatórios',title:'Acompanhe os resultados',text:'Veja o que cada equipe executou no dia ou na semana.'},
- ],
- viewer:[
-  {section:'Meu dia',title:'Comece pelo Meu dia',text:'Um resumo do que está programado para hoje.'},
-  {section:'Calendário',title:'Consulte a programação',text:'Clique no dia de uma equipe para ver os serviços. Sua conta consulta, sem alterar.'},
- ],
- admin:[
-  {section:'Meu dia',title:'Comece pelo Meu dia',text:'Retornos que faltam, serviços do dia e o que espera por você.'},
-  {section:'Cadastro de serviços',title:'Cadastro de serviços',text:'Lance uma ordem ou várias de uma vez. Marque os serviços na lista para editar data, equipe e SI, registrar retorno ou remover da programação.'},
-  {section:'Usuários',title:'Contas e permissões',text:'Aprove as contas novas e defina o cargo, as equipes e o que cada pessoa pode fazer.'},
-  {section:'Chat dos admins',title:'Chat dos admins',text:'Os relatos dos colegas chegam aqui. Assuma um chamado para o outro administrador saber que você está cuidando.'},
- ],
-};
 
 const topics:Topic[]=[
  {id:'programar',title:'Programar uma ordem',section:'Cadastro de serviços',needs:'plan',steps:['Clique em Novo cadastro.','Digite a ordem e clique em Consultar Base de dados.','Escolha a equipe e a data. Preencha a SI, se houver.','Clique em Salvar cadastro.']},
@@ -59,22 +27,32 @@ const topics:Topic[]=[
 ];
 
 const plain=(value:string)=>value.normalize('NFD').replace(/\p{Diacritic}/gu,'').toLowerCase();
-const isBoolean=(value:unknown):value is boolean=>typeof value==='boolean';
+type Progress={done:number;total:number;show:boolean};
 
 export default function Guide({role,canPlan,canReturn,quiet,isAllowed,onNavigate}:{
  role:GuideRole;canPlan:boolean;canReturn:boolean;quiet:boolean;isAllowed:(section:string)=>boolean;onNavigate:(section:string)=>void;
 }){
  const dialog=useRef<HTMLDialogElement>(null);
- const [seen,setSeen]=useAccountPreference('planejamento.guide-seen',false,isBoolean);
- // null: fechado; -1: convite; 0 em diante: passo atual.
- const [step,setStep]=useState<number|null>(null);
  const [query,setQuery]=useState('');
- const steps=useMemo(()=>tours[role].filter(item=>isAllowed(item.section)),[role,isAllowed]);
+ const [progress,setProgress]=useState<Progress|null>(null);
+ // Aula aberta agora; o convite aparece uma vez por entrada no sistema, até completar as cinco.
+ const [playing,setPlaying]=useState<number|null>(null),[invited,setInvited]=useState(false);
+ const course=useMemo(()=>lessons[role].map(lesson=>({...lesson,steps:lesson.steps.filter(step=>!step.section||isAllowed(step.section))})).filter(lesson=>lesson.steps.length),[role,isAllowed]);
+ useEffect(()=>{
+  const controller=new AbortController();
+  fetch('/api/account/tutorial',{signal:controller.signal}).then(async response=>{if(!response.ok)return;const state=await response.json() as Progress;setProgress(state);setInvited(state.show)}).catch(()=>undefined);
+  return ()=>controller.abort();
+ },[]);
+ async function save(action:'done'|'later'|'dismiss'){
+  setInvited(false);
+  try{
+   const response=await fetch('/api/account/tutorial',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action})});
+   if(response.ok)setProgress(await response.json());
+  }catch{/* na próxima entrada a aula aparece de novo */}
+ }
+ const next=Math.min(progress?.done??0,course.length-1);
  const available=topics.filter(topic=>isAllowed(topic.section)&&(!topic.roles||topic.roles.includes(role))&&(topic.needs!=='plan'||canPlan)&&(topic.needs!=='return'||canReturn));
  const found=available.filter(topic=>plain(topic.title+' '+topic.steps.join(' ')).includes(plain(query.trim())));
- const current=step??(seen?null:-1);
- function show(index:number){setStep(index);onNavigate(steps[index].section)}
- function finish(){setSeen(true);setStep(null)}
  return <>
   <button type="button" className="workspace-icon-button" title="Ajuda" aria-label="Ajuda" onClick={()=>{setQuery('');dialog.current?.showModal()}}><CircleHelp size={17}/></button>
   <dialog ref={dialog} className="workspace-dialog guide-dialog">
@@ -87,24 +65,16 @@ export default function Guide({role,canPlan,canReturn,quiet,isAllowed,onNavigate
     </details>)}
     {!found.length&&<p className="muted">Nada encontrado. Tente outra palavra ou use Relatar problema ou melhoria.</p>}
    </div>
-   {steps.length>0&&<button type="button" className="notification-line" onClick={()=>{dialog.current?.close();show(0)}}><BookOpen size={18}/> Ver o guia do início</button>}
+   <h3 className="guide-course-title"><GraduationCap size={18}/> Aulas</h3>
+   <ol className="guide-course">{course.map((lesson,index)=><li key={lesson.title}><button type="button" onClick={()=>{dialog.current?.close();setInvited(false);setPlaying(index)}}><span data-done={index<(progress?.done??0)||undefined}>{index<(progress?.done??0)?<Check size={14}/>:index+1}</span>{lesson.title}</button></li>)}</ol>
   </dialog>
-  {current!==null&&!quiet&&steps.length>0&&<section className="guide-card" role="region" aria-label="Guia do sistema" aria-live="polite">
-   {current<0?<>
-    <h2>Primeira vez aqui?</h2>
-    <p>Conheça em {steps.length} passos as telas que você vai usar no dia a dia.</p>
-    <div className="guide-actions"><button type="button" onClick={finish}>Agora não</button><button type="button" className="primary" onClick={()=>show(0)}>Começar</button></div>
-   </>:<>
-    <small>Passo {current+1} de {steps.length}</small>
-    <h2>{steps[current].title}</h2>
-    <p>{steps[current].text}</p>
-    {current===steps.length-1&&<p>Para rever, clique no botão de ajuda, no alto da tela.</p>}
-    <div className="guide-actions">
-     {current<steps.length-1&&<button type="button" onClick={finish}>Sair do guia</button>}
-     {current>0&&<button type="button" onClick={()=>show(current-1)}>Voltar</button>}
-     {current<steps.length-1?<button type="button" className="primary" onClick={()=>show(current+1)}>Próximo</button>:<button type="button" className="primary" onClick={finish}>Concluir</button>}
-    </div>
-   </>}
+  {invited&&playing===null&&!quiet&&course.length>0&&<section className="guide-card" role="region" aria-label="Convite para a aula" aria-live="polite">
+   <small>Aula {next+1} de {course.length}</small>
+   <h2>{course[next].title}</h2>
+   <p>{next===0?'Bem-vindo! Nas suas primeiras entradas, o sistema mostra uma aula curta por vez, direto na tela. Leva cerca de um minuto.':'Vamos continuar de onde você parou? Leva cerca de um minuto.'}</p>
+   <div className="guide-actions"><button type="button" className="tutorial-later" onClick={()=>{if(window.confirm('Não mostrar mais as aulas ao entrar? Elas continuam no botão de ajuda.'))void save('dismiss')}}>Não mostrar mais</button><button type="button" onClick={()=>void save('later')}>Agora não</button><button type="button" className="primary" onClick={()=>setPlaying(next)}>Começar</button></div>
   </section>}
+  {playing!==null&&course[playing]&&<Tutorial key={playing} lesson={course[playing]} number={playing+1} total={course.length} onNavigate={onNavigate}
+   onLater={()=>{setPlaying(null);if(playing===next&&progress?.show)void save('later')}} onFinish={()=>{setPlaying(null);if(playing===next&&progress?.show)void save('done')}}/>}
  </>;
 }

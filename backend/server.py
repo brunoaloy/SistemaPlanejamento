@@ -140,7 +140,7 @@ def database():
 SPECIAL_PROFILES=('planner','supervisor','viewer','finance')
 WRITE_MODULES=('planning','returns','unavailability','extra_demands')
 PROFILE_READ={
- '/api/auth/me','/api/feedback/mine','/api/settings','/api/teams','/api/calendar','/api/unavailabilities',
+ '/api/auth/me','/api/account/tutorial','/api/feedback/mine','/api/settings','/api/teams','/api/calendar','/api/unavailabilities',
  '/api/program-services/page','/api/program-services','/api/program-services/lookup',
  '/api/program-services/bulk-preview','/api/extra-demands','/api/extra-demands/cities',
  '/api/my-day','/api/emergency-calendar','/api/services/return-history','/api/services/timeline','/api/activities','/api/map/services','/api/operations/pending','/api/calendar/route-preview','/api/shutdowns/today','/api/map/unscheduled','/api/planner-handoffs'
@@ -396,6 +396,7 @@ def init_db():
   CREATE TABLE IF NOT EXISTS security_events(id INTEGER PRIMARY KEY,event TEXT NOT NULL,ip TEXT NOT NULL,user_id INTEGER,created_at TEXT NOT NULL);
   CREATE INDEX IF NOT EXISTS idx_security_events_created ON security_events(created_at);
   CREATE TABLE IF NOT EXISTS permission_audit(id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL, account TEXT NOT NULL, actor TEXT NOT NULL, changed_at TEXT NOT NULL, before_json TEXT NOT NULL, after_json TEXT NOT NULL);
+  CREATE TABLE IF NOT EXISTS account_tutorial(user_id INTEGER PRIMARY KEY,done INTEGER NOT NULL DEFAULT 0,dismissed INTEGER NOT NULL DEFAULT 0,last_session TEXT NOT NULL DEFAULT '',updated_at TEXT NOT NULL DEFAULT '');
   CREATE TABLE IF NOT EXISTS assistant_log(id INTEGER PRIMARY KEY AUTOINCREMENT,step TEXT NOT NULL,feedback_id INTEGER,text TEXT NOT NULL,commit_id TEXT NOT NULL DEFAULT '',created_at TEXT NOT NULL,note TEXT NOT NULL DEFAULT '',noted_at TEXT NOT NULL DEFAULT '');
   CREATE TABLE IF NOT EXISTS user_feedback(
    id INTEGER PRIMARY KEY, author TEXT NOT NULL, module TEXT NOT NULL,
@@ -1036,7 +1037,7 @@ def verify_password(password, encoded):
  except Exception: return False
 
 def public_user(row):
- return {**account_profile(row),'status':row['status'],'created_at':row['created_at'],'approved_at':row['approved_at'],'is_primary':bool(row['is_primary']) if 'is_primary' in row.keys() else False}
+ return {**account_profile(row),'status':row['status'],'created_at':row['created_at'],'approved_at':row['approved_at'],'is_primary':bool(row['is_primary']) if 'is_primary' in row.keys() else False,'tutorial_done':row['tutorial_done'] if 'tutorial_done' in row.keys() else 0}
 
 def valid_credentials(display_name,username,password):
  if not display_name or len(display_name)>100: raise ValueError('Informe um nome válido (até 100 caracteres).')
@@ -2024,6 +2025,13 @@ def planning_suggestions(c,user,date,teams,limit):
    for key in ('current_cents','suggested_cents','target_cents'): group.pop(key,None)
    for item in group['items']: item.pop('cents',None)
  return {'date':date,'limit':limit,'groups':groups,'candidates':len(candidates),'skipped':skipped,'incompatible':incompatible,'no_room':no_room}
+
+TUTORIAL_LESSONS=5
+def tutorial_state(c,user_id,session):
+ """Aulas do tutorial: uma por entrada no sistema, nas cinco primeiras. O progresso é da conta, não do computador."""
+ row=c.execute('SELECT done,dismissed,last_session FROM account_tutorial WHERE user_id=?',(user_id,)).fetchone()
+ done=row['done'] if row else 0
+ return {'done':done,'total':TUTORIAL_LESSONS,'show':done<TUTORIAL_LESSONS and not (row and (row['dismissed'] or row['last_session']==session))}
 
 def assistant_state(c):
  """Assistente de chamados: ligado ou não e o que registrou por ferramentas/assistente.py."""
@@ -3160,7 +3168,7 @@ class Handler(BaseHTTPRequestHandler):
     or (profile=='supervisor' and self.user['can_export'] and self.user['can_view_values'] and path=='/api/services/export')
     or bool(re.fullmatch(r'/api/program-services/[0-9]+',path)) or bool(re.fullmatch(r'/api/siga/photos/[0-9]+',path)) or bool(re.fullmatch(r'/api/avatars/[0-9]{1,9}',path)))
   elif method=='POST':
-   allowed=(path in ('/api/feedback','/api/account/avatar','/api/presence/offline','/api/auth/change-password','/api/program-services/selection')
+   allowed=(path in ('/api/feedback','/api/account/tutorial','/api/account/avatar','/api/presence/offline','/api/auth/change-password','/api/program-services/selection')
     or (profile=='finance' and path in ('/api/finance/close','/api/finance/services','/api/finance/services/remove'))
     or (profile in ('planner','supervisor') and path in PROFILE_PLANNING_WRITE)
     or (profile=='supervisor' and path in ('/api/services/return','/api/services/return-bulk'))
@@ -3250,6 +3258,8 @@ class Handler(BaseHTTPRequestHandler):
    except ValueError: return send(self,400,{'error':'Informe um período de até 3 meses.'})
    with database() as c: result=finance_closing(c,start.isoformat(),end.isoformat())
    return send(self,200,result)
+  if path=='/api/account/tutorial':
+   with database() as c: return send(self,200,tutorial_state(c,self.user['id'],self.session_token_hash))
   if path=='/api/sheet-check':
    if not self._require_admin(): return
    with database() as c: return send(self,200,{'active':sheet_check_active(),'result':saved_sheet_check(c)})
@@ -3413,7 +3423,7 @@ class Handler(BaseHTTPRequestHandler):
     return send(self,502,{'error':'Não foi possível consultar a aba de acionamentos no Google Sheets. Tente novamente.'})
   if path=='/api/admin/users':
    if not self._require_admin(): return
-   with database() as c: rows=c.execute("SELECT id,display_name,username,role,profile,profile_teams,can_view_values,can_export,write_modules,status,created_at,approved_at,is_primary FROM app_users ORDER BY CASE status WHEN 'pending' THEN 0 WHEN 'active' THEN 1 ELSE 2 END,display_name COLLATE NOCASE").fetchall()
+   with database() as c: rows=c.execute("SELECT id,display_name,username,role,profile,profile_teams,can_view_values,can_export,write_modules,status,created_at,approved_at,is_primary,COALESCE((SELECT done FROM account_tutorial WHERE user_id=app_users.id),0) AS tutorial_done FROM app_users ORDER BY CASE status WHEN 'pending' THEN 0 WHEN 'active' THEN 1 ELSE 2 END,display_name COLLATE NOCASE").fetchall()
    return send(self,200,{'users':[public_user(x) for x in rows],'limits':{'admins':2,'users':5},'active_admins':sum(1 for x in rows if x['status']=='active' and x['role']=='admin'),'active_users':sum(1 for x in rows if x['status']=='active' and x['role']=='user')})
   if path=='/api/google-sheets/status':
    if not self._require_admin(): return
@@ -3990,6 +4000,12 @@ class Handler(BaseHTTPRequestHandler):
      set_app_setting(c,'admin_chat_epoch',datetime.datetime.now().isoformat(timespec='seconds'))
      chat_notice(c,f"{self.user['display_name']} limpou a conversa.")
     return send(self,200,{'removed':removed})
+   if path=='/api/admin/tutorial/reset':
+    if not self._require_admin(): return
+    uid=p.get('user_id')
+    if type(uid) is not int: raise InvalidRequest('Selecione uma conta.')
+    with database() as c: c.execute('DELETE FROM account_tutorial WHERE user_id=?',(uid,))
+    return send(self,200,{'ok':True})
    if path=='/api/admin/security/revoke':
     if not self._require_admin(): return
     uid=p.get('user_id')
@@ -4034,6 +4050,17 @@ class Handler(BaseHTTPRequestHandler):
     if not flag.exists(): flag.touch()
     return send(self,202,{'ok':True,'pending':True})
 
+   if path=='/api/account/tutorial':
+    action=p.get('action')
+    if action not in ('done','later','dismiss'): raise InvalidRequest('Pedido inválido.')
+    with database() as c:
+     # A mesma aula concluída duas vezes na mesma entrada, por clique repetido, conta uma.
+     current=tutorial_state(c,self.user['id'],self.session_token_hash)
+     c.execute('''INSERT INTO account_tutorial(user_id,done,dismissed,last_session,updated_at) VALUES(?,?,?,?,?)
+      ON CONFLICT(user_id) DO UPDATE SET done=excluded.done,dismissed=MAX(dismissed,excluded.dismissed),last_session=excluded.last_session,updated_at=excluded.updated_at''',
+      (self.user['id'],min(TUTORIAL_LESSONS,current['done']+(action=='done' and current['show'])),int(action=='dismiss'),self.session_token_hash,datetime.datetime.now().isoformat(timespec='seconds')))
+     state=tutorial_state(c,self.user['id'],self.session_token_hash)
+    return send(self,200,state)
    if path=='/api/account/avatar':
     image=p.get('image')
     if not isinstance(image,str): raise InvalidRequest('Envie a foto.')

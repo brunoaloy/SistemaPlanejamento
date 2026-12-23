@@ -626,6 +626,30 @@ class GoogleImportTest(unittest.TestCase):
         self.assertIn("reaberto", reply(f"/reabrir {fid}"))
         self.assertEqual(say("/hoje", "usuario")[0], 403)
 
+    def test_tutorial_one_lesson_per_login(self):
+        state = lambda user="usuario": self.call("/account/tutorial", user)[1]
+        act = lambda action, user="usuario": self.call("/account/tutorial", user, {"action": action})
+        def login_again():
+            with self.app.database() as db: self.tokens["usuario"] = self.app.create_session(db, self.user_ids["usuario"])[0]
+        self.assertEqual(self.call(f"/admin/users/{self.user_ids['usuario']}/role", "admin-a", {"role": "planner", "team_codes": ["RS-OSO-P001M"]})[0], 200)
+        login_again()
+        self.assertEqual(state(), {"done": 0, "total": 5, "show": True})
+        self.assertEqual(act("done")[1], {"done": 1, "total": 5, "show": False})
+        self.assertEqual(act("done")[1]["done"], 1)
+        # adiar não avança; na próxima entrada volta a mesma aula
+        login_again(); self.assertTrue(state()["show"]); self.assertEqual(act("later")[1], {"done": 1, "total": 5, "show": False})
+        for lesson in range(2, 6):
+            login_again(); self.assertEqual(act("done")[1]["done"], lesson)
+        login_again(); self.assertEqual(state(), {"done": 5, "total": 5, "show": False})
+        self.assertEqual({row["username"]: row["tutorial_done"] for row in self.call("/admin/users", "admin-a")[1]["users"]}["usuario"], 5)
+        self.assertTrue(state("admin-b")["show"]); self.assertFalse(act("dismiss", "admin-b")[1]["show"])
+        # recomeçar é só com administrador, e vale mesmo para quem pediu para não ver mais
+        self.assertEqual(self.call("/admin/tutorial/reset", "usuario", {"user_id": self.user_ids["usuario"]})[0], 403)
+        for name in ("usuario", "admin-b"):
+            self.assertEqual(self.call("/admin/tutorial/reset", "admin-a", {"user_id": self.user_ids[name]})[0], 200)
+            self.assertEqual(state(name), {"done": 0, "total": 5, "show": True})
+        self.assertEqual(act("x")[0], 400); self.assertEqual(self.call("/account/tutorial")[0], 401)
+
     def test_feedback_diagnostic(self):
         message = {"kind": "problem", "title": "Calendário não abre programação", "description": "Cliquei no calendário e a programação sumiu", "module": "Calendário"}
         latest = lambda: self.call("/feedback", "admin-a")[1]["items"][0]
