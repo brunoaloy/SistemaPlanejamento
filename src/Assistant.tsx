@@ -18,6 +18,11 @@ export default function Assistant(){
   const load=()=>void call().catch(failure=>setError(failure instanceof Error?failure.message:'Não foi possível consultar o assistente.'));
   load();const timer=window.setInterval(load,10000);return ()=>window.clearInterval(timer);
  },[]);
+ // Um clique duplo ligaria de novo o que acabou de ser desligado: o botão fica travado por um instante.
+ async function toggle(enabled:boolean){
+  if(busy)return;
+  await send({enabled});setBusy(true);window.setTimeout(()=>setBusy(false),1200);
+ }
  async function send(body:object){
   setBusy(true);
   try{await call(body);setNoting(0);setNote('')}catch(failure){setError(failure instanceof Error?failure.message:'Não foi possível salvar.')}finally{setBusy(false)}
@@ -27,7 +32,7 @@ export default function Assistant(){
   {error&&<p role="alert" className="warning">{error}</p>}
   {data&&<><div className="assistant-head"><span className="assistant-icon" data-on={data.enabled} aria-hidden="true"><Bot size={26}/></span>
     <div><h2>{data.enabled?'Assistente ligado':'Assistente desligado'}</h2><p>{data.enabled?'Analisa os chamados nos dias úteis, por volta das 7h40, e só muda o sistema com a sua aprovação.':'Não analisa nem muda nada até você ligar de novo.'}{data.changed_at&&` Alterado em ${when(data.changed_at)}.`}</p></div>
-    <button type="button" role="switch" aria-checked={data.enabled} aria-label="Ligar ou desligar o assistente" className="assistant-switch" disabled={busy} onClick={()=>void send({enabled:!data.enabled})}><i/></button></div>
+    <button type="button" role="switch" aria-checked={data.enabled} aria-label="Ligar ou desligar o assistente" className="assistant-switch" disabled={busy} onClick={event=>{if(event.detail<2)void toggle(!data.enabled)}}><i/></button></div>
    {waiting&&data.enabled&&<p className="assistant-waiting" role="status"><b>Ele está esperando a sua aprovação.</b> Responda na conversa dele, no aplicativo do Claude.</p>}
    <p className="muted">{data.open_tickets===1?'1 chamado aberto':`${data.open_tickets} chamados abertos`} em Relatos. Desligar vale a partir do próximo passo dele; para parar na hora, interrompa a conversa no Claude.</p>
    <h3>O que ele fez</h3>
