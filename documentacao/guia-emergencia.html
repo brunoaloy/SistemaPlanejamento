@@ -1,0 +1,23 @@
+<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><title>Guia de emergência do Sistema de Planejamento</title><style>
+@page{size:A4;margin:9mm 13mm}*{box-sizing:border-box}body{margin:0;font:9.7pt/1.34 "Segoe UI",Arial,sans-serif;color:#16283c}h1{margin:0;font-size:18pt;letter-spacing:-.02em}h2{margin:10px 0 3px;font-size:11.6pt;color:#1f5f99}p{margin:3px 0}header{padding-bottom:8px;border-bottom:3px solid #1f5f99}header p{color:#4d5f73}
+table{width:100%;border-collapse:collapse}td,th{padding:3.5px 8px;border:1px solid #c9d3de;text-align:left;vertical-align:top}th{background:#eaf1f8}ol{margin:4px 0;padding-left:20px}li{margin:1.5px 0}kbd{padding:0 6px;border:1px solid #8fa1b4;border-radius:4px;background:#f4f7fa;font:600 10pt Consolas,monospace}.no{padding:8px 12px;border-left:4px solid #b3261e;background:#fcf0ef}.no h2{margin-top:0;color:#b3261e}.line{display:inline-block;min-width:150px;border-bottom:1px solid #55677a}section{break-inside:avoid}</style></head><body>
+<header><h1>Sistema de Planejamento: guia de emergência</h1><p>Para o Gilmar, quando o Bruno não estiver. Deixe impresso ao lado do computador do servidor.</p>
+<p><b>Endereço:</b> http://192.168.45.152:8766 &nbsp; <b>Servidor:</b> é o computador do Bruno (DESKTOP-BLANF4U). Se ele desligar, ninguém consegue usar o sistema.</p></header>
+<section><h2>1. Descubra o que parou</h2><table><tr><th style="width:42%">O que acontece</th><th>O que fazer</th></tr>
+<tr><td>Só uma pessoa não consegue abrir</td><td>Não é o servidor. Aperte Ctrl + F5 e confira o cabo ou a rede dela. Teste em outro computador.</td></tr>
+<tr><td>Uma pessoa não consegue entrar: “Login ou senha incorretos”</td><td>Entre com a sua conta, abra Administração, Usuários, e use Redefinir senha.</td></tr>
+<tr><td>Uma pessoa não consegue fazer uma ação</td><td>Pode ser o cargo ou a equipe. Veja o Diagnóstico automático do chamado, em Relatos.</td></tr>
+<tr><td>Ninguém consegue abrir</td><td>Vá para o <b>passo 2</b>.</td></tr>
+<tr><td>“O servidor não está conseguindo conferir senhas”</td><td>Espere 2 minutos. Se continuar, vá direto para o <b>passo 3</b>.</td></tr></table></section>
+<section><h2>2. Religue o sistema (no computador do servidor)</h2><ol>
+<li>Veja se o computador está ligado e com a <b>conta do Bruno</b> aberta no Windows. Se acabou de ligar, espere 2 minutos: o sistema tenta voltar sozinho.</li>
+<li>Na Área de Trabalho, abra <b>Controlar_Sistema_Planejamento</b> e aperte <kbd>V</kbd> para ver a situação.</li>
+<li><b>“Servidor: em manutencao”</b>: aperte <kbd>I</kbd>.</li>
+<li><b>“Servidor: sem resposta”</b>, ou online mas ninguém abre: aperte <kbd>P</kbd>, confirme com <kbd>S</kbd> e, quando terminar, aperte <kbd>I</kbd>.</li>
+<li>Deve aparecer <b>“Servidor online. A API respondeu.”</b> Aperte <kbd>S</kbd> para sair.</li></ol></section>
+<section><h2>3. Se não voltou, reinicie o computador do servidor</h2><ol><li>Reinicie pelo menu Iniciar. Não desligue no botão, a não ser que esteja travado.</li><li>Entre na <b>conta do Bruno</b>. Com outra conta, o sistema não liga.</li><li>Espere 2 minutos e aperte <kbd>V</kbd> no painel de novo.</li></ol></section>
+<section><h2>4. Confirme que voltou</h2><p>No <b>seu</b> computador, abra o endereço, saia da conta, <b>entre de novo</b> e veja se o Meu dia carrega. Só depois avise a equipe.</p></section>
+<section class="no" style="margin-top:12px"><h2>Não faça</h2><ol><li>Não abra <b>ZERAR_DADOS_TESTE</b>: ele apaga os lançamentos.</li><li>Não apague, mova nem troque nada na pasta <b>dados</b>, nem tente voltar um backup sozinho.</li><li>Não use <b>[A] Restringir</b> no painel: os colegas ficam sem acesso até alguém usar <b>[L] Liberar</b>.</li><li>Não altere o código para resolver uma emergência. Religar resolve a maioria dos casos.</li><li>Ao sair do computador do servidor, use Windows + L. Não use Sair nem Desligar.</li></ol></section>
+<section><h2>5. Enquanto estiver fora do ar</h2><p>Anotem os retornos e as programações em uma lista só: <b>ordem, equipe, data, resultado e motivo</b>. Quando voltar, lancem pelo Retorno em massa e pelo Lançamento em massa.</p></section>
+<section><h2>6. Se nada funcionar, ligue</h2><p>Bruno: <span class="line">&nbsp;</span> &nbsp; TI (rede, energia, computador): <span class="line">&nbsp;</span></p><p style="margin-top:7px">Diga: a hora em que parou, se é com uma pessoa ou com todos, a mensagem que aparece e o que o <kbd>V</kbd> mostrou. Tire uma foto da tela.</p></section>
+</body></html>
