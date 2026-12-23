@@ -2377,12 +2377,15 @@ def team_overview(c,user):
   rows.append({'team':team,'today':counts.get((team,day),[0,0])[0],'returned':counts.get((team,day),[0,0])[1],'next':counts.get((team,next_day),[0,0])[0],
    'week':sum(value[0] for value in week),'week_returned':sum(value[1] for value in week),'off':off.get((team,day),''),'next_off':off.get((team,next_day),''),
    'shutdown':(team,day) in outage,'next_shutdown':(team,next_day) in outage})
- goals={}
- if not user.get('profile') or user.get('can_view_values'):
+ goals={}; value=None
+ # O programador vê valor e meta aqui, só das equipes dele; as telas de valores continuam fechadas para ele.
+ if not user.get('profile') or user.get('can_view_values') or user['profile']=='planner':
+  amounts=scheduled_values(c,day,next_day,codes)
+  value=[{'cents':sum(item[0] for (_,date),item in amounts.items() if date==wanted),'unpriced':sum(item[1] for (_,date),item in amounts.items() if date==wanted)} for wanted in (day,next_day)]
   goals={team:TEAM_DAILY_GOALS[team] for team in codes if team in TEAM_DAILY_GOALS and team not in away}
-  for row in rows: row['goal_cents']=goals.get(row['team'])
+  for row in rows: row['goal_cents']=goals.get(row['team']); row['cents']=amounts.get((row['team'],day),[0])[0]
  group=planner_group(user); waiting,returned=planner_handoffs(c) if group else ({},{})
- return {'rows':rows,'next_date':next_day,**({'goal':{'cents':sum(goals.values()),'teams':len(goals)}} if goals else {}),
+ return {'rows':rows,'next_date':next_day,**({'value':value} if value else {}),**({'goal':{'cents':sum(goals.values()),'teams':len(goals)}} if goals else {}),
   'received':len(waiting) if group=='OT' else 0,'given_back':len(returned) if group=='VP' else 0,
   'shutdowns_without_si':[{'date':group['date'],'teams':group['teams'],'orders':group['orders']} for group in groups if not re.search(r'\d',group['si']) and (not scoped or set(codes).intersection(group['teams']))],
   'extras_waiting':c.execute("""SELECT COUNT(*) FROM extra_demands WHERE status IN ('Pendente','Reprogramada')
@@ -2501,12 +2504,8 @@ def my_day(c,user):
  next_shutdown={team for group in shutdown_groups(c,next_day,next_day,True) for team in group['teams']}
  sources=latest_service_payloads(c,(item['execution_order'] for item in missing[:7]))
  for item in missing[:7]: item['description']=(sources.get(item['execution_order']) or {}).get('DESCRIÇÃO DA AÇÃO P/ DEF') or ''
- admin_values=scheduled_values(c,day,next_day,PRIMARY_TEAMS) if not user.get('profile') else {}
  overview=team_overview(c,user)
- if not user.get('profile'):
-  for row in overview['rows']: row['cents']=admin_values.get((row['team'],day),[0])[0]
  return {**overview,**({'login_ready':login_ready(),'sheet_check':sheet_check_summary(c) if sheet_check_active() else None} if user.get('role')=='admin' else {}),'missing_since':min((item['scheduled_date'] for item in missing),default=''),
-  **({'value':[{'cents':sum(value[0] for (_,date),value in admin_values.items() if date==wanted),'unpriced':sum(value[1] for (_,date),value in admin_values.items() if date==wanted)} for wanted in (day,next_day)]} if not user.get('profile') else {}),
   'plan':supervisor_schedule(c,user) if scoped else None,'today':day,'missing_total':len(missing),'missing_siga_done':done,'missing':missing[:7],
   'teams':[{'team':team,'total':values[0],'returned':values[1]} for team,values in sorted(teams.items(),key=lambda pair:(order.get(pair[0],999),pair[0]))],
   'extra_today':extra_today,'next_date':next_day,'next_total':sum(next_teams.values()),

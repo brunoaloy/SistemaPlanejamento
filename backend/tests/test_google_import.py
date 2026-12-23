@@ -868,8 +868,12 @@ class GoogleImportTest(unittest.TestCase):
                 db.execute("INSERT INTO services(batch_id,source_row,source_payload,execution_order,imported_at) VALUES(1,?,?,?,?)", (row, json.dumps({"DESCRIÇÃO DA AÇÃO P/ DEF": name}), order, late))
         plan = self.call("/my-day", "admin-b")[1]["plan"]
         self.assertEqual([[(day["cents"], day["unpriced"]) for day in row["days"][:2]] for row in plan["schedule"]], [[(10050, 0), (10050, 0)], [(10050, 1), (0, 0)]])
+        # o programador vê valor e meta das equipes dele no Meu dia, sem abrir as telas de valores
+        planner = self.call("/my-day", "usuario")[1]
+        self.assertEqual([(row["team"], row["cents"], row["goal_cents"]) for row in planner["rows"]], [(other, 10050, self.app.TEAM_DAILY_GOALS[other])])
+        self.assertEqual((planner["value"][0], planner["goal"]["teams"]), ({"cents": 10050, "unpriced": 0}, 1))
+        self.assertEqual([self.call(path, "usuario")[0] for path in ("/service-prices", "/reports/reasons?month=2026-12", "/overview")], [403, 403, 403])
         # sem permissão para valores, nada de preço sai do servidor
-        self.assertNotIn("cents", json.dumps(planner))
         self.assertEqual(self.call(f"/admin/users/{self.user_ids['admin-b']}/role", "admin-a", {"role": "supervisor", "team_codes": [team, other], "can_view_values": False})[0], 200)
         self.assertNotIn("cents", json.dumps(self.call("/my-day", "admin-b")[1]))
         whole = self.call("/my-day", "admin-a")[1]

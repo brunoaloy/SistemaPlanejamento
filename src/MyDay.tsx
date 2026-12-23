@@ -1,7 +1,7 @@
 import {useEffect,useState} from 'react';
 import {ArrowRight,CheckCircle2,Cloud,CloudLightning,CloudRain,CloudSun,Sun,Users} from 'lucide-react';
 import {br} from './calendarDates';
-import PlannerDay,{sumDay,type PlannerDayData} from './PlannerDay';
+import PlannerDay,{type PlannerDayData} from './PlannerDay';
 import {teamKind,teamLetter} from './teamKinds';
 import SheetCheck,{sheetTotal,type SheetSummary} from './SheetCheck';
 
@@ -9,10 +9,10 @@ type Missing={id:number;execution_order:string;team_code:string;scheduled_date:s
 type Row={team:string;today:number;returned:number;next:number;week:number;week_returned:number;off:string;next_off:string;shutdown:boolean;next_shutdown:boolean;goal_cents?:number|null;cents?:number};
 type WeatherDay={min:number;max:number;kind:keyof typeof SKY;when:string[];periods:Record<string,string>};
 type Weather={city:string;today:WeatherDay;tomorrow:WeatherDay|null};
-type Overview={weather?:Weather|null;rows:Row[];goal?:{cents:number;teams:number};next_date:string;shutdowns_without_si:{date:string;teams:string[];orders:string[]}[];extras_waiting:number;received:number;given_back:number;unscheduled:number;today:string};
+type Overview={value?:{cents:number;unpriced:number}[];weather?:Weather|null;rows:Row[];goal?:{cents:number;teams:number};next_date:string;shutdowns_without_si:{date:string;teams:string[];orders:string[]}[];extras_waiting:number;received:number;given_back:number;unscheduled:number;today:string};
 type MyDayData=Overview&{
  login_ready?:boolean;sheet_check?:SheetSummary|null;
- plan:PlannerDayData|null;value?:{cents:number;unpriced:number}[];
+ plan:PlannerDayData|null;
  missing_total:number;missing_siga_done:number;missing_since:string;missing:Missing[];next_total:number;tickets:number|null;extra_today:number;
 };
 type PlannerData=Overview&PlannerDayData;
@@ -21,6 +21,7 @@ const money=new Intl.NumberFormat('pt-BR',{style:'currency',currency:'BRL'});
 const reais=new Intl.NumberFormat('pt-BR',{style:'currency',currency:'BRL',maximumFractionDigits:0});
 const longDay=new Intl.DateTimeFormat('pt-BR',{weekday:'long',day:'numeric',month:'long'});
 const weekday=new Intl.DateTimeFormat('pt-BR',{weekday:'long'});
+const percent=(cents:number,goal:number)=>Math.floor(cents/goal*100)+'%';
 const dateOf=(value:string)=>new Date(value+'T12:00:00');
 const plural=(total:number,one:string,many:string)=>`${number.format(total)} ${total===1?one:many}`;
 const capital=(text:string)=>text[0].toUpperCase()+text.slice(1);
@@ -75,8 +76,7 @@ export default function MyDay({canPlan,canReturn,chatUnread,editorOpen,onNavigat
  const planner='schedule' in result?result:null,data='schedule' in result?null:result;
  const plan=planner||data?.plan||null,next=nextLabel(result),rows=result.rows;
  const today=rows.reduce((sum,row)=>sum+row.today,0),tomorrow=rows.reduce((sum,row)=>sum+row.next,0);
- const values=data?.value||(plan&&plan.schedule[0]?.days[0].cents!==undefined?[0,1].map(index=>sumDay(plan.schedule,index)):null);
- const cents=new Map(plan?.schedule.map(row=>[row.team,row.days[0].cents]));
+ const values=result.value||null;
  const owners=new Map(plan?.schedule.map(row=>[row.team,row.planner]));
  const idle=rows.filter(row=>!row.next&&!row.next_off&&!row.next_shutdown).map(row=>row.team);
  // Equipe parada a semana toda não ocupa uma linha inteira.
@@ -103,17 +103,17 @@ export default function MyDay({canPlan,canReturn,chatUnread,editorOpen,onNavigat
    <button type="button" onClick={()=>onOpenDay(result.today)}><strong>{number.format(today)}</strong><span>{today===1?'serviço hoje':'serviços hoje'}</span></button>
    <button type="button" onClick={()=>onOpenDay(result.next_date)}><strong>{number.format(tomorrow)}</strong><span>para {next}</span></button>
    {values&&<button type="button" className="day-money" title={`${capital(next)}: ${money.format(values[1].cents/100)}${values[0].unpriced?`. ${plural(values[0].unpriced,'serviço de hoje sem valor','serviços de hoje sem valor')}`:''}`} onClick={()=>onOpenDay(result.today)}><strong>{reais.format(values[0].cents/100)}</strong><span>programados hoje</span></button>}
-   {result.goal&&<button type="button" className="day-money" title={`Soma da meta diária de ${plural(result.goal.teams,'equipe','equipes')}. Equipe de folga, sem serviço no dia, não entra.${values?` O programado hoje é ${Math.floor(values[0].cents/result.goal.cents*100)}% da meta.`:''}`} onClick={()=>onOpenDay(result.today)}><strong>{reais.format(result.goal.cents/100)}</strong><span>meta do dia</span></button>}
+   {result.goal&&<button type="button" className="day-money" title={`Soma da meta diária de ${plural(result.goal.teams,'equipe','equipes')}. Equipe de folga, sem serviço no dia, não entra.`} onClick={()=>onOpenDay(result.today)}><strong>{reais.format(result.goal.cents/100)}</strong><span>meta do dia{values&&` · ${percent(values[0].cents,result.goal.cents)}`}</span></button>}
    {result.weather&&<WeatherCell weather={result.weather}/>}
   </section>
   <div className="day-main">
    <section className="day-teams"><h2>{planner?'Sua programação':'Programação das equipes'}</h2>
     {!rows.length&&<p className="muted">Nenhuma equipe vinculada à sua conta. Peça a um administrador para vincular em Usuários.</p>}
-    <ul>{busy.map((row,index)=>{const owner=owners.get(row.team),value=row.cents??cents.get(row.team);return <li key={row.team} data-owner={owner!==undefined&&(index===0||owner!==owners.get(busy[index-1].team))||undefined}>
+    <ul>{busy.map((row,index)=>{const owner=owners.get(row.team),value=row.cents;return <li key={row.team} data-owner={owner!==undefined&&(index===0||owner!==owners.get(busy[index-1].team))||undefined}>
      <span className="day-icon" data-kind={teamLetter(row.team)} aria-hidden="true"><Users size={22}/></span>
      <div className="day-name"><b>{row.team}</b><small>{[teamKind(row.team),owner].filter(Boolean).join(' · ')}</small></div>
      <div className="day-counts"><b>Hoje: {plural(row.today,'serviço','serviços')}</b><small>{capital(next)}: {row.next_off&&!row.next?row.next_off:plural(row.next,'serviço','serviços')}</small></div>
-     <div className="day-extra">{row.shutdown&&<span data-tone="shutdown">Desligamento</span>}{row.off&&<span>{row.off}</span>}{(!!value||!!row.goal_cents)&&<b title="Valor programado hoje">{reais.format((value||0)/100)}</b>}{!!row.goal_cents&&<small title="Meta diária da equipe">meta {reais.format(row.goal_cents/100)}</small>}</div>
+     <div className="day-extra">{row.shutdown&&<span data-tone="shutdown">Desligamento</span>}{row.off&&<span>{row.off}</span>}{(!!value||!!row.goal_cents)&&<b title="Valor programado hoje">{reais.format((value||0)/100)}</b>}{!!row.goal_cents&&<small title={`Meta diária: ${reais.format(row.goal_cents/100)}`}>{percent(value||0,row.goal_cents)} de {reais.format(row.goal_cents/100)}</small>}</div>
      <div className="day-bars"><Progress label="Hoje" done={row.returned} total={row.today} tone="today"/><Progress label="Semana" done={row.week_returned} total={row.week} tone="week"/></div>
     </li>})}</ul>
     {quiet.length>0&&<p className="day-quiet"><b>Sem programação na semana:</b> {quiet.map(row=>row.team).join(', ')}.</p>}
