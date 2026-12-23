@@ -47,8 +47,8 @@ function Progress({label,done,total,tone}:{label:string;done:number;total:number
 }
 
 // Tela inicial: o tamanho do dia, as equipes e o que pede uma decisão agora.
-export default function MyDay({canReturn,chatUnread,editorOpen,onNavigate,onOpenOrder,onReturn,onOpenDay,onHandoffs,onHistory}:{
- canReturn:boolean;chatUnread:number;editorOpen:boolean;
+export default function MyDay({canPlan,canReturn,chatUnread,editorOpen,onNavigate,onOpenOrder,onReturn,onOpenDay,onHandoffs,onHistory}:{
+ canPlan:boolean;canReturn:boolean;chatUnread:number;editorOpen:boolean;
  onNavigate:(section:string)=>void;onOpenOrder:(id:number)=>void;onReturn:(id:number)=>void;onOpenDay:(day:string)=>void;onHandoffs:()=>void;onHistory:(order:string)=>void;
 }){
  const [result,setResult]=useState<MyDayData|PlannerData|null>(null);
@@ -88,9 +88,9 @@ export default function MyDay({canReturn,chatUnread,editorOpen,onNavigate,onOpen
   ...(data?.missing_total?[{title:plural(data.missing_total,'retorno atrasado','retornos atrasados'),text:data.missing_siga_done?plural(data.missing_siga_done,'já concluído no SIGA','já concluídos no SIGA'):'Desde '+br(data.missing_since),link:'Ver retornos',action:()=>onNavigate('Pendências')}]:[]),
   ...(result.received?[{title:plural(result.received,'ordem recebida','ordens recebidas'),text:'Voltaram das equipes V e P para você resolver',link:'Ver recebidas',action:onHandoffs}]:[]),
   ...(result.given_back?[{title:plural(result.given_back,'ordem devolvida','ordens devolvidas'),text:'Poste resolvido, prontas para programar',link:'Programar',action:onHandoffs}]:[]),
-  ...(idle.length?[{title:plural(idle.length,'equipe sem programação','equipes sem programação')+' '+next,text:names(idle),link:'Programar',action:()=>onOpenDay(result.next_date)}]:[]),
-  ...(result.shutdowns_without_si.length?[{title:plural(result.shutdowns_without_si.length,'desligamento sem SI','desligamentos sem SI'),text:`${br(result.shutdowns_without_si[0].date)} · ${names(result.shutdowns_without_si[0].teams)}`,link:'Regularizar',action:()=>onOpenDay(result.shutdowns_without_si[0].date)}]:[]),
-  ...(result.extras_waiting?[{title:plural(result.extras_waiting,'demanda extra a programar','demandas extras a programar'),text:'Sem equipe ou sem data',link:'Programar',action:()=>onNavigate('Demandas Extras')}]:[]),
+  ...(idle.length?[{title:plural(idle.length,'equipe sem programação','equipes sem programação')+' '+next,text:names(idle),link:canPlan?'Programar':'Ver dia',action:()=>onOpenDay(result.next_date)}]:[]),
+  ...(result.shutdowns_without_si.length?[{title:plural(result.shutdowns_without_si.length,'desligamento sem SI','desligamentos sem SI'),text:`${br(result.shutdowns_without_si[0].date)} · ${names(result.shutdowns_without_si[0].teams)}`,link:canPlan?'Regularizar':'Ver dia',action:()=>onOpenDay(result.shutdowns_without_si[0].date)}]:[]),
+  ...(result.extras_waiting?[{title:plural(result.extras_waiting,'demanda extra a programar','demandas extras a programar'),text:'Sem equipe ou sem data',link:canPlan?'Programar':'Ver lista',action:()=>onNavigate('Demandas Extras')}]:[]),
   ...(result.unscheduled?[{title:plural(result.unscheduled,'ordem na fila','ordens na fila'),text:'Cadastradas sem equipe ou data',link:'Abrir fila',action:()=>onNavigate('Pendências')}]:[]),
   ...(sheet&&(sheet.error||differences)?[{title:sheet.error?'Conferência com a planilha falhou':plural(differences,'diferença com a planilha','diferenças com a planilha'),text:sheet.error?'Confira o acesso à planilha':'Da conferência automática de hoje',link:'Conferir',action:()=>document.getElementById('conferencia-planilha')?.scrollIntoView({behavior:'smooth'})}]:[]),
   ...(data?.tickets?[{title:plural(data.tickets,'chamado aberto','chamados abertos'),text:'Problemas e melhorias',link:'Responder',action:()=>onNavigate('Relatos')}]:[]),
