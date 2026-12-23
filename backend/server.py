@@ -3001,7 +3001,7 @@ class Handler(BaseHTTPRequestHandler):
   elif method=='PUT':
    allowed=profile in ('planner','supervisor') and bool(re.fullmatch(r'/api/((program-services|extra-demands)/[0-9]+|unavailabilities/[a-fA-F0-9]+)',path))
   elif method=='DELETE':
-   allowed=profile in ('planner','supervisor') and bool(re.fullmatch(r'/api/program-services/[0-9]+',path))
+   allowed=profile in ('planner','supervisor') and bool(re.fullmatch(r'/api/(program-services/[0-9]+|unavailabilities/[a-fA-F0-9]+)',path))
   if allowed and method in ('POST','PUT','DELETE'):
    module=None
    if path in ('/api/services/return','/api/services/return-bulk'): module='returns'
@@ -4793,8 +4793,11 @@ class Handler(BaseHTTPRequestHandler):
    try:
     with database() as c:
      actor=require_operator(c)
-     cur=c.execute('DELETE FROM unavailabilities WHERE group_id=?',(group_id,))
-     if not cur.rowcount: return send(self,404,{'error':'Indisponibilidade não encontrada ou já excluída.'})
+     rows=c.execute('SELECT team_code,type,start_date,end_date FROM unavailabilities WHERE group_id=? ORDER BY team_code',(group_id,)).fetchall()
+     if not rows: return send(self,404,{'error':'Indisponibilidade não encontrada ou já excluída.'})
+     if not self._teams_allowed(*(row['team_code'] for row in rows)): return
+     c.execute('DELETE FROM unavailabilities WHERE group_id=?',(group_id,))
+     LOGGER.info('Indisponibilidade excluída por %s: %s, %s a %s, %s',actor,rows[0]['type'],rows[0]['start_date'],rows[0]['end_date'],', '.join(row['team_code'] for row in rows))
     return send(self,200,{'ok':True,'group_id':group_id,'deleted_by':actor})
    except Exception: return self._internal_error()
   m=re.fullmatch(r'/api/program-services/(\d+)',urlparse(self.path).path)

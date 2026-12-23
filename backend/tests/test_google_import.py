@@ -714,6 +714,14 @@ class GoogleImportTest(unittest.TestCase):
         self.assertEqual(self.call(change, "usuario", {**off, "unavailability_ack": data["acknowledgment"]}, method="PUT")[0], 200)
         self.assertEqual(self.call(change, "usuario", {**off, "end_date": "2020-01-01"}, method="PUT")[0], 400)
         self.assertEqual(self.call("/unavailabilities/abc123", "usuario", off, method="PUT")[0], 404)
+        # excluir: só quando todas as equipes do lançamento são da conta
+        with closing(self.app.connect()) as db, db:
+            for group, codes in (("d1", [team]), ("d2", [team, "RS-OSO-O004M"])):
+                for code in codes:
+                    db.execute("INSERT INTO unavailabilities(group_id,start_date,end_date,team_code,type,description,observation,created_by,created_at) VALUES(?,'2027-03-01','2027-03-01',?,'Folga','Turno Inteiro','','x','x')", (group, code))
+        self.assertEqual([self.call(f"/unavailabilities/{group}", "usuario", method="DELETE")[0] for group in ("d1", "d1", "d2")], [200, 404, 403])
+        with closing(self.app.connect()) as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM unavailabilities WHERE group_id='d2'").fetchone()[0], 2)
 
         # retornos: só depois do dia, com motivo, e travados depois do fechamento
         with closing(self.app.connect()) as db:
