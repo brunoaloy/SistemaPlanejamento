@@ -595,6 +595,33 @@ class GoogleImportTest(unittest.TestCase):
         self.assertEqual([row["cents"] for row in self.call(query, "usuario")[1]["open"]], [99900 + 25125])
         self.assertEqual(self.call("/finance/closing?start=2026-01-01&end=2026-12-31", "admin-a")[0], 400)
 
+    def test_feedback_diagnostic(self):
+        message = {"kind": "problem", "title": "Calendário não abre programação", "description": "Cliquei no calendário e a programação sumiu", "module": "Calendário"}
+        latest = lambda: self.call("/feedback", "admin-a")[1]["items"][0]
+        self.assertEqual(self.call("/feedback", "usuario", message)[0], 201)
+        first = latest()
+        self.assertEqual(self.call(f"/feedback/{first['id']}", "admin-a", {"status": "resolved", "resolution": "Era o filtro"}, method="PUT")[0], 200)
+        self.assertEqual(self.call(f"/admin/users/{self.user_ids['usuario']}/role", "admin-a", {"role": "planner", "team_codes": ["RS-OSO-P001M"]})[0], 200)
+        # uma recusa de permissão e um erro interno da própria pessoa entram no retrato
+        self.assertEqual(self.call("/admin/users", "usuario")[0], 403)
+        with patch.object(self.app, "my_day", side_effect=KeyError("segredo")):
+            self.assertEqual(self.call("/my-day", "usuario")[0], 500)
+        client = {"version": "antiga", "width": 390, "height": 800, "browser": "Edge", "errors": [{"at": "x", "text": "Falhou"}, "lixo"]}
+        with patch.object(self.app, "WEB_VERSION", "nova"):
+            self.assertEqual(self.call("/feedback", "usuario", {**message, "client": client})[0], 201)
+        data = json.loads(latest()["diagnostic"])
+        self.assertEqual((data["profile"], data["window"], [item["status"] for item in data["failures"]][-2:]), ("Programador", [390, 800], [403, 500]))
+        self.assertIn("KeyError", data["failures"][-1]["cause"]); self.assertNotIn("segredo", json.dumps(data))
+        self.assertEqual(data["similar"], [{"id": first["id"], "title": first["title"], "resolution": "Era o filtro"}])
+        for word in ("erro para esta pessoa", "permissão", "desatualizada", "navegador", "estreita"):
+            self.assertTrue(any(word in alert for alert in data["alerts"]), word)
+        # dado estranho não derruba o chamado, e o autor não recebe o diagnóstico
+        for strange in ("x", {"width": "a", "errors": 3}, None):
+            self.assertEqual(self.call("/feedback", "usuario", {**message, "client": strange})[0], 201)
+        with patch.object(self.app, "feedback_diagnostic", side_effect=RuntimeError):
+            self.assertEqual(self.call("/feedback", "usuario", message)[0], 201)
+        self.assertNotIn("diagnostic", self.call("/feedback/mine", "usuario")[1]["items"][0])
+
     def test_assistant_tab_only_for_primary_admin(self):
         spec = importlib.util.spec_from_file_location("assistente", Path(__file__).resolve().parents[2] / "ferramentas" / "assistente.py")
         tool = importlib.util.module_from_spec(spec); spec.loader.exec_module(tool)

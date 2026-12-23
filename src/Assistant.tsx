@@ -31,10 +31,10 @@ export default function Assistant(){
  return <section className="panel assistant">
   {error&&<p role="alert" className="warning">{error}</p>}
   {data&&<><div className="assistant-head"><span className="assistant-icon" data-on={data.enabled} aria-hidden="true"><Bot size={26}/></span>
-    <div><h2>{data.enabled?'Assistente ligado':'Assistente desligado'}</h2><p>{data.enabled?'Analisa os chamados nos dias úteis, por volta das 7h40, e só muda o sistema com a sua aprovação.':'Não analisa nem muda nada até você ligar de novo.'}{data.changed_at&&` Alterado em ${when(data.changed_at)}.`}</p></div>
+    <div><h2>{data.enabled?'Assistente ligado':'Assistente desligado'}</h2><p>{data.enabled?'Analisa os chamados quando você manda rodar e só muda o sistema com a sua aprovação.':'Não analisa nem muda nada até você ligar de novo.'}{data.changed_at&&` Alterado em ${when(data.changed_at)}.`}</p></div>
     <button type="button" role="switch" aria-checked={data.enabled} aria-label="Ligar ou desligar o assistente" className="assistant-switch" disabled={busy} onClick={event=>{if(event.detail<2)void toggle(!data.enabled)}}><i/></button></div>
-   {waiting&&data.enabled&&<p className="assistant-waiting" role="status"><b>Ele está esperando a sua aprovação.</b> Responda na conversa dele, no aplicativo do Claude.</p>}
-   <p className="muted">{data.open_tickets===1?'1 chamado aberto':`${data.open_tickets} chamados abertos`} em Relatos. Desligar vale a partir do próximo passo dele; para parar na hora, interrompa a conversa no Claude.</p>
+   {waiting&&data.enabled&&<p className="assistant-waiting" role="status"><b>Ele está esperando a sua aprovação.</b> Responda na conversa dele, no Claude ou no Codex.</p>}
+   <p className="muted">{data.open_tickets===1?'1 chamado aberto':`${data.open_tickets} chamados abertos`} em Relatos. Desligar vale a partir do próximo passo dele; para parar na hora, interrompa a conversa dele.</p>
    <h3>O que ele fez</h3>
    {!data.entries.length&&<p>Nenhum registro ainda.</p>}
    <ol className="assistant-log">{data.entries.map(entry=><li key={entry.id} data-tone={STEPS[entry.step]?.[1]||undefined}>

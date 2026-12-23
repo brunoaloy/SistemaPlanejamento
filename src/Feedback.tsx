@@ -2,13 +2,54 @@ import {useEffect, useRef, useState} from 'react';
 import type {FormEvent} from 'react';
 import {MessageSquarePlus, RefreshCw, X} from 'lucide-react';
 import './feedback.css';
+import {clientContext} from './clientContext';
 
 const statuses = {open:'Aberto', in_progress:'Em andamento', resolved:'Resolvido'};
 type Status = keyof typeof statuses;
 type Feedback = {
   id:number; author:string; module:string; kind:'problem'|'improvement';
-  title:string; description:string; status:Status; created_at:string; assigned_to?:string; resolution?:string; updated_at?:string;
+  title:string; description:string; status:Status; created_at:string; assigned_to?:string; resolution?:string; updated_at?:string; diagnostic?:string;
 };
+type Failure={at:string;call:string;status:number;cause:string};
+type Diagnostic={at:string;alerts:string[];profile:string;teams:number;version:string;server_version:string;window:[number,number]|null;browser:string;uptime_minutes:number;login_ready:boolean;backup:string;
+  failures:Failure[];server_errors:Failure[];page_errors:{at:string;text:string}[];similar:{id:number;title:string;resolution:string}[]};
+const moment=(value:string)=>value?new Date(value).toLocaleString('pt-BR',{dateStyle:'short',timeStyle:'short'}):'—';
+
+function parseDiagnostic(item:Feedback):Diagnostic|null {
+  try { return item.diagnostic ? JSON.parse(item.diagnostic) as Diagnostic : null; } catch { return null; }
+}
+
+// Linhas em texto puro: servem para a tela e para colar no assistente ou numa mensagem.
+function diagnosticLines(data:Diagnostic):[string,string][] {
+  const failure=(entry:Failure)=>`${moment(entry.at)} · ${entry.call} · ${entry.status}${entry.cause?` · ${entry.cause}`:''}`;
+  const uptime=data.uptime_minutes<120?`${data.uptime_minutes} min`:`${Math.floor(data.uptime_minutes/60)} h`;
+  return [
+    ['Quem',`${data.profile}${data.teams?`, ${data.teams} equipes`:''}`],
+    ['Navegador',`${data.browser||'não informado'}${data.window?`, janela ${data.window[0]} × ${data.window[1]}`:''}`],
+    ['Versão',!data.version?'não informada':data.version===data.server_version?'atualizada':'desatualizada'],
+    ['Servidor',`ligado há ${uptime}, login ${data.login_ready?'funcionando':'com falha'}, último backup ${moment(data.backup)}`],
+    ...data.failures.map(entry=>['Recusa ou erro desta pessoa',failure(entry)] as [string,string]),
+    ...data.server_errors.map(entry=>['Erro com outra pessoa',failure(entry)] as [string,string]),
+    ...data.page_errors.map(entry=>['Erro na página',`${moment(entry.at)} · ${entry.text}`] as [string,string]),
+    ...data.similar.map(entry=>['Parecido já resolvido',`Nº ${entry.id}: ${entry.title}${entry.resolution?`. ${entry.resolution}`:''}`] as [string,string]),
+  ];
+}
+
+function DiagnosticView({item,onCopy}:{item:Feedback;onCopy:(text:string)=>Promise<boolean>}) {
+  const [copied,setCopied]=useState('');
+  const data=parseDiagnostic(item);
+  if (!data) return <p className="feedback-meta">Sem diagnóstico: o relato é anterior a essa função.</p>;
+  const lines=diagnosticLines(data);
+  async function copy() {
+    const text=[`Chamado ${item.id} (${item.kind==='problem'?'problema':'melhoria'}): ${item.title}`,`Aberto por ${item.author} em ${moment(item.created_at)}, na tela ${item.module||'não informada'}`,'',item.description,'','Diagnóstico automático:',...(data!.alerts.length?data!.alerts.map(alert=>'! '+alert):['Nada fora do normal.']),...lines.map(([name,value])=>`- ${name}: ${value}`)].join('\n');
+    setCopied(await onCopy(text)?'Copiado.':'O navegador bloqueou a cópia.');
+  }
+  return <details className="feedback-diagnostic"><summary>Diagnóstico automático <span data-alert={data.alerts.length>0}>{data.alerts.length?`${data.alerts.length} ${data.alerts.length===1?'ponto':'pontos'} de atenção`:'nada fora do normal'}</span></summary>
+    {data.alerts.length>0&&<ul>{data.alerts.map(alert=><li key={alert}>{alert}</li>)}</ul>}
+    <dl>{lines.map(([name,value],index)=><div key={index}><dt>{name}</dt><dd>{value}</dd></div>)}</dl>
+    <button type="button" onClick={()=>void copy()}>Copiar chamado e diagnóstico</button> <span role="status">{copied}</span>
+  </details>;
+}
 
 async function request<T>(url:string, method='GET', body?:object):Promise<T> {
   const response = await fetch(url, body ? {
@@ -41,7 +82,7 @@ export function FeedbackButton({module}: {module:string}) {
     setBusy(true);
     setError('');
     try {
-      await request('/api/feedback','POST',{kind,title,description,module});
+      await request('/api/feedback','POST',{kind,title,description,module,client:clientContext()});
       dialog.current?.close();
       setTitle('');
       setDescription('');
@@ -89,7 +130,7 @@ export function FeedbackButton({module}: {module:string}) {
   </>;
 }
 
-export function FeedbackAdmin({pendingCount,onChanged}:{pendingCount:number;onChanged:()=>void}) {
+export function FeedbackAdmin({pendingCount,onChanged,onCopy}:{pendingCount:number;onChanged:()=>void;onCopy:(text:string)=>Promise<boolean>}) {
   const [items,setItems] = useState<Feedback[]>([]);
   const [next,setNext] = useState<number|null>(null);
   const [error,setError] = useState('');
@@ -145,6 +186,7 @@ export function FeedbackAdmin({pendingCount,onChanged}:{pendingCount:number;onCh
       </div>
       <small className="feedback-meta">{item.author} · {item.module} · {new Date(item.created_at).toLocaleString('pt-BR')}</small>
       <p>{item.description}</p>
+      <DiagnosticView item={item} onCopy={onCopy}/>
       <p className="feedback-meta">Responsável: {item.assigned_to||'Aguardando atribuição'}</p>
       {item.resolution&&<p>Resposta: {item.resolution}</p>}
       <div className="user-actions">

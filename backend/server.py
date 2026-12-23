@@ -188,6 +188,7 @@ _runtime_started=time.monotonic()
 _runtime_lock=threading.Lock()
 _runtime_samples=deque(maxlen=500)
 _runtime_totals={'requests':0,'errors':0}
+_recent_failures=deque(maxlen=80)  # recusas e erros recentes, para o diagnóstico dos chamados
 _runtime_cpu=(time.monotonic(),time.process_time())
 
 def runtime_metrics():
@@ -484,7 +485,7 @@ def init_db():
    CREATE INDEX IF NOT EXISTS idx_app_sessions_user ON app_sessions(user_id);
   ''')
   feedback_cols={r['name'] for r in c.execute('PRAGMA table_info(user_feedback)')}
-  for col,decl in [('author_user_id','INTEGER'),('assigned_to',"TEXT NOT NULL DEFAULT ''"),('resolution',"TEXT NOT NULL DEFAULT ''"),('updated_at',"TEXT NOT NULL DEFAULT ''")]:
+  for col,decl in [('author_user_id','INTEGER'),('assigned_to',"TEXT NOT NULL DEFAULT ''"),('resolution',"TEXT NOT NULL DEFAULT ''"),('updated_at',"TEXT NOT NULL DEFAULT ''"),('diagnostic',"TEXT NOT NULL DEFAULT ''")]:
    if col not in feedback_cols: c.execute(f'ALTER TABLE user_feedback ADD COLUMN {col} {decl}')
   user_cols={r['name'] for r in c.execute('PRAGMA table_info(app_users)').fetchall()}
   if 'profile' not in user_cols:
@@ -2102,6 +2103,42 @@ def chat_unread(c,user_id):
  latest=c.execute('SELECT id,author,substr(text,1,160) AS text FROM admin_chat WHERE id>? AND user_id<>? ORDER BY id DESC LIMIT 1',params).fetchone()
  return {'unread':total,'latest':dict(latest) if latest else None}
 
+def feedback_words(text):
+ return {word for word in re.findall(r'[A-Z0-9]{4,}',service_price_key(text)) if word not in ('PARA','QUANDO','COMO','ESTA','ESSE','ESSA','MAIS','SISTEMA','TELA','TESTE','ALGUNS','TAMBEM','VEZES')}
+
+def feedback_diagnostic(c,user,title,description,client):
+ """Retrato do momento em que o chamado foi aberto. Sem IA: só junta fatos e aponta o que foge do normal."""
+ client=client if isinstance(client,dict) else {}
+ text=lambda value,size: value[:size] if isinstance(value,str) else ''
+ size=[client.get(key) for key in ('width','height')]; size=size if all(type(value) is int and 0<value<20000 for value in size) else None
+ now=datetime.datetime.now(); since=(now-datetime.timedelta(minutes=30)).isoformat(timespec='seconds')
+ with _runtime_lock: failures=[item for item in _recent_failures if item['at']>=since]
+ mine=[{key:item[key] for key in ('at','call','status','cause')} for item in failures if item['user']==user['id']][-8:]
+ others=[{key:item[key] for key in ('at','call','status','cause')} for item in failures if item['user']!=user['id'] and item['status']>=500][-5:]
+ page=[{'at':text(item.get('at'),30),'text':text(item.get('text'),200)} for item in client.get('errors',[])[:5] if isinstance(item,dict)] if isinstance(client.get('errors'),list) else []
+ backups=[path.stat().st_mtime for path in (DATA_DIR/'backups').glob('*.db')]
+ backup=datetime.datetime.fromtimestamp(max(backups)).isoformat(timespec='seconds') if backups else ''
+ uptime=int((time.time()-STARTED)/60); version=text(client.get('version'),40); ready=login_ready()
+ words=feedback_words(title+' '+description); similar=[]
+ for row in c.execute("SELECT id,title,description,resolution FROM user_feedback WHERE status='resolved' ORDER BY id DESC LIMIT 300"):
+  common=len(words&feedback_words(row['title']+' '+row['description']))
+  if common>=2: similar.append((common,{'id':row['id'],'title':row['title'],'resolution':row['resolution'][:300]}))
+ alerts=[]
+ if any(item['status']>=500 for item in mine): alerts.append('O servidor deu erro para esta pessoa nos últimos 30 minutos.')
+ elif others: alerts.append('O servidor deu erro para outras pessoas nos últimos 30 minutos.')
+ if any(item['status']==403 for item in mine): alerts.append('O sistema recusou uma ação por falta de permissão. Pode ser o cargo, e não um defeito.')
+ if any(item['status']==409 for item in mine): alerts.append('Uma gravação foi recusada por regra ou por mudança feita ao mesmo tempo.')
+ if page: alerts.append('A página registrou erro no navegador.')
+ if version and WEB_VERSION and version!=WEB_VERSION: alerts.append('A pessoa estava com a página desatualizada. Atualizar pode resolver.')
+ if uptime<10: alerts.append(f'O servidor tinha reiniciado há {uptime} min. Pode ser efeito da atualização.')
+ if not ready: alerts.append('O login não estava funcionando.')
+ if not backup or backup<(now-datetime.timedelta(hours=36)).isoformat(): alerts.append('O último backup tem mais de 36 horas.')
+ if size and size[0]<1000: alerts.append('Janela estreita ou celular: algo pode ter ficado cortado.')
+ profile={'planner':'Programador','supervisor':'Supervisor','finance':'Financeiro','viewer':'Consulta'}.get(user.get('profile') or '','Administrador' if user.get('role')=='admin' else 'Usuário')
+ return {'at':now.isoformat(timespec='seconds'),'alerts':alerts,'profile':profile,'teams':len(user.get('team_codes') or []),'version':version,'server_version':WEB_VERSION,
+  'window':size,'browser':text(client.get('browser'),20),'uptime_minutes':uptime,'login_ready':ready,'backup':backup,'failures':mine,'server_errors':others,'page_errors':page,
+  'similar':[item for _,item in sorted(similar,key=lambda pair:-pair[0])[:3]]}
+
 def chat_notice(c,text,feedback_id=None):
  """Mensagem automática do sistema no chat dos administradores (user_id 0)."""
  ensure_admin_chat(c)
@@ -2898,7 +2935,7 @@ class Handler(BaseHTTPRequestHandler):
  timeout=20
  def handle_one_request(self):
   self._request_started=time.monotonic()
-  self._response_status=None
+  self._response_status=None; self._failure_cause=''
   try: return super().handle_one_request()
   finally:
    if self._response_status is not None:
@@ -2908,6 +2945,11 @@ class Handler(BaseHTTPRequestHandler):
      if self._response_status>=500: _runtime_totals['errors']+=1
  def send_response(self,code,message=None):
   self._response_status=code
+  path=urlparse(getattr(self,'path','')).path
+  # Anotado antes de responder: um chamado aberto logo em seguida já encontra a falha.
+  if code>=400 and path.startswith('/api/') and not (code==401 and path=='/api/auth/me'):
+   with _runtime_lock: _recent_failures.append({'at':datetime.datetime.now().isoformat(timespec='seconds'),'user':(getattr(self,'user',None) or {}).get('id'),
+    'call':f"{self.command} {re.sub(r'/[0-9a-f]*[0-9][0-9a-f]*(?=/|$)','/N',path)}",'status':int(code),'cause':self._failure_cause})
   return super().send_response(code,message)
  def parse_request(self):
   return super().parse_request()
@@ -2945,6 +2987,9 @@ class Handler(BaseHTTPRequestHandler):
    LOGGER.debug('Cliente encerrou a conexão em %s %s',self.command,urlparse(self.path).path)
    return
   LOGGER.exception('Erro interno em %s %s',self.command,urlparse(self.path).path)
+  kind,error,trace=sys.exc_info()
+  while trace and trace.tb_next: trace=trace.tb_next
+  if kind: self._failure_cause=f'{kind.__name__} em {trace.tb_frame.f_code.co_name}, linha {trace.tb_lineno}'
   return send(self,500,{'error':'Erro interno no servidor. Tente novamente ou avise o administrador.'})
  def _cookie_token(self):
   try:
@@ -3889,6 +3934,9 @@ class Handler(BaseHTTPRequestHandler):
      fid=c.execute('INSERT INTO user_feedback(author,module,kind,title,description,created_at,author_user_id) VALUES(?,?,?,?,?,?,?)',
       (self.user['display_name'],module.strip(),kind,title.strip(),description.strip(),
        datetime.datetime.now(datetime.timezone.utc).isoformat(timespec='seconds'),self.user['id'])).lastrowid
+     # O diagnóstico ajuda, mas nunca impede o chamado de ser aberto.
+     try: c.execute('UPDATE user_feedback SET diagnostic=? WHERE id=?',(json.dumps(feedback_diagnostic(c,self.user,title,description,p.get('client')),ensure_ascii=False),fid))
+     except Exception: LOGGER.exception('Falha ao montar o diagnóstico do relato %s',fid)
      chat_notice(c,f"Novo relato #{fid} ({'problema' if kind=='problem' else 'melhoria'}{' · '+module.strip() if module.strip() else ''}) de {self.user['display_name']}: {title.strip()}. Quem assume?",fid)
     return send(self,201,{'ok':True})
 
