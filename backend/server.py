@@ -126,7 +126,8 @@ CALENDAR_TEAMS=tuple(dict.fromkeys([*PRIMARY_TEAMS,*TEAM_DAILY_GOALS]))
 SPECIAL_TEAMS=['Viabilizador','Emergencial']
 
 def connect():
- c=sqlite3.connect(DB)
+ # Espera a vez de gravar em vez de falhar quando outra pessoa está importando ou lançando muitas ordens.
+ c=sqlite3.connect(DB,timeout=25)
  c.row_factory=sqlite3.Row
  c.execute('PRAGMA foreign_keys=ON')
  return c
@@ -3114,6 +3115,7 @@ class Handler(BaseHTTPRequestHandler):
   kind,error,trace=sys.exc_info()
   while trace and trace.tb_next: trace=trace.tb_next
   if kind: self._failure_cause=f'{kind.__name__} em {trace.tb_frame.f_code.co_name}, linha {trace.tb_lineno}'
+  if isinstance(error,sqlite3.OperationalError) and 'locked' in str(error): return send(self,503,{'error':'O sistema está ocupado com outra gravação. Nada foi perdido: espere alguns segundos e salve de novo.'})
   return send(self,500,{'error':'Erro interno no servidor. Tente novamente ou avise o administrador.'})
  def _cookie_token(self):
   try:

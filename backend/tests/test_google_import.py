@@ -670,6 +670,10 @@ class GoogleImportTest(unittest.TestCase):
         self.assertEqual(data["similar"], [{"id": first["id"], "title": first["title"], "resolution": "Era o filtro"}])
         for word in ("erro para esta pessoa", "permissão", "desatualizada", "navegador", "estreita"):
             self.assertTrue(any(word in alert for alert in data["alerts"]), word)
+        # banco ocupado: mensagem clara, em vez de erro interno
+        with patch.object(self.app, "my_day", side_effect=self.app.sqlite3.OperationalError("database is locked")):
+            status, busy = self.call("/my-day", "usuario")
+        self.assertEqual((status, "ocupado" in busy["error"]), (503, True))
         # dado estranho não derruba o chamado, e o autor não recebe o diagnóstico
         for strange in ("x", {"width": "a", "errors": 3}, None):
             self.assertEqual(self.call("/feedback", "usuario", {**message, "client": strange})[0], 201)
