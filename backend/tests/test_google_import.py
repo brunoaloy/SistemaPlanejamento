@@ -798,7 +798,17 @@ class GoogleImportTest(unittest.TestCase):
         self.assertNotIn("cents", json.dumps(planner))
         self.assertEqual(self.call(f"/admin/users/{self.user_ids['admin-b']}/role", "admin-a", {"role": "supervisor", "team_codes": [team, other], "can_view_values": False})[0], 200)
         self.assertNotIn("cents", json.dumps(self.call("/my-day", "admin-b")[1]))
-        self.assertIsNone(self.call("/my-day", "admin-a")[1]["plan"])
+        whole = self.call("/my-day", "admin-a")[1]
+        self.assertIsNone(whole["plan"])
+        # meta diária: soma das equipes; folga o dia inteiro sem serviço sai da conta
+        goals = self.app.TEAM_DAILY_GOALS
+        self.assertEqual(whole["goal"], {"cents": sum(goals.values()), "teams": len(goals)})
+        self.assertEqual({row["team"]: (row["cents"], row["goal_cents"]) for row in whole["rows"]}[team], (10050, goals[team]))
+        idle = next(row["team"] for row in whole["rows"] if not row["today"] and row["goal_cents"])
+        with closing(self.app.connect()) as db, db:
+            for code in (idle, team):
+                db.execute("INSERT INTO unavailabilities(group_id,start_date,end_date,team_code,type,description,observation,created_by,created_at) VALUES('a9',?,?,?,'Folga','Turno Inteiro','','x',?)", (whole["today"], whole["today"], code, late))
+        self.assertEqual(self.call("/my-day", "admin-a")[1]["goal"], {"cents": sum(goals.values()) - goals[idle], "teams": len(goals) - 1})
         self.assertEqual([row["team"] for row in planner["schedule"]], [other])
         self.assertEqual((len(planner["days"]), planner["days"][:2]), (5, [today.isoformat(), following.isoformat()]))
         self.assertEqual([day["total"] for day in planner["schedule"][0]["days"]], [1, 1, 0, 0, 0])

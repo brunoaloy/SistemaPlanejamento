@@ -2244,10 +2244,12 @@ def team_overview(c,user):
   WHERE scheduled_date BETWEEN ? AND ? AND TRIM(team_code)<>'' GROUP BY team_code,scheduled_date""",(first,last)): counts[(row['team_code'],row['scheduled_date'])]=[row['total'],row['returned']]
  for key,(total,returned) in extra_day_counts(c,first,last).items():
   entry=counts.setdefault(key,[0,0]); entry[0]+=total; entry[1]+=returned
- off={}
- for row in c.execute('SELECT team_code,type,start_date,end_date FROM unavailabilities WHERE start_date<=? AND end_date>=?',(next_day,day)):
+ off={}; away=set()
+ for row in c.execute('SELECT team_code,type,description,start_date,end_date FROM unavailabilities WHERE start_date<=? AND end_date>=?',(next_day,day)):
   for value in (day,next_day):
    if row['start_date']<=value<=row['end_date']: off[(row['team_code'],value)]=row['type']
+  # Só a ausência o dia inteiro, e sem serviço no dia, tira a meta da equipe.
+  if not counts.get((row['team_code'],day),[0])[0] and row['type']!='Sobreaviso' and row['description']!='Meio Turno' and row['start_date']<=day<=row['end_date']: away.add(row['team_code'])
  groups=shutdown_groups(c,day,(today+datetime.timedelta(days=7)).isoformat(),True); outage={(team,group['date']) for group in groups for team in group['teams']}
  rows=[]
  for team in codes:
@@ -2255,8 +2257,12 @@ def team_overview(c,user):
   rows.append({'team':team,'today':counts.get((team,day),[0,0])[0],'returned':counts.get((team,day),[0,0])[1],'next':counts.get((team,next_day),[0,0])[0],
    'week':sum(value[0] for value in week),'week_returned':sum(value[1] for value in week),'off':off.get((team,day),''),'next_off':off.get((team,next_day),''),
    'shutdown':(team,day) in outage,'next_shutdown':(team,next_day) in outage})
+ goals={}
+ if not user.get('profile') or user.get('can_view_values'):
+  goals={team:TEAM_DAILY_GOALS[team] for team in codes if team in TEAM_DAILY_GOALS and team not in away}
+  for row in rows: row['goal_cents']=goals.get(row['team'])
  group=planner_group(user); waiting,returned=planner_handoffs(c) if group else ({},{})
- return {'rows':rows,'next_date':next_day,
+ return {'rows':rows,'next_date':next_day,**({'goal':{'cents':sum(goals.values()),'teams':len(goals)}} if goals else {}),
   'received':len(waiting) if group=='OT' else 0,'given_back':len(returned) if group=='VP' else 0,
   'shutdowns_without_si':[{'date':group['date'],'teams':group['teams'],'orders':group['orders']} for group in groups if not re.search(r'\d',group['si']) and (not scoped or set(codes).intersection(group['teams']))],
   'extras_waiting':c.execute("""SELECT COUNT(*) FROM extra_demands WHERE status IN ('Pendente','Reprogramada')
@@ -2336,7 +2342,10 @@ def my_day(c,user):
  sources=latest_service_payloads(c,(item['execution_order'] for item in missing[:7]))
  for item in missing[:7]: item['description']=(sources.get(item['execution_order']) or {}).get('DESCRIÇÃO DA AÇÃO P/ DEF') or ''
  admin_values=scheduled_values(c,day,next_day,PRIMARY_TEAMS) if not user.get('profile') else {}
- return {**team_overview(c,user),'missing_since':min((item['scheduled_date'] for item in missing),default=''),
+ overview=team_overview(c,user)
+ if not user.get('profile'):
+  for row in overview['rows']: row['cents']=admin_values.get((row['team'],day),[0])[0]
+ return {**overview,'missing_since':min((item['scheduled_date'] for item in missing),default=''),
   **({'value':[{'cents':sum(value[0] for (_,date),value in admin_values.items() if date==wanted),'unpriced':sum(value[1] for (_,date),value in admin_values.items() if date==wanted)} for wanted in (day,next_day)]} if not user.get('profile') else {}),
   'plan':supervisor_schedule(c,user) if scoped else None,'today':day,'missing_total':len(missing),'missing_siga_done':done,'missing':missing[:7],
   'teams':[{'team':team,'total':values[0],'returned':values[1]} for team,values in sorted(teams.items(),key=lambda pair:(order.get(pair[0],999),pair[0]))],

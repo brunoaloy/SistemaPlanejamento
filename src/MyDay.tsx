@@ -5,8 +5,8 @@ import PlannerDay,{sumDay,type PlannerDayData} from './PlannerDay';
 import {teamKind,teamLetter} from './teamKinds';
 
 type Missing={id:number;execution_order:string;team_code:string;scheduled_date:string;days_late:number;siga_status:string;description:string};
-type Row={team:string;today:number;returned:number;next:number;week:number;week_returned:number;off:string;next_off:string;shutdown:boolean;next_shutdown:boolean};
-type Overview={rows:Row[];next_date:string;shutdowns_without_si:{date:string;teams:string[];orders:string[]}[];extras_waiting:number;received:number;given_back:number;unscheduled:number;today:string};
+type Row={team:string;today:number;returned:number;next:number;week:number;week_returned:number;off:string;next_off:string;shutdown:boolean;next_shutdown:boolean;goal_cents?:number|null;cents?:number};
+type Overview={rows:Row[];goal?:{cents:number;teams:number};next_date:string;shutdowns_without_si:{date:string;teams:string[];orders:string[]}[];extras_waiting:number;received:number;given_back:number;unscheduled:number;today:string};
 type MyDayData=Overview&{
  plan:PlannerDayData|null;value?:{cents:number;unpriced:number}[];
  missing_total:number;missing_siga_done:number;missing_since:string;missing:Missing[];next_total:number;tickets:number|null;extra_today:number;
@@ -84,15 +84,16 @@ export default function MyDay({canReturn,chatUnread,editorOpen,onNavigate,onOpen
    <button type="button" onClick={()=>onOpenDay(result.today)}><strong>{number.format(today)}</strong><span>{today===1?'serviço hoje':'serviços hoje'}</span></button>
    <button type="button" onClick={()=>onOpenDay(result.next_date)}><strong>{number.format(tomorrow)}</strong><span>para {next}</span></button>
    {values&&<button type="button" className="day-money" title={`${capital(next)}: ${money.format(values[1].cents/100)}${values[0].unpriced?`. ${plural(values[0].unpriced,'serviço de hoje sem valor','serviços de hoje sem valor')}`:''}`} onClick={()=>onOpenDay(result.today)}><strong>{reais.format(values[0].cents/100)}</strong><span>programados hoje</span></button>}
+   {result.goal&&<button type="button" className="day-money" title={`Soma da meta diária de ${plural(result.goal.teams,'equipe','equipes')}. Equipe de folga, sem serviço no dia, não entra.${values?` O programado hoje é ${Math.floor(values[0].cents/result.goal.cents*100)}% da meta.`:''}`} onClick={()=>onOpenDay(result.today)}><strong>{reais.format(result.goal.cents/100)}</strong><span>meta do dia</span></button>}
   </section>
   <div className="day-main">
    <section className="day-teams"><h2>{planner?'Sua programação':'Programação das equipes'}</h2>
     {!rows.length&&<p className="muted">Nenhuma equipe vinculada à sua conta. Peça a um administrador para vincular em Usuários.</p>}
-    <ul>{busy.map((row,index)=>{const owner=owners.get(row.team),value=cents.get(row.team);return <li key={row.team} data-owner={owner!==undefined&&(index===0||owner!==owners.get(busy[index-1].team))||undefined}>
+    <ul>{busy.map((row,index)=>{const owner=owners.get(row.team),value=row.cents??cents.get(row.team);return <li key={row.team} data-owner={owner!==undefined&&(index===0||owner!==owners.get(busy[index-1].team))||undefined}>
      <span className="day-icon" data-kind={teamLetter(row.team)} aria-hidden="true"><Users size={22}/></span>
      <div className="day-name"><b>{row.team}</b><small>{[teamKind(row.team),owner].filter(Boolean).join(' · ')}</small></div>
      <div className="day-counts"><b>Hoje: {plural(row.today,'serviço','serviços')}</b><small>{capital(next)}: {row.next_off&&!row.next?row.next_off:plural(row.next,'serviço','serviços')}</small></div>
-     <div className="day-extra">{row.shutdown&&<span data-tone="shutdown">Desligamento</span>}{row.off&&<span>{row.off}</span>}{!!value&&<b title="Valor programado hoje">{reais.format(value/100)}</b>}</div>
+     <div className="day-extra">{row.shutdown&&<span data-tone="shutdown">Desligamento</span>}{row.off&&<span>{row.off}</span>}{(!!value||!!row.goal_cents)&&<b title="Valor programado hoje">{reais.format((value||0)/100)}</b>}{!!row.goal_cents&&<small title="Meta diária da equipe">meta {reais.format(row.goal_cents/100)}</small>}</div>
      <div className="day-bars"><Progress label="Hoje" done={row.returned} total={row.today} tone="today"/><Progress label="Semana" done={row.week_returned} total={row.week} tone="week"/></div>
     </li>})}</ul>
     {quiet.length>0&&<p className="day-quiet"><b>Sem programação na semana:</b> {quiet.map(row=>row.team).join(', ')}.</p>}
