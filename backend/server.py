@@ -2145,6 +2145,8 @@ def team_accepts_service(team,service_type):
 READY_REASON=re.compile(r'CLIMA|EMERGENC|FALTA DE TEMPO|FOLGA|OFICINA|PLANEJAMENTO|CARROS')
 PLANNING_WEIGHT={'A':3,'P1':2}
 
+TEAM_BASE=(-29.8903984,-50.2782501)  # de onde todas as equipes saem, em Osório
+
 def planning_pace(c):
  """Ordens por dia de cada equipe: a mediana dos dias programados nos últimos 60 dias."""
  today=datetime.date.today(); days={}
@@ -2156,9 +2158,9 @@ def planning_team_accepts(team,kind): return team_accepts_service(team,kind) or 
 
 def map_km(point): return point[0]*111.2,point[1]*96.5  # plano em km na latitude da região; basta para comparar vizinhos
 
-def nearby_group(items,size,radius,anchors,avoid):
+def nearby_group(items,size,radius,anchors,avoid,origin=None):
  """Escolhe até size ordens próximas entre si, com as mais urgentes primeiro, já na sequência do caminho.
- Com anchors (serviços do dia ou ponto escolhido) parte deles; sem, procura a região com mais serviço junto."""
+ Com anchors (serviços do dia ou ponto escolhido) parte deles; sem, procura a região com mais serviço junto. O caminho começa em origin."""
  poles={}; cells={}
  for item in sorted(items,key=lambda item:-item['weight']): poles.setdefault(map_km((item['lat'],item['lng'])),[]).append(item)
  # Cada ordem a mais no mesmo poste pesa menos, para um poste só não ganhar de uma rua inteira.
@@ -2183,7 +2185,7 @@ def nearby_group(items,size,radius,anchors,avoid):
  while pool and len(chosen)<size:
   spot=min(pool.values(),key=lambda spot:((.15+math.hypot(spot[0]-y,spot[1]-x))/spot[2]['weight'],spot[2]['order']))
   del pool[spot[2]['order']]; chosen.append(spot[2]); y,x=spot[0],spot[1]
- return short_route(chosen,anchors[-1] if anchors else None)
+ return short_route(chosen,origin)
 
 def short_route(items,start=None):
  """Desfaz cruzamentos do caminho, trocando trechos enquanto a distância diminuir."""
@@ -2198,7 +2200,7 @@ def short_route(items,start=None):
     if after<before-1e-6: path[i:j+1]=reversed(path[i:j+1]); better=True
  return [items[index-offset] for index in path[offset:]]
 
-def planning_suggestions(c,user,date,teams,limit=0,radius=5,area='',package='',start=None,avoid=(),taken=(),blocked=False):
+def planning_suggestions(c,user,date,teams,limit=0,radius=5,area='',package='',start=None,avoid=(),taken=(),blocked=False,defects=()):
  """Sugere, por equipe, ordens da base ainda sem data: do tipo certo, perto umas das outras e na sequência do caminho.
  limit 0 usa o ritmo de cada equipe. Sem equipes, devolve só as opções dos filtros."""
  if not 0<=limit<=100 or len(teams)>len(PRIMARY_TEAMS): raise InvalidRequest('Informe até 100 ordens por equipe.')
@@ -2215,7 +2217,7 @@ def planning_suggestions(c,user,date,teams,limit=0,radius=5,area='',package='',s
   key=(team,kind)
   if key not in accepted: accepted[key]=planning_team_accepts(team,kind)
   return accepted[key]
- clean=lambda value:' '.join(str(value or '').split()); names={'area':{},'package':{}}; reasons={}; suspects=[]
+ clean=lambda value:' '.join(str(value or '').split()); names={'area':{},'package':{}}; reasons={}; defects=set(defects); labels={}; suspects=[]
  counts=dict.fromkeys(('total','ready','no_gps','suspect','blocked','handoff','no_team'),0); items=[]; taken=set(taken)
  # Centro de cada alimentador: posição a mais de 20 km dele e sem vizinha do mesmo alimentador é provável erro de digitação.
  feeders={}
@@ -2227,7 +2229,9 @@ def planning_suggestions(c,user,date,teams,limit=0,radius=5,area='',package='',s
   counts['total']+=1
   if not any(accepts(team,kind) for team in scope): counts['no_team']+=1; continue
   for key,value in (('area',place),('package',pack)): names[key][value]=names[key].get(value,0)+1
-  if (area and place!=area) or (package and pack!=package): continue
+  # O mesmo defeito aparece com acentos e maiúsculas diferentes: vale a chave, com o texto mais usado.
+  text=clean(source.get('DESCRIÇÃO DA AÇÃO P/ DEF')) or 'Sem descrição'; defect=service_price_key(text); label=labels.setdefault(defect,{}); label[text]=label.get(text,0)+1
+  if (area and place!=area) or (package and pack!=package) or (defects and defect not in defects): continue
   if row['order'] in waiting: counts['handoff']+=1; continue
   reason=row['reason'] if row['kind'] else ''
   if reason and any(part.strip() and not READY_REASON.search(service_price_key(part)) for part in reason.split(',')):
@@ -2241,9 +2245,10 @@ def planning_suggestions(c,user,date,teams,limit=0,radius=5,area='',package='',s
   if row['order'] in taken: continue
   priority=clean(source.get('PRIO DEF')).upper().strip('-')
   items.append({'order':row['order'],'type':kind,'lat':round(row['point'][0],6),'lng':round(row['point'][1],6),'recovered':row['recovered'],'area':place,'al':feeder,'priority':priority,'package':pack,
-   'description':clean(source.get('DESCRIÇÃO DA AÇÃO P/ DEF')),'kind':row['kind'],'reason':reason,'last_date':row['date'],'weight':PLANNING_WEIGHT.get(priority,1)+(.5 if row['kind'] else 0)})
+   'description':clean(source.get('DESCRIÇÃO DA AÇÃO P/ DEF')),'kind':row['kind'],'base_km':round(route_distance(TEAM_BASE,row['point']),1),'reason':reason,'last_date':row['date'],'weight':PLANNING_WEIGHT.get(priority,1)+(.5 if row['kind'] else 0)})
  ranked=lambda values:[{'name':name,'total':total} for name,total in sorted(values.items(),key=lambda item:(-item[1],item[0]))]
- result={'date':date,'counts':counts,'areas':ranked(names['area']),'packages':ranked(names['package']),'reasons':ranked(reasons)[:6],'suspects':sorted(suspects,key=lambda item:-item['km'])[:60],
+ result={'date':date,'counts':counts,'areas':ranked(names['area']),'packages':ranked(names['package']),'base':TEAM_BASE,
+  'defects':sorted(({'key':key,'name':max(label,key=label.get),'total':sum(label.values())} for key,label in labels.items()),key=lambda item:(-item['total'],item['key'])),'reasons':ranked(reasons)[:6],'suspects':sorted(suspects,key=lambda item:-item['km'])[:60],
   'pace':{team:pace[team] for team in scope},'weather':weather_day(date) if teams else None,'groups':[]}
  if not teams: return result
  show_items=not user.get('profile') or user.get('can_view_values'); show_total=show_items or user.get('profile')=='planner'; prices=service_prices(c) if show_total else {}
@@ -2260,7 +2265,7 @@ def planning_suggestions(c,user,date,teams,limit=0,radius=5,area='',package='',s
  for group in sorted(groups,key=lambda group:(not group['planned'],'VOTP'.find(team_letter(group['team'])),group['team'])):
   size=0 if group['off'] else max(0,group['limit']-group['load'])
   anchors=[start] if start else [(lat,lng) for _,lat,lng in group['planned']]
-  if size: group['items']=nearby_group([item for item in items if accepts(group['team'],item['type'])],size,radius,anchors,avoid)
+  if size: group['items']=nearby_group([item for item in items if accepts(group['team'],item['type'])],size,radius,anchors,avoid,group['planned'][-1][1:] if group['planned'] else TEAM_BASE)
   used={item['order'] for item in group['items']}; items=[item for item in items if item['order'] not in used]
   spots=[(item['lat'],item['lng']) for item in group['items']]; group['poles']=len(set(spots)); group['left']=sum((item['lat'],item['lng']) in spots and accepts(group['team'],item['type']) for item in items)
   group['km']=round(sum(route_distance(a,b) for a,b in zip(spots,spots[1:])),1)
@@ -3713,7 +3718,7 @@ class Handler(BaseHTTPRequestHandler):
     start=points.pop(0) if first('start') else None
     with database() as c:
      c.execute('BEGIN')
-     return send(self,200,planning_suggestions(c,self.user,first('date') or datetime.date.today().isoformat(),q.get('team',[]),int(first('limit','0')),float(first('radius','5')),first('area'),first('package'),start,points,first('taken').split(','),first('blocked')=='1'))
+     return send(self,200,planning_suggestions(c,self.user,first('date') or datetime.date.today().isoformat(),q.get('team',[]),int(first('limit','0')),float(first('radius','5')),first('area'),first('package'),start,points,first('taken').split(','),first('blocked')=='1',q.get('defect',[])))
    except PermissionError as error: return send(self,403,{'error':str(error)})
    except ValueError as error: return send(self,400,{'error':str(error)})
   if path=='/api/admin/notifications':

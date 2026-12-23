@@ -368,7 +368,7 @@ class GoogleImportTest(unittest.TestCase):
         self.preview("plan",orders=tuple(base))
         for item in self.app._google_previews["plan"]["items"]:
             order=item["execution_order"]; point=base[order]
-            item["data"].update({"EQUIPE PEP":"TT" if order=="709" else "LV","PRIO DEF":"A" if order=="706" else "P2","CONJUNTO":"TORRES 1" if order=="706" else "OSORIO 1","GEO ANTIGO":"333333" if order in ("701","707") else order+"000",
+            item["data"].update({"EQUIPE PEP":"TT" if order=="709" else "LV","PRIO DEF":"A" if order=="706" else "P2","DESCRIÇÃO DA AÇÃO P/ DEF":{"701":"Substituir pára-raio","702":"Substituir Para-Raio","706":"Substituir pára-raio"}.get(order,"Substituir poste"),"CONJUNTO":"TORRES 1" if order=="706" else "OSORIO 1","GEO ANTIGO":"333333" if order in ("701","707") else order+"000",
                 "LATITUDE DEFEITO":str(point[0]).replace(".",",") if point else "","LONGITUDE DEFEITO":str(point[1]).replace(".",",") if point else ""})
         self.assertEqual(self.commit("plan")[0],200)
         with closing(self.app.connect()) as db,db:
@@ -392,6 +392,13 @@ class GoogleImportTest(unittest.TestCase):
         self.assertEqual(orders(ask("limit=5&area=TORRES%201")),["706"])
         self.assertEqual(orders(ask("limit=5&avoid=-29.902,-50.1")),["706"])
         self.assertNotIn("701",orders(ask("limit=20&taken=701,702")))
+        # o filtro de defeito junta as escritas diferentes do mesmo nome
+        self.assertEqual({item["key"]:item["total"] for item in reply[1]["defects"]}["SUBSTITUIR PARA-RAIO"],3)
+        self.assertEqual(set(orders(ask("limit=20&area=OSORIO%201&defect=SUBSTITUIR%20PARA-RAIO"))),{"701","702"})
+        self.assertEqual(orders(ask("limit=20&defect=NADA")),[])
+        # o caminho sai da base: começa pela ponta mais próxima dela (norte)
+        self.assertIn(orders(reply)[0],("701","707"))
+        first=group["items"][0]; self.assertAlmostEqual(first["base_km"],self.app.route_distance(self.app.TEAM_BASE,(first["lat"],first["lng"])),1)
         for wrong in ("limit=101","radius=0","start=abc,1","limit=x"): self.assertEqual(ask(wrong)[0],400)
         self.assertEqual(ask(code=other)[0],403)
         self.assertEqual(self.call(f"/planning/suggestions?date={past}&team={team}","usuario")[0],400)
