@@ -487,6 +487,7 @@ def init_db():
   feedback_cols={r['name'] for r in c.execute('PRAGMA table_info(user_feedback)')}
   for col,decl in [('author_user_id','INTEGER'),('assigned_to',"TEXT NOT NULL DEFAULT ''"),('resolution',"TEXT NOT NULL DEFAULT ''"),('updated_at',"TEXT NOT NULL DEFAULT ''"),('diagnostic',"TEXT NOT NULL DEFAULT ''")]:
    if col not in feedback_cols: c.execute(f'ALTER TABLE user_feedback ADD COLUMN {col} {decl}')
+  ensure_admin_chat(c)  # na partida: separa os canais antes de chegar o próximo chamado
   user_cols={r['name'] for r in c.execute('PRAGMA table_info(app_users)').fetchall()}
   if 'profile' not in user_cols:
    c.execute("ALTER TABLE app_users ADD COLUMN profile TEXT CHECK(profile IN ('planner','supervisor','viewer','finance'))")
@@ -2077,11 +2078,20 @@ def ensure_siga_tables(c):
  )''')
  c.execute('CREATE TABLE IF NOT EXISTS siga_photo_checks(aid TEXT PRIMARY KEY,checked_at TEXT NOT NULL,found INTEGER NOT NULL)')
 
+CHAT_CHANNELS=('tickets','talk')
 def ensure_admin_chat(c):
  c.execute('''CREATE TABLE IF NOT EXISTS admin_chat(id INTEGER PRIMARY KEY AUTOINCREMENT,user_id INTEGER NOT NULL,
   author TEXT NOT NULL,text TEXT NOT NULL,created_at TEXT NOT NULL)''')
  if 'feedback_id' not in {r[1] for r in c.execute('PRAGMA table_info(admin_chat)')}:
   c.execute('ALTER TABLE admin_chat ADD COLUMN feedback_id INTEGER')
+ if 'channel' not in {r[1] for r in c.execute('PRAGMA table_info(admin_chat)')}:
+  # Dois canais: 'tickets' guarda a vida dos chamados e não se apaga; 'talk' é a conversa.
+  c.execute("ALTER TABLE admin_chat ADD COLUMN channel TEXT NOT NULL DEFAULT 'talk'")
+  c.execute("UPDATE admin_chat SET channel='tickets' WHERE feedback_id IS NOT NULL")
+  for row in c.execute("SELECT id,author,title,created_at FROM user_feedback WHERE status<>'resolved' AND id NOT IN (SELECT feedback_id FROM admin_chat WHERE feedback_id IS NOT NULL) ORDER BY id").fetchall():
+   try: moment=datetime.datetime.fromisoformat(row['created_at']).astimezone().replace(tzinfo=None).isoformat(timespec='seconds')
+   except ValueError: moment=row['created_at']
+   c.execute("INSERT INTO admin_chat(user_id,author,text,created_at,feedback_id,channel) VALUES(0,'Bot do Sistema',?,?,?,'tickets')",(f"Relato #{row['id']} de {row['author']}: {row['title']}. Quem assume?",moment,row['id']))
 
 AVATAR_DIR=DATA_DIR/'avatars'
 AVATAR_MAX=400*1024
@@ -2093,15 +2103,20 @@ def avatar_versions():
 def ensure_chat_reads(c):
  ensure_admin_chat(c)
  c.execute('CREATE TABLE IF NOT EXISTS admin_chat_reads(user_id INTEGER PRIMARY KEY,last_id INTEGER NOT NULL)')
+ c.execute('CREATE TABLE IF NOT EXISTS admin_chat_seen(user_id INTEGER NOT NULL,channel TEXT NOT NULL,last_id INTEGER NOT NULL,PRIMARY KEY(user_id,channel))')
 
 def chat_unread(c,user_id):
  """Mensagens que este administrador ainda não viu, sem contar as dele."""
  ensure_chat_reads(c)
- seen=c.execute('SELECT last_id FROM admin_chat_reads WHERE user_id=?',(user_id,)).fetchone()
- params=(seen['last_id'] if seen else 0,user_id)
- total=c.execute('SELECT COUNT(*) FROM admin_chat WHERE id>? AND user_id<>?',params).fetchone()[0]
- latest=c.execute('SELECT id,author,substr(text,1,160) AS text FROM admin_chat WHERE id>? AND user_id<>? ORDER BY id DESC LIMIT 1',params).fetchone()
- return {'unread':total,'latest':dict(latest) if latest else None}
+ old=c.execute('SELECT last_id FROM admin_chat_reads WHERE user_id=?',(user_id,)).fetchone(); base=old['last_id'] if old else 0
+ seen={row['channel']:row['last_id'] for row in c.execute('SELECT channel,last_id FROM admin_chat_seen WHERE user_id=?',(user_id,))}
+ channels={}; latest=None
+ for channel in CHAT_CHANNELS:
+  params=(channel,max(base,seen.get(channel,0)),user_id)
+  channels[channel]=c.execute('SELECT COUNT(*) FROM admin_chat WHERE channel=? AND id>? AND user_id<>?',params).fetchone()[0]
+  row=c.execute('SELECT id,author,substr(text,1,160) AS text,channel FROM admin_chat WHERE channel=? AND id>? AND user_id<>? ORDER BY id DESC LIMIT 1',params).fetchone()
+  if row and (not latest or row['id']>latest['id']): latest=dict(row)
+ return {'unread':sum(channels.values()),'channels':channels,'latest':latest}
 
 def feedback_words(text):
  return {word for word in re.findall(r'[A-Z0-9]{4,}',service_price_key(text)) if word not in ('PARA','QUANDO','COMO','ESTA','ESSE','ESSA','MAIS','SISTEMA','TELA','TESTE','ALGUNS','TAMBEM','VEZES')}
@@ -2116,8 +2131,7 @@ def feedback_diagnostic(c,user,title,description,client):
  mine=[{key:item[key] for key in ('at','call','status','cause')} for item in failures if item['user']==user['id']][-8:]
  others=[{key:item[key] for key in ('at','call','status','cause')} for item in failures if item['user']!=user['id'] and item['status']>=500][-5:]
  page=[{'at':text(item.get('at'),30),'text':text(item.get('text'),200)} for item in client.get('errors',[])[:5] if isinstance(item,dict)] if isinstance(client.get('errors'),list) else []
- backups=[path.stat().st_mtime for path in (DATA_DIR/'backups').glob('*.db')]
- backup=datetime.datetime.fromtimestamp(max(backups)).isoformat(timespec='seconds') if backups else ''
+ saved=last_backup(); backup=saved.isoformat(timespec='seconds') if saved else ''
  uptime=int((time.time()-STARTED)/60); version=text(client.get('version'),40); ready=login_ready()
  words=feedback_words(title+' '+description); similar=[]
  for row in c.execute("SELECT id,title,description,resolution FROM user_feedback WHERE status='resolved' ORDER BY id DESC LIMIT 300"):
@@ -2142,8 +2156,110 @@ def feedback_diagnostic(c,user,title,description,client):
 def chat_notice(c,text,feedback_id=None):
  """Mensagem automática do sistema no chat dos administradores (user_id 0)."""
  ensure_admin_chat(c)
- c.execute('INSERT INTO admin_chat(user_id,author,text,created_at,feedback_id) VALUES(0,?,?,?,?)',
-  ('Bot do Sistema',text[:2000],datetime.datetime.now().isoformat(timespec='seconds'),feedback_id))
+ c.execute('INSERT INTO admin_chat(user_id,author,text,created_at,feedback_id,channel) VALUES(0,?,?,?,?,?)',
+  ('Bot do Sistema',text[:2000],datetime.datetime.now().isoformat(timespec='seconds'),feedback_id,'tickets' if feedback_id else 'talk'))
+
+TICKET_STATUS={'open':'aberto','in_progress':'em andamento','resolved':'resolvido'}
+def change_ticket(c,user,fid,status,claim=False,assign=None,resolution=None):
+ """Muda situação, responsável ou resposta de um chamado e conta no canal Chamados. Falso se ele não existe."""
+ who=user['display_name']; target=who
+ if assign is not None:
+  row=c.execute("SELECT display_name FROM app_users WHERE id=? AND role='admin' AND status='active'",(assign,)).fetchone()
+  if not row: raise InvalidRequest('Escolha um administrador ativo.')
+  target=row['display_name']; claim=True
+ before=c.execute('SELECT status,assigned_to,title FROM user_feedback WHERE id=?',(fid,)).fetchone()
+ if not before: return False
+ c.execute("UPDATE user_feedback SET status=?,assigned_to=CASE WHEN ? THEN ? ELSE assigned_to END,resolution=COALESCE(?,resolution),updated_at=? WHERE id=?",
+  (status,claim,target,resolution,datetime.datetime.now(datetime.timezone.utc).isoformat(timespec='seconds'),fid))
+ if claim and before['assigned_to']!=target: chat_notice(c,f"{who} assumiu o relato #{fid}: {before['title']}" if target==who else f"{who} passou o relato #{fid} para {target}: {before['title']}",fid)
+ elif before['status']!=status: chat_notice(c,f"{who} marcou o relato #{fid} como {TICKET_STATUS[status]}: {before['title']}",fid)
+ return True
+
+def last_backup():
+ times=[path.stat().st_mtime for path in (DATA_DIR/'backups').glob('*.db')]
+ return datetime.datetime.fromtimestamp(max(times)) if times else None
+
+CHAT_COMMANDS=(('hoje','','Serviços, retornos, valor e meta de hoje'),('equipe','P001M amanhã','Programação de uma equipe, hoje ou em outro dia'),('ordem','6001234567','Onde está uma ordem e o histórico dela'),
+ ('pendentes','','Retornos atrasados por equipe'),('planilha','','Diferenças da última conferência com a planilha'),('tempo','','Previsão de hoje e de amanhã'),('status','','Servidor, login e backup'),
+ ('chamados','','Chamados em aberto'),('assumir','11','Assumir um chamado'),('passar','11 Gilmar','Passar um chamado para outro administrador'),('resolver','11 resposta','Marcar como resolvido, com resposta para quem abriu'),('reabrir','11','Reabrir um chamado'),
+ ('limpar','','Apagar as mensagens da Conversa'),('ajuda','','Lista dos comandos'))
+
+def chat_command(c,user,text):
+ """Resposta de um comando do chat. Só consulta o sistema e mexe em chamados; nunca altera programação ou retorno."""
+ name,_,rest=text[1:].strip().partition(' '); name=service_price_key(name).lower(); rest=rest.strip()
+ today=datetime.date.today(); day=lambda value:'/'.join(reversed(value.split('-')))
+ count=lambda total,one,many:f"{total} {one if total==1 else many}"
+ money=lambda cents:'R$ '+f'{round(cents/100):,}'.replace(',','.')
+ if name in ('ajuda','help','comandos',''): return 'Comandos:\n'+'\n'.join(f"/{command}{' '+sample if sample else ''}: {description}" for command,sample,description in CHAT_COMMANDS)
+ if name=='hoje':
+  data=team_overview(c,user); rows=data['rows']; total=sum(row['today'] for row in rows); done=sum(row['returned'] for row in rows); value=data['value'][0]
+  idle=[row['team'][-5:] for row in rows if not row['today'] and not row['off'] and not row['shutdown']]
+  lines=[f"Hoje, {today:%d/%m}: {count(total,'serviço','serviços')}, {count(done,'com retorno','com retorno')}.",f"Programado: {money(value['cents'])}"+(f", {value['cents']*100//data['goal']['cents']}% da meta de {money(data['goal']['cents'])}." if data.get('goal') else '.')]
+  if value['unpriced']: lines.append(f"{count(value['unpriced'],'serviço sem valor','serviços sem valor')} fora da soma.")
+  if idle: lines.append('Sem serviço: '+', '.join(idle)+'.')
+  return '\n'.join(lines)
+ if name=='equipe':
+  found=re.search(r'\b([PVTO])\s*0*(\d{1,3})\s*M?\b',rest.upper())
+  if not found: return 'Diga a equipe. Exemplo: /equipe P001M amanhã'
+  team=f'RS-OSO-{found[1]}{int(found[2]):03d}M'; words=service_price_key(rest); moment=today
+  if 'AMANHA' in words: moment=today+datetime.timedelta(days=1)
+  elif 'ONTEM' in words: moment=today-datetime.timedelta(days=1)
+  else:
+   date=re.search(r'\b(\d{1,2})/(\d{1,2})(?:/(\d{4}))?\b',rest)
+   if date:
+    try: moment=datetime.date(int(date[3] or today.year),int(date[2]),int(date[1]))
+    except ValueError: return 'Não entendi a data. Exemplo: /equipe P001M 28/12'
+  if not c.execute('SELECT 1 FROM teams WHERE code=?',(team,)).fetchone(): return f'Não encontrei a equipe {team}.'
+  iso=moment.isoformat(); rows=c.execute('SELECT execution_order,status FROM program_services WHERE team_code=? AND scheduled_date=? ORDER BY sequence_no,id',(team,iso)).fetchall()
+  off=[row['type'] for row in c.execute('SELECT type FROM unavailabilities WHERE team_code=? AND start_date<=? AND end_date>=?',(team,iso,iso))]
+  extra=extra_day_counts(c,iso,iso).get((team,iso),(0,0))[0]; cents=scheduled_values(c,iso,iso,[team]).get((team,iso),[0,0])[0]; goal=TEAM_DAILY_GOALS.get(team)
+  lines=[f"{team} em {moment:%d/%m}: {count(len(rows),'serviço','serviços')}"+(f" e {count(extra,'demanda extra','demandas extras')}" if extra else '')+(f". {', '.join(sorted(set(off)))}" if off else '')+'.']
+  if rows: lines.append(f'Programado: {money(cents)}'+(f', {cents*100//goal}% da meta.' if goal else '.'))
+  lines+=[f"{row['execution_order']}: {row['status'] or 'sem retorno'}" for row in rows[:12]]
+  if len(rows)>12: lines.append(f'e mais {len(rows)-12}.')
+  return '\n'.join(lines)
+ if name=='ordem':
+  order=order_text(rest)
+  if not order: return 'Diga o número. Exemplo: /ordem 6001234567'
+  source=service_lookup(c,order); rows=c.execute('SELECT team_code,scheduled_date,status,reason FROM program_services WHERE execution_order=? ORDER BY scheduled_date DESC,id DESC LIMIT 6',(order,)).fetchall()
+  if not source and not rows: return f'Não encontrei a ordem {order}.'
+  lines=[f"Ordem {order}: {(source or {}).get('descricao') or 'sem descrição na base'}.",programming_state(c,order)+'.' if source else 'Não está na Base de Dados.']
+  return '\n'.join(lines+[f"{day(row['scheduled_date']) if row['scheduled_date'] else 'Sem data'}, {row['team_code'] or 'sem equipe'}: {row['status'] or 'sem retorno'}"+(f" ({row['reason']})" if row['reason'] and row['reason']!=row['status'] else '') for row in rows])
+ if name in ('pendentes','retornos'):
+  items=[item for item in missing_returns(c)['items'] if item['valid_date']]; teams={}
+  if not items: return 'Nenhum retorno atrasado.'
+  for item in items: teams[item['team_code'] or 'Sem equipe']=teams.get(item['team_code'] or 'Sem equipe',0)+1
+  return f"{count(len(items),'retorno atrasado','retornos atrasados')}, desde {day(min(item['scheduled_date'] for item in items))}.\n"+'\n'.join(f'{team}: {total}' for team,total in sorted(teams.items(),key=lambda pair:(-pair[1],pair[0])))
+ if name=='planilha':
+  data=sheet_check_summary(c)
+  if not data: return 'Ainda não houve conferência com a planilha.'
+  if data['error']: return 'A última conferência falhou: '+data['error']
+  return f"Conferência de {datetime.datetime.fromisoformat(data['at']):%d/%m às %H:%M}:\nFaltam no sistema: {data['missing']}\nRetornos só na planilha: {data['returns']}\nSó no sistema: {data['extra']}\nIndisponibilidades: {data['absences']}\nA lista está no Meu dia."
+ if name=='tempo':
+  data=weather_summary()
+  if not data: return 'Sem previsão do tempo agora.'
+  label={'sun':'sol','part':'poucas nuvens','cloud':'nublado','rain':'chuva','storm':'chuva com trovoada'}
+  return '\n'.join([f"{title} em {data['city']}: {value['min']}° a {value['max']}°, {label[value['kind']]}." for title,value in (('Hoje',data['today']),('Amanhã',data['tomorrow'])) if value]+['Fonte: INMET.'])
+ if name=='status':
+  backup=last_backup(); minutes=int((time.time()-STARTED)/60)
+  return f"Servidor ligado há {minutes if minutes<120 else minutes//60} {'min' if minutes<120 else 'h'}.\nLogin: {'funcionando' if login_ready() else 'COM FALHA'}.\nÚltimo backup: {f'{backup:%d/%m às %H:%M}' if backup else 'nenhum'}.\nOnline agora: {', '.join(person['name'] for person in online_users(c)) or 'ninguém'}."
+ if name=='chamados':
+  rows=c.execute("SELECT id,title,status,COALESCE(assigned_to,'') AS assigned_to FROM user_feedback WHERE status<>'resolved' ORDER BY id").fetchall()
+  return '\n'.join([count(len(rows),'chamado em aberto','chamados em aberto')+(':' if rows else '.')]+[f"#{row['id']} {row['title']} ({TICKET_STATUS[row['status']]}, {row['assigned_to'] or 'sem responsável'})" for row in rows[:20]])
+ if name in ('assumir','passar','resolver','reabrir'):
+  number,_,detail=rest.lstrip('#').partition(' '); detail=detail.strip()
+  if not re.fullmatch(r'[0-9]{1,9}',number): return f'Diga o número do chamado. Exemplo: /{name} 11'
+  fid=int(number); ticket=c.execute('SELECT status,assigned_to FROM user_feedback WHERE id=?',(fid,)).fetchone()
+  if not ticket: return f'Não encontrei o chamado {fid}.'
+  if name=='assumir': change_ticket(c,user,fid,'in_progress' if ticket['status']=='open' else ticket['status'],True); return f'Chamado #{fid} é seu.'
+  if name=='resolver':
+   change_ticket(c,user,fid,'resolved',resolution=detail[:4000] or None); return f'Chamado #{fid} resolvido.'+(' A resposta aparece para quem abriu.' if detail else ' Sem resposta para quem abriu; use /resolver '+str(fid)+' seguido do texto para incluir uma.')
+  if name=='reabrir': change_ticket(c,user,fid,'open'); return f'Chamado #{fid} reaberto.'
+  wanted=service_price_key(detail); admins=c.execute("SELECT id,display_name,username FROM app_users WHERE role='admin' AND status='active'").fetchall()
+  chosen=[row for row in admins if wanted and wanted in service_price_key(row['display_name']+' '+row['username'])]
+  if len(chosen)!=1: return 'Diga para quem: '+', '.join(row['display_name'] for row in admins)+f'. Exemplo: /passar {fid} {admins[0]["display_name"].split()[0]}'
+  change_ticket(c,user,fid,'in_progress',True,chosen[0]['id']); return f"Chamado #{fid} passado para {chosen[0]['display_name']}."
+ return f'Não conheço o comando /{name}. Digite /ajuda para ver a lista.'
 
 def missing_returns(c):
  """Serviços vencidos sem retorno, com a situação do SIGA só para consulta (nada é gravado)."""
@@ -3167,7 +3283,8 @@ class Handler(BaseHTTPRequestHandler):
    with database() as c:
     ensure_admin_chat(c)
     daily_returns_notice(c)
-    rows=c.execute('SELECT * FROM (SELECT id,user_id,author,text,created_at,feedback_id FROM admin_chat WHERE id>? ORDER BY id DESC LIMIT 200) ORDER BY id',(after,)).fetchall()
+    # 200 de cada canal: uma conversa longa não empurra os chamados para fora.
+    rows=sorted((row for channel in CHAT_CHANNELS for row in c.execute('SELECT id,user_id,author,text,created_at,feedback_id,channel FROM admin_chat WHERE channel=? AND id>? ORDER BY id DESC LIMIT 200',(channel,after))),key=lambda row:row['id'])
     ids=sorted({r['feedback_id'] for r in rows if r['feedback_id']})
     tickets={r['id']:{'id':r['id'],'title':r['title'],'kind':r['kind'],'status':r['status'],'assigned_to':r['assigned_to'] or ''} for r in
      c.execute(f"SELECT id,title,kind,status,assigned_to FROM user_feedback WHERE id IN ({','.join('?'*len(ids))})",ids)} if ids else {}
@@ -3176,7 +3293,7 @@ class Handler(BaseHTTPRequestHandler):
     primary=[r[0] for r in c.execute('SELECT id FROM app_users WHERE is_primary=1')]
     admins=[{'id':r[0],'name':r[1]} for r in c.execute("SELECT id,display_name FROM app_users WHERE role='admin' AND status='active' ORDER BY is_primary DESC,display_name")]
     return send(self,200,{'me':self.user['id'],'me_name':self.user['display_name'],'primary':primary,'admins':admins,'online':online_users(c),'avatars':avatar_versions(),'epoch':app_setting(c,'admin_chat_epoch'),'now':datetime.datetime.now(datetime.timezone.utc).isoformat(timespec='seconds'),
-     'messages':[dict(r,feedback=tickets.get(r['feedback_id'])) for r in rows],'tickets':changed})
+     'messages':[dict(r,feedback=tickets.get(r['feedback_id'])) for r in rows],'tickets':changed,'unread':chat_unread(c,self.user['id'])['channels'],'commands':[{'name':name,'sample':sample,'description':description} for name,sample,description in CHAT_COMMANDS]})
   if path=='/api/admin/operations':
    if not self._require_admin(): return
    with database() as c: return send(self,200,operational_dashboard(c))
@@ -3861,16 +3978,17 @@ class Handler(BaseHTTPRequestHandler):
     with database() as c:
      ensure_chat_reads(c)
      # Nunca marca além da última mensagem existente nem volta para trás.
-     c.execute('''INSERT INTO admin_chat_reads(user_id,last_id) VALUES(?,MIN(?,(SELECT COALESCE(MAX(id),0) FROM admin_chat)))
-      ON CONFLICT(user_id) DO UPDATE SET last_id=MAX(last_id,excluded.last_id)''',(self.user['id'],last_id))
+     for channel in [p['channel']] if p.get('channel') in CHAT_CHANNELS else CHAT_CHANNELS:
+      c.execute('''INSERT INTO admin_chat_seen(user_id,channel,last_id) VALUES(?,?,MIN(?,(SELECT COALESCE(MAX(id),0) FROM admin_chat)))
+       ON CONFLICT(user_id,channel) DO UPDATE SET last_id=MAX(last_id,excluded.last_id)''',(self.user['id'],channel,last_id))
     return send(self,200,{'ok':True})
    if path=='/api/admin/chat/clear':
     if not self._require_admin(): return
     with database() as c:
      ensure_admin_chat(c)
-     removed=c.execute('DELETE FROM admin_chat').rowcount
+     removed=c.execute("DELETE FROM admin_chat WHERE channel='talk'").rowcount
      set_app_setting(c,'admin_chat_epoch',datetime.datetime.now().isoformat(timespec='seconds'))
-     chat_notice(c,f"{self.user['display_name']} limpou o chat.")
+     chat_notice(c,f"{self.user['display_name']} limpou a conversa.")
     return send(self,200,{'removed':removed})
    if path=='/api/admin/security/revoke':
     if not self._require_admin(): return
@@ -3886,11 +4004,18 @@ class Handler(BaseHTTPRequestHandler):
     if not self._require_admin(): return
     text=str(p.get('text') or '').strip()
     if not text or len(text)>2000: raise InvalidRequest('Escreva uma mensagem de até 2000 caracteres.')
+    channel=p.get('channel','talk')
+    if channel not in CHAT_CHANNELS: raise InvalidRequest('Canal inválido.')
     with database() as c:
      ensure_admin_chat(c)
-     mid=c.execute('INSERT INTO admin_chat(user_id,author,text,created_at) VALUES(?,?,?,?)',
-      (self.user['id'],self.user['display_name'],text,datetime.datetime.now().isoformat(timespec='seconds'))).lastrowid
-    return send(self,200,{'id':mid})
+     # A resposta do comando vai só para quem pediu; o que muda num chamado aparece para todos no canal dele.
+     if text.startswith('/'): result={'reply':chat_command(c,self.user,text),'at':datetime.datetime.now().isoformat(timespec='seconds')}
+     else:
+      about=re.match(r'#([0-9]{1,9})\b',text) if channel=='tickets' else None
+      fid=int(about[1]) if about and c.execute('SELECT 1 FROM user_feedback WHERE id=?',(int(about[1]),)).fetchone() else None
+      result={'id':c.execute('INSERT INTO admin_chat(user_id,author,text,created_at,feedback_id,channel) VALUES(?,?,?,?,?,?)',
+       (self.user['id'],self.user['display_name'],text,datetime.datetime.now().isoformat(timespec='seconds'),fid,channel)).lastrowid}
+    return send(self,200,result)
    if path=='/api/assistant':
     if not self._require_primary(): return
     now=datetime.datetime.now().isoformat(timespec='seconds')
@@ -4709,21 +4834,10 @@ class Handler(BaseHTTPRequestHandler):
    assign=payload.get('assign_to')
    if (resolution is not None and (not isinstance(resolution,str) or len(resolution)>4000)) or type(claim) is not bool or (assign is not None and type(assign) is not int):
     return send(self,400,{'error':'Informe uma resposta válida.'})
-   with database() as c:
-    target=self.user['display_name']
-    if assign is not None:
-     row=c.execute("SELECT display_name FROM app_users WHERE id=? AND role='admin' AND status='active'",(assign,)).fetchone()
-     if not row: return send(self,400,{'error':'Escolha um administrador ativo.'})
-     target=row['display_name']; claim=True
-    before=c.execute('SELECT status,assigned_to,title FROM user_feedback WHERE id=?',(int(feedback[1]),)).fetchone()
-    updated=c.execute("UPDATE user_feedback SET status=?,assigned_to=CASE WHEN ? THEN ? ELSE assigned_to END,resolution=COALESCE(?,resolution),updated_at=? WHERE id=?",
-     (status,claim,target,resolution,datetime.datetime.now(datetime.timezone.utc).isoformat(timespec='seconds'),int(feedback[1]))).rowcount
-    if updated and before:
-     fid=int(feedback[1]); who=self.user['display_name']; label={'open':'aberto','in_progress':'em andamento','resolved':'resolvido'}[status]
-     if claim and before['assigned_to']!=target:
-      chat_notice(c,f"{who} assumiu o relato #{fid}: {before['title']}" if target==who else f"{who} passou o relato #{fid} para {target}: {before['title']}",fid)
-     elif before['status']!=status: chat_notice(c,f"{who} marcou o relato #{fid} como {label}: {before['title']}",fid)
-   return send(self,200,{'ok':True}) if updated else send(self,404,{'error':'Relato não encontrado.'})
+   try:
+    with database() as c: changed=change_ticket(c,self.user,int(feedback[1]),status,claim,assign,resolution)
+   except InvalidRequest as error: return send(self,400,{'error':str(error)})
+   return send(self,200,{'ok':True}) if changed else send(self,404,{'error':'Relato não encontrado.'})
   off=re.fullmatch(r'/api/unavailabilities/([a-fA-F0-9]+)',urlparse(self.path).path)
   if off:
    try: return self._save_unavailability(self._json(),off[1])

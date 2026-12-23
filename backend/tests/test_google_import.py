@@ -595,6 +595,37 @@ class GoogleImportTest(unittest.TestCase):
         self.assertEqual([row["cents"] for row in self.call(query, "usuario")[1]["open"]], [99900 + 25125])
         self.assertEqual(self.call("/finance/closing?start=2026-01-01&end=2026-12-31", "admin-a")[0], 400)
 
+    def test_chat_channels_and_commands(self):
+        team = "RS-OSO-P001M"; today = date.today().isoformat()
+        with closing(self.app.connect()) as db, db:
+            db.execute("PRAGMA foreign_keys=OFF")
+            db.execute("INSERT INTO program_services(execution_order,team_code,scheduled_date,status,created_at,updated_at) VALUES('7711',?,?,'','x','x')", (team, today))
+        self.assertEqual(self.call("/feedback", "usuario", {"kind": "problem", "title": "Mapa lento", "description": "Demora", "module": "Mapa"})[0], 201)
+        say = lambda text, user="admin-a", **extra: self.call("/admin/chat", user, {"text": text, **extra})
+        view = lambda user="admin-a": self.call("/admin/chat?after=0", user)[1]
+        ticket = view()["messages"][-1]; fid = ticket["feedback_id"]
+        self.assertEqual((ticket["channel"], view("admin-b")["unread"]), ("tickets", {"tickets": 1, "talk": 0}))
+        self.assertEqual((say("Oi")[0], say(f"#{fid} vou olhar", channel="tickets")[0], say("x", channel="outro")[0]), (200, 200, 400))
+        self.assertEqual([(m["channel"], m["feedback_id"]) for m in view()["messages"][-2:]], [("talk", None), ("tickets", fid)])
+        # ler um canal não marca o outro
+        last = view("admin-b")["messages"][-1]["id"]
+        self.assertEqual(self.call("/admin/chat/read", "admin-b", {"last_id": last, "channel": "tickets"})[0], 200)
+        self.assertEqual(view("admin-b")["unread"], {"tickets": 0, "talk": 1})
+        # comandos respondem só a quem pediu e não mexem na programação
+        total = len(view()["messages"])
+        reply = lambda text: say(text)[1]["reply"]
+        for text, expected in (("/ajuda", "/equipe"), ("/HOJE", "1 serviço"), ("/equipe p1", f"{team} em"), ("/equipe P001M 99/99", "Não entendi"), ("/equipe", "Diga a equipe"), ("/ordem 7711", "sem retorno"),
+                               ("/ordem 1", "Não encontrei"), ("/pendentes", "Nenhum retorno"), ("/planilha", "Ainda não"), ("/tempo", "Sem previsão"), ("/status", "Login: funcionando"), ("/chamados", f"#{fid} Mapa lento"),
+                               ("/assumir", "Diga o número"), ("/assumir 999", "Não encontrei"), ("/passar %d ninguém" % fid, "Diga para quem"), ("/xyz", "Não conheço")):
+            self.assertIn(expected, reply(text), text)
+        self.assertEqual(len(view()["messages"]), total)
+        self.assertIn("é seu", reply(f"/assumir {fid}")); self.assertIn("resolvido", reply(f"/resolver #{fid} Era a rede"))
+        state = view()["messages"][-1]
+        self.assertEqual((state["channel"], state["feedback"]["status"]), ("tickets", "resolved"))
+        self.assertEqual(self.call("/feedback/mine", "usuario")[1]["items"][0]["resolution"], "Era a rede")
+        self.assertIn("reaberto", reply(f"/reabrir {fid}"))
+        self.assertEqual(say("/hoje", "usuario")[0], 403)
+
     def test_feedback_diagnostic(self):
         message = {"kind": "problem", "title": "Calendário não abre programação", "description": "Cliquei no calendário e a programação sumiu", "module": "Calendário"}
         latest = lambda: self.call("/feedback", "admin-a")[1]["items"][0]
@@ -1074,8 +1105,11 @@ class GoogleImportTest(unittest.TestCase):
         old_epoch=me["epoch"]
         self.assertGreater(self.call("/admin/chat/clear","admin-a",{})[1]["removed"],0)
         after=self.call("/admin/chat?after=0","admin-a")[1]
-        self.assertEqual([m["author"] for m in after["messages"]],["Bot do Sistema"])
-        self.assertIn("limpou o chat",after["messages"][0]["text"])
+        # a conversa some; a história dos chamados continua no canal dela
+        talk=[m for m in after["messages"] if m["channel"]=="talk"]
+        self.assertEqual([m["author"] for m in talk],["Bot do Sistema"])
+        self.assertIn("limpou a conversa",talk[0]["text"])
+        self.assertEqual({m["feedback_id"] for m in after["messages"] if m["channel"]=="tickets"},{fid})
         self.assertNotEqual(after["epoch"],old_epoch)
 
         # sair da lista de online ao fechar a página

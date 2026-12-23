@@ -1,12 +1,14 @@
 import {useEffect,useRef,useState} from 'react';
-import {Bot,Camera,ClipboardCheck,ClipboardList,MessageSquare,Send,Volume2,VolumeX} from 'lucide-react';
+import {Bot,Camera,ClipboardCheck,ClipboardList,EyeOff,MessageSquare,Send,Volume2,VolumeX} from 'lucide-react';
 import {playChatSound} from './ChatNotifier';
 import MissingReturns from './MissingReturns';
 import './adminChat.css';
 
 type Status='open'|'in_progress'|'resolved';
 type Ticket={id:number;title:string;kind:string;status:Status;assigned_to:string};
-type Message={id:number;user_id:number;author:string;text:string;created_at:string;feedback_id:number|null;feedback?:Ticket|null};
+type Channel='tickets'|'talk';
+type Command={name:string;sample:string;description:string};
+type Message={id:number;channel:Channel;command?:string;user_id:number;author:string;text:string;created_at:string;feedback_id:number|null;feedback?:Ticket|null};
 type BoardItem={id:number;title:string;kind:string;module:string;author:string;author_user_id:number|null;status:Status;assigned_to:string|null;created_at:string};
 type Person={id:number;name:string;role:string};
 
@@ -35,6 +37,14 @@ async function squareJpeg(file:File){
 
 // Chat interno dos administradores, com a caixa de chamados ao lado.
 export default function AdminChat({onOpenReports,onOpenOrder,onReturn,sound,onSound,onPhoto,editorOpen=false,online:appOnline}:{sound:boolean;onSound:(on:boolean)=>void;onPhoto:()=>void;onOpenReports?:()=>void;onReturn:(id:number)=>void;onOpenOrder:(id:number)=>void;editorOpen?:boolean;online?:Person[]}){
+ const [channel,setChannel]=useState<Channel>('talk');
+ const [unread,setUnread]=useState<Record<Channel,number>>({tickets:0,talk:0});
+ const [commands,setCommands]=useState<Command[]>([]);
+ const [picked,setPicked]=useState(0);
+ // Respostas de comandos: só quem pediu vê, e somem ao sair do chat.
+ const [replies,setReplies]=useState<Message[]>([]);
+ const opened=useRef(false);
+ const box=useRef<HTMLTextAreaElement>(null);
  const [panel,setPanel]=useState<'tickets'|'returns'>('returns');
  const [missing,setMissing]=useState<number|null>(null);
  const [messages,setMessages]=useState<Message[]>([]);
@@ -65,6 +75,9 @@ export default function AdminChat({onOpenReports,onOpenOrder,onReturn,sound,onSo
    // Alguém limpou o chat: descarta as mensagens antigas e recarrega desde o início.
    if(epoch.current!==null&&result.epoch!==epoch.current){epoch.current=result.epoch;last.current=0;setMessages([]);return load()}
    epoch.current=result.epoch;
+   setUnread(result.unread);setCommands(result.commands||[]);
+   // Abre no canal que tem novidade; depois disso, quem escolhe é a pessoa.
+   if(!opened.current){opened.current=true;if(result.unread.tickets&&!result.unread.talk)open('tickets')}
    setMe({id:result.me,name:result.me_name});setPrimary(result.primary||[]);setAdmins(result.admins||[]);setChatOnline(result.online||[]);setAvatars(result.avatars||{});
    since.current=result.now;
    const fresh:Record<number,Ticket>={};
@@ -88,35 +101,45 @@ export default function AdminChat({onOpenReports,onOpenOrder,onReturn,sound,onSo
  useEffect(()=>{void load();void loadBoard();const timer=window.setInterval(()=>void load(),3000);const boardTimer=window.setInterval(()=>void loadBoard(),30000);return ()=>{window.clearInterval(timer);window.clearInterval(boardTimer)}},[]);
  // Marca como lidas as mensagens carregadas, só com a página visível.
  useEffect(()=>{
-  const newest=messages[messages.length-1]?.id;
+  const newest=messages.filter(message=>message.channel===channel).pop()?.id;
   if(!newest)return;
-  const markRead=()=>{if(document.visibilityState==='visible')void fetch('/api/admin/chat/read',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({last_id:newest})}).catch(()=>undefined)};
+  const markRead=()=>{if(document.visibilityState==='visible')void fetch('/api/admin/chat/read',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({last_id:newest,channel})}).catch(()=>undefined)};
   markRead();document.addEventListener('visibilitychange',markRead);
   return ()=>document.removeEventListener('visibilitychange',markRead);
- },[messages]);
- useEffect(()=>{if(stick.current&&list.current)list.current.scrollTop=list.current.scrollHeight},[messages]);
+ },[messages,channel]);
+ useEffect(()=>{if(stick.current&&list.current)list.current.scrollTop=list.current.scrollHeight},[messages,replies,channel]);
 
- async function send(){
-  const value=text.trim();
+ function open(next:Channel){setChannel(next);setPanel(next==='tickets'?'tickets':'returns');stick.current=true}
+ const typing=/^\/(\S*)$/.exec(text)?.[1].toLowerCase();
+ const options=typing===undefined?[]:commands.filter(command=>command.name.startsWith(typing));
+ function choose(command:Command){
+  setPicked(0);
+  if(command.sample){setText('/'+command.name+' ');box.current?.focus();return}
+  void send('/'+command.name);
+ }
+
+ async function send(given?:string){
+  const value=(given??text).trim();
   if(!value||sending)return;
   if(value.toLowerCase()==='/limpar'){void clearChat();return}
   setSending(true);
   try{
-   const response=await fetch('/api/admin/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text:value})});
+   const response=await fetch('/api/admin/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text:value,channel})});
    const result=await response.json();
    if(!response.ok)throw Error(result.error||'Falha ao enviar.');
+   if(result.reply)setReplies(previous=>[...previous,{id:-Date.now(),channel,command:value,user_id:0,author:BOT_NAME,text:result.reply,created_at:result.at,feedback_id:null}].slice(-30));
    setText('');stick.current=true;await load();
   }catch(failure){setError(failure instanceof Error?failure.message:'Falha ao enviar.')}
   finally{setSending(false)}
  }
 
  async function clearChat(){
-  if(!window.confirm('Apagar todas as mensagens do chat para todos os administradores? Os chamados não são apagados.'))return;
+  if(!window.confirm('Apagar as mensagens da Conversa para todos os administradores? O canal Chamados continua como está.'))return;
   try{
    const response=await fetch('/api/admin/chat/clear',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
    const result=await response.json().catch(()=>({}));
    if(!response.ok)throw Error(result.error||'Falha ao limpar o chat.');
-   setText('');stick.current=true;await load();
+   setText('');setReplies([]);open('talk');await load();
   }catch(failure){setError(failure instanceof Error?failure.message:'Falha ao limpar o chat.')}
  }
 
@@ -181,6 +204,9 @@ export default function AdminChat({onOpenReports,onOpenOrder,onReturn,sound,onSo
  }
 
  const matches=(item:BoardItem,value:typeof filter)=>value==='all'||(value==='resolved'?item.status==='resolved':item.status!=='resolved'&&(value==='active'||item.assigned_to===me?.name));
+ const visible=[...messages,...replies].filter(message=>message.channel===channel).sort((a,b)=>a.created_at.localeCompare(b.created_at)||(a.id<0?1:b.id<0?-1:a.id-b.id));
+ // O cartão com os botões fica só na última novidade de cada chamado.
+ const latestCard=new Map(visible.filter(message=>message.user_id===0&&message.feedback_id).map(message=>[message.feedback_id,message.id]));
  const count=(value:typeof filter)=>board.filter(item=>matches(item,value)).length;
  const shown=board.filter(item=>matches(item,filter));
 
@@ -197,30 +223,37 @@ export default function AdminChat({onOpenReports,onOpenOrder,onReturn,sound,onSo
   </header>
   <div className="admin-chat-body">
    <div className="admin-chat-main">
+    <div className="chat-channels" role="tablist" aria-label="Canais do chat">{([['tickets','Chamados',ClipboardList,'Fica guardado, não se apaga'],['talk','Conversa',MessageSquare,'Papo e comandos']] as const).map(([value,label,Icon,hint])=><button key={value} type="button" role="tab" aria-selected={channel===value} title={hint} onClick={()=>open(value)}><Icon size={17}/> {label}{channel!==value&&unread[value]>0&&<small aria-label={unread[value]+' não lidas'}>{unread[value]}</small>}</button>)}</div>
     <div className="admin-chat-list" ref={list} onScroll={event=>{const el=event.currentTarget;stick.current=el.scrollHeight-el.scrollTop-el.clientHeight<60}}>
-     {!messages.length&&<p className="admin-chat-empty">Nenhuma mensagem ainda. Comece a conversa.</p>}
-     {messages.map((message,index)=>{
+     {!visible.length&&<p className="admin-chat-empty">{channel==='tickets'?'Nenhum chamado ainda. Quando alguém abrir um, ele aparece aqui.':'Nenhuma mensagem ainda. Comece a conversa ou digite / para ver os comandos.'}</p>}
+     {visible.map((message,index)=>{
       const bot=message.user_id===0;
-      const previous=messages[index-1];
+      const previous=visible[index-1];
       const grouped=!bot&&!!previous&&previous.user_id===message.user_id&&new Date(message.created_at).getTime()-new Date(previous.created_at).getTime()<5*60000;
       const name=bot?BOT_NAME:message.author;
       const role=bot?'':roleOf(message.user_id);
-      return <div key={message.id} className={'chat-row'+(bot?' bot':'')+(grouped?' grouped':'')+(message.user_id===me?.id?' mine':'')}>
+      return <div key={message.id} className={'chat-row'+(bot?' bot':'')+(message.command?' private':'')+(grouped?' grouped':'')+(message.user_id===me?.id?' mine':'')}>
        <div className="chat-row-avatar">{!grouped&&avatar(message.user_id,name)}</div>
        <div className="chat-row-body">
-        {!grouped&&<div className="chat-row-head"><b>{name}</b>{bot?<span className="chat-tag bot">BOT</span>:role&&<span className={'chat-tag'+(role==='Administrador principal'?' principal':'')}>{role}</span>}<time>{when(message.created_at)}</time></div>}
+        {!grouped&&<div className="chat-row-head"><b>{name}</b>{bot?<span className="chat-tag bot">BOT</span>:role&&<span className={'chat-tag'+(role==='Administrador principal'?' principal':'')}>{role}</span>}<time>{when(message.created_at)}</time>{message.command&&<span className="chat-private"><EyeOff size={13}/> Só você vê · {message.command}</span>}</div>}
         <div className="chat-row-text">{message.text}</div>
-        {message.feedback_id?card(message.feedback_id):null}
+        {message.feedback_id&&latestCard.get(message.feedback_id)===message.id?card(message.feedback_id):null}
        </div>
       </div>;
      })}
     </div>
     {error&&<p role="alert" className="warning">{error}</p>}
     <form className="admin-chat-form" onSubmit={event=>{event.preventDefault();void send()}}>
+     {options.length>0&&<ul className="chat-commands" role="listbox" aria-label="Comandos">{options.map((command,index)=><li key={command.name}><button type="button" role="option" aria-selected={index===Math.min(picked,options.length-1)} onMouseEnter={()=>setPicked(index)} onClick={()=>choose(command)}><b>/{command.name}</b>{command.sample&&<i>{command.sample}</i>}<span>{command.description}</span></button></li>)}</ul>}
      {me&&avatar(me.id,me.name,36)}
-     <textarea value={text} maxLength={2000} rows={2} placeholder="Escreva uma mensagem… (Enter envia, Shift+Enter quebra linha, /limpar apaga o chat)"
-      onChange={event=>setText(event.target.value)}
-      onKeyDown={event=>{if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();void send()}}}/>
+     <textarea ref={box} value={text} maxLength={2000} rows={2} aria-label="Mensagem" placeholder={channel==='tickets'?'Comente um chamado. Comece com o número, como #11, para ligar a ele.':'Escreva uma mensagem ou digite / para ver os comandos.'}
+      onChange={event=>{setText(event.target.value);setPicked(0)}}
+      onKeyDown={event=>{
+       if(options.length&&['ArrowDown','ArrowUp'].includes(event.key)){event.preventDefault();setPicked(index=>(Math.min(index,options.length-1)+(event.key==='ArrowDown'?1:options.length-1))%options.length);return}
+       if(options.length&&event.key==='Escape'){event.preventDefault();setText('');return}
+       if(options.length&&(event.key==='Tab'||event.key==='Enter'&&!event.shiftKey)){event.preventDefault();choose(options[Math.min(picked,options.length-1)]);return}
+       if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();void send()}
+      }}/>
      <button className="primary" type="submit" disabled={sending||!text.trim()}><Send size={15}/> Enviar</button>
     </form>
    </div>

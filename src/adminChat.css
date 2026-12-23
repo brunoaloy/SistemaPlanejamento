@@ -4,7 +4,7 @@
 .admin-chat-head h2 { display:flex; align-items:center; gap:8px; margin:0; }
 .admin-chat-head p { margin:4px 0 0; color:var(--muted); font-size:13.5px; }
 .admin-chat-body { display:grid; grid-template-columns:minmax(0,1fr) minmax(360px,.72fr); gap:14px; min-height:0; }
-.admin-chat-main { display:grid; grid-template-rows:minmax(0,1fr) auto auto; gap:8px; min-height:0; }
+.admin-chat-main { display:grid; grid-template-rows:auto minmax(0,1fr) auto auto; gap:8px; min-height:0; }
 .admin-chat-empty { color:var(--muted); text-align:center; margin:auto; padding:24px 0; }
 
 /* Quem está online */
@@ -59,8 +59,20 @@
 .chat-ticket-actions button.primary { background:var(--chat-accent); border-color:var(--chat-accent); color:#fff; }
 .chat-ticket-actions button:disabled { opacity:.6; cursor:default; }
 
+/* Canais e comandos */
+.chat-channels { display:flex; gap:6px; }
+.shell .chat-channels button { display:inline-flex; align-items:center; gap:7px; min-height:38px; padding:0 16px; border:1px solid var(--border); border-radius:9px; background:var(--surface); color:var(--muted); font-size:14.5px; font-weight:600; cursor:pointer; }
+.shell .chat-channels button[aria-selected=true] { border-color:transparent; background:var(--info-bg); color:var(--accent-text); }
+.chat-channels small { min-width:20px; padding:1px 6px; border-radius:999px; background:#c4161c; color:#fff; font-size:12px; text-align:center; }
+.chat-row.private { border:1px dashed var(--border); background:var(--surface); }
+.chat-private { display:inline-flex; align-items:center; gap:4px; color:var(--muted); font-size:12px; }
+.chat-commands { position:absolute; right:0; bottom:calc(100% + 6px); left:0; z-index:30; max-height:300px; margin:0; padding:6px; overflow-y:auto; border:1px solid var(--border); border-radius:10px; background:var(--surface); box-shadow:0 10px 30px rgb(15 30 55 / .2); list-style:none; }
+.shell .chat-commands button { display:flex; align-items:baseline; gap:8px; width:100%; min-height:34px; padding:6px 10px; border:0; border-radius:7px; background:transparent; color:var(--text); font-size:14px; text-align:left; cursor:pointer; }
+.shell .chat-commands button[aria-selected=true] { background:var(--info-bg); }
+.chat-commands i { color:var(--muted); font-size:13px; } .chat-commands span { margin-left:auto; color:var(--muted); font-size:13px; text-align:right; }
+
 /* Caixa de escrever */
-.admin-chat-form { display:flex; gap:8px; align-items:center; }
+.admin-chat-form { position:relative; display:flex; gap:8px; align-items:center; }
 .admin-chat-form textarea { flex:1; resize:none; min-height:44px; max-height:140px; padding:10px 12px; border:1px solid var(--border); border-radius:10px; background:var(--surface); color:var(--text); font:inherit; }
 .admin-chat-form > button.primary { display:inline-flex; align-items:center; gap:6px; height:44px; padding:0 16px; }
 
