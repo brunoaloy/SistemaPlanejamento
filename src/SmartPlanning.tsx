@@ -1,5 +1,6 @@
 import {useEffect,useMemo,useRef,useState} from 'react';
 import L from 'leaflet';
+import {gps,orderTags,type OrderSpot} from './orderTags';
 import 'leaflet/dist/leaflet.css';
 import {CloudRain,Crosshair,ExternalLink,RefreshCw,Sparkles,X} from 'lucide-react';
 import {br,iso,todayISO} from './calendarDates';
@@ -62,7 +63,7 @@ export default function SmartPlanning({teams,submit,onAdjust,onChanged}:{teams:s
  const [options,setOptions]=useState<Result|null>(null),[result,setResult]=useState<Result|null>(null);
  const [off,setOff]=useState<Set<string>>(new Set()),[done,setDone]=useState<string[]>([]),[open,setOpen]=useState(''),[avoid,setAvoid]=useState<Record<string,Point[]>>({});
  const [routes,setRoutes]=useState<Record<string,Route>>({}),[busy,setBusy]=useState(''),[error,setError]=useState(''),[notice,setNotice]=useState('');
- const element=useRef<HTMLDivElement>(null),map=useRef<L.Map|null>(null),layer=useRef<L.LayerGroup|null>(null),place=useRef<(point:Point)=>void>(()=>{});
+ const element=useRef<HTMLDivElement>(null),map=useRef<L.Map|null>(null),layer=useRef<L.LayerGroup|null>(null),tags=useRef<ReturnType<typeof orderTags>|null>(null),place=useRef<(point:Point)=>void>(()=>{});
  const color=(team:string)=>palette[Math.max(0,teams.indexOf(team))%palette.length];
 
  useEffect(()=>{const controller=new AbortController();load(new URLSearchParams({date:todayISO()}),controller.signal).then(setOptions).catch(failure=>{if(!controller.signal.aborted)setError(message(failure))});return ()=>controller.abort()},[]);
@@ -70,7 +71,7 @@ export default function SmartPlanning({teams,submit,onAdjust,onChanged}:{teams:s
   if(!element.current)return;
   const instance=L.map(element.current).setView([-29.8,-50.2],9);map.current=instance;
   L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,referrerPolicy:'strict-origin-when-cross-origin',attribution:'&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'}).addTo(instance);
-  layer.current=L.layerGroup().addTo(instance);
+  layer.current=L.layerGroup().addTo(instance);tags.current=orderTags(instance);
   instance.on('click',event=>place.current([event.latlng.lat,event.latlng.lng]));
   return ()=>{instance.remove();map.current=null};
  },[]);
@@ -126,12 +127,13 @@ export default function SmartPlanning({teams,submit,onAdjust,onChanged}:{teams:s
 
  useEffect(()=>{
   const target=layer.current;if(!target)return;target.clearLayers();
-  const base=options?.base;
+  const base=options?.base,labels:OrderSpot[]=[];
   if(base)L.marker(base,{icon:L.divIcon({className:'plan-base',html:'<span>Base</span>',iconSize:[46,24],iconAnchor:[23,12]}),title:'Base: saída das equipes',zIndexOffset:500}).addTo(target);
   if(start)L.marker(start,{icon:L.divIcon({className:'plan-start',html:'<span></span>',iconSize:[22,22],iconAnchor:[11,11]}),title:'Ponto de partida'}).addTo(target);
   for(const group of result?.groups||[]){
    if(open&&open!==group.team)continue;
-   for(const [order,lat,lng] of group.planned)L.circleMarker([lat,lng],{radius:6,weight:2,color:color(group.team),fillColor:'#fff',fillOpacity:1}).bindTooltip(`<b>${escape(order)}</b><br>Já programada para ${escape(short(group.team))}`).addTo(target);
+   for(const [order,lat,lng] of group.planned)L.circleMarker([lat,lng],{radius:6,weight:2,color:color(group.team),fillColor:'#fff',fillOpacity:1}).bindTooltip(`<b>${escape(order)}</b><br>Já programada para ${escape(short(group.team))}<br>GPS ${gps(lat,lng)}`).addTo(target);
+   labels.push(...group.planned.map(([order,lat,lng])=>({lat,lng,color:color(group.team),lines:[order+' (já programada)']})));
    const items=chosen(group),spots=new Map<string,number[]>();
    items.forEach((item,index)=>{const key=item.lat+','+item.lng;spots.set(key,[...(spots.get(key)||[]),index])});
    if(base&&spots.size){
@@ -141,17 +143,19 @@ export default function SmartPlanning({teams,submit,onAdjust,onChanged}:{teams:s
     else L.polyline(points,{color:color(group.team),weight:3,opacity:.55,dashArray:'6 6'}).addTo(target);
    }
    for(const list of spots.values()){
-    const item=items[list[0]],label=list.length>1?`${list[0]+1}+`:String(list[0]+1);
-    L.marker([item.lat,item.lng],{icon:L.divIcon({className:'plan-stop',html:`<span style="background:${color(group.team)}">${label}</span>`,iconSize:[28,28],iconAnchor:[14,14]}),title:`${short(group.team)} · ${item.order}`})
-     .bindTooltip(`<b>${escape(short(group.team))}</b> · AL ${escape(item.al||'—')} · ${number.format(item.base_km)} km da base${item.road?'':' em linha reta'}<br>${list.slice(0,6).map(index=>`${index+1}. ${escape(items[index].order)} · ${escape(items[index].description||'Sem descrição')}`).join('<br>')}${list.length>6?`<br>e mais ${list.length-6}`:''}`).on('click',()=>setOpen(group.team)).addTo(target);
+    const item=items[list[0]];
+    labels.push({lat:item.lat,lng:item.lng,color:color(group.team),lines:list.map(index=>`${index+1}. ${items[index].order}`)});
+    L.circleMarker([item.lat,item.lng],{radius:7,weight:2,color:'#fff',fillColor:color(group.team),fillOpacity:1})
+     .bindTooltip(`<b>${escape(short(group.team))}</b> · AL ${escape(item.al||'—')} · ${number.format(item.base_km)} km da base${item.road?'':' em linha reta'}<br>${list.slice(0,6).map(index=>`${index+1}. ${escape(items[index].order)} · ${escape(items[index].description||'Sem descrição')}`).join('<br>')}${list.length>6?`<br>e mais ${list.length-6}`:''}<br>GPS ${gps(item.lat,item.lng)}`).on('click',()=>setOpen(group.team)).addTo(target);
    }
   }
+  tags.current?.set(labels);
  },[result,options,off,open,start,routes]);
  useEffect(()=>{
   const groups=(result?.groups||[]).filter(group=>!open||group.team===open),suggested=groups.flatMap(group=>group.items.map(item=>[item.lat,item.lng] as Point));
   // Os já programados podem estar longe: só entram no enquadramento quando não há sugestão.
   const spots=suggested.length?suggested:groups.flatMap(group=>group.planned.map(([,lat,lng])=>[lat,lng] as Point));
-  if(spots.length)map.current?.fitBounds(L.latLngBounds(spots),{padding:[44,44],maxZoom:16});
+  if(spots.length)map.current?.fitBounds(L.latLngBounds(spots),{padding:[44,44],maxZoom:17});
  },[result,open]);
 
  const pace=useMemo(()=>picked.map(team=>options?.pace[team]).filter((value):value is number=>!!value),[options,picked]);

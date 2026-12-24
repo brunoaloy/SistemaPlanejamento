@@ -1,5 +1,6 @@
 import {useEffect,useMemo,useRef,useState} from 'react';
 import L from 'leaflet';
+import {gps,orderTags,type OrderSpot} from './orderTags';
 import 'leaflet/dist/leaflet.css';
 import {ArrowLeft,ClipboardList,RefreshCw,X} from 'lucide-react';
 import {br} from './calendarDates';
@@ -25,7 +26,7 @@ function Bar({counts}:{counts:number[]}){const total=counts.reduce((sum,value)=>
 export default function AreaMap({canPlan,onSchedule}:{canPlan:boolean;onSchedule:(orders:string[])=>void}){
  const [data,setData]=useState<Data|null>(null),[error,setError]=useState(''),[revision,setRevision]=useState(0);
  const [shown,setShown]=useState([true,true,true]),[type,setType]=useState(''),[owner,setOwner]=useState(''),[area,setArea]=useState<number|null>(null),[chosen,setChosen]=useState<string[]>([]),[notice,setNotice]=useState('');
- const element=useRef<HTMLDivElement>(null),map=useRef<L.Map|null>(null),layer=useRef<L.LayerGroup|null>(null);
+ const element=useRef<HTMLDivElement>(null),map=useRef<L.Map|null>(null),layer=useRef<L.LayerGroup|null>(null),tags=useRef<ReturnType<typeof orderTags>|null>(null);
  useEffect(()=>{
   const controller=new AbortController();setError('');
   fetch('/api/map/unscheduled',{signal:controller.signal}).then(async response=>{const result=await response.json();if(!response.ok)throw Error(result.error||'Falha ao calcular as áreas.');setData(result);if(!revision)setOwner(result.group)})
@@ -36,7 +37,7 @@ export default function AreaMap({canPlan,onSchedule}:{canPlan:boolean;onSchedule
   if(!element.current)return;
   const instance=L.map(element.current,{preferCanvas:true}).setView([-29.8,-50.1],9);map.current=instance;
   L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,referrerPolicy:'strict-origin-when-cross-origin',attribution:'&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'}).addTo(instance);
-  layer.current=L.layerGroup().addTo(instance);
+  layer.current=L.layerGroup().addTo(instance);tags.current=orderTags(instance);
   return ()=>{instance.remove();map.current=null};
  },[]);
  const byType=useMemo(()=>data?data.points.filter(point=>(!type||data.types[point[2]]===type)&&(!owner||point[10]===2||point[10]===(owner==='VP'?0:1))):[],[data,type,owner]);
@@ -68,6 +69,7 @@ export default function AreaMap({canPlan,onSchedule}:{canPlan:boolean;onSchedule
   const target=layer.current;if(!target||!data)return;
   target.clearLayers();
   if(!current){
+   tags.current?.set([]);
    const largest=Math.max(1,...groups.map(item=>item.points.length));
    for(const item of groups){
     if(item.lat===null)continue;
@@ -78,13 +80,16 @@ export default function AreaMap({canPlan,onSchedule}:{canPlan:boolean;onSchedule
    }
    return;
   }
+  const labels:OrderSpot[]=[];
   for(const point of current.points){
    if(point[4]===null)continue;
+   labels.push({lat:point[4],lng:point[5]!,color:kinds[point[3]].color,lines:[point[0]]});
    const on=picked.has(point[0]);
    L.circleMarker([point[4],point[5]!],{radius:on?9:6,weight:on?3:1.5,color:on?'#0f2f4d':'#fff',fillColor:kinds[point[3]].color,fillOpacity:.9})
-    .bindTooltip(`<b>${escape(point[0])}</b> · ${kinds[point[3]].one}<br>${escape(data.services[point[7]]||'Sem descrição')}<br>${escape(data.types[point[2]])}${point[6]?' · AL '+escape(point[6]):''}${point[8]?'<br>Última data: '+br(point[8]):''}`)
+    .bindTooltip(`<b>${escape(point[0])}</b> · ${kinds[point[3]].one}<br>${escape(data.services[point[7]]||'Sem descrição')}<br>${escape(data.types[point[2]])}${point[6]?' · AL '+escape(point[6]):''}${point[8]?'<br>Última data: '+br(point[8]):''}<br>GPS ${gps(point[4],point[5]!)}`)
     .on('click',()=>{if(canPlan)toggle(point[0])}).addTo(target);
   }
+  tags.current?.set(labels);
  },[data,groups,current,picked,canPlan]);
  const feeders=useMemo(()=>{const totals=new Map<string,number>();for(const point of current?.points||[])totals.set(point[6]||'Sem AL',(totals.get(point[6]||'Sem AL')||0)+1);return [...totals].sort((a,b)=>b[1]-a[1]).slice(0,8)},[current]);
  return <div className="area-page">

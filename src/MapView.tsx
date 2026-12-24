@@ -1,5 +1,6 @@
 import {useEffect,useRef,useState} from 'react';
 import L from 'leaflet';
+import {gps,orderTags} from './orderTags';
 import 'leaflet/dist/leaflet.css';
 import {MapPinned,RefreshCw,Map as MapIcon,Activity,Route,Save} from 'lucide-react';
 import {br} from './calendarDates';
@@ -37,6 +38,7 @@ export default function MapView({teams,initialDate,initialTeam,canPlan=false}:{t
  const element=useRef<HTMLDivElement>(null);
  const map=useRef<L.Map|null>(null);
  const layer=useRef<L.LayerGroup|null>(null);
+ const tags=useRef<ReturnType<typeof orderTags>|null>(null);
 
  const colors=Object.fromEntries(teams.map((code,index)=>[code,palette[index%palette.length]]));
  useEffect(()=>{
@@ -48,7 +50,7 @@ export default function MapView({teams,initialDate,initialTeam,canPlan=false}:{t
   });
   street.on('tileerror',()=>setTileError(true)).addTo(instance);
   instance.on('zoomend',()=>setMapZoom(instance.getZoom()));
-  layer.current=L.layerGroup().addTo(map.current);
+  layer.current=L.layerGroup().addTo(map.current);tags.current=orderTags(instance);
   const container=element.current;
   const openPhoto=(event:MouseEvent)=>{
    const link=(event.target as HTMLElement).closest('.map-photos a') as HTMLAnchorElement|null;
@@ -103,7 +105,7 @@ export default function MapView({teams,initialDate,initialTeam,canPlan=false}:{t
  useEffect(()=>{
   if(!map.current||!layer.current)return;
   layer.current.clearLayers();
-  if(!data)return;
+  if(!data){tags.current?.set([]);return}
   const visible=data.points.filter(matches);
   const byId=new Map(visible.map(point=>[point.id,point]));
   const ordered=route?.ids.map(id=>byId.get(id)).filter((point):point is Point=>!!point)||[];
@@ -124,18 +126,28 @@ export default function MapView({teams,initialDate,initialTeam,canPlan=false}:{t
    }
   }else{
    if(mode==='route'&&ordered.length>1)L.polyline(ordered.map(point=>[point.lat,point.lng] as [number,number]),{color:'#25599b',weight:4,opacity:.85,dashArray:'7 5'}).addTo(layer.current);
-  for(const point of visible){
+  // Ordens no mesmo poste têm o mesmo GPS: o ponto de cima responde por todas.
+  const spots=new Map<string,Point[]>();
+  for(const point of visible){const key=point.lat+','+point.lng;spots.set(key,[...(spots.get(key)||[]),point])}
+  const details=(point:Point)=>{
    const html=`<b>${escape(point.order)}</b><br>Equipe: <b>${escape(point.team)}</b><br>Programado para: <b>${br(point.date)}</b>`+
     (point.siga_status?`<br>SIGA: <b>${escape(point.siga_status)}</b>${point.siga_start?' · '+escape(point.siga_start)+(point.siga_end?'–'+escape(point.siga_end):''):''}`:'<br>SIGA: sem atividade sincronizada')+(point.status?`<br>Retorno no sistema: ${escape(point.status)}`:'')+(point.description?`<br><small>${escape(point.description)}${point.al?' · '+escape(point.al):''}</small>`:'');
    const activityNote=(point.siga_activity_count||0)>1?'<br><small>'+point.siga_activity_count+' atividades SIGA · status mais recente</small>':'';
    const photoCount=point.photos?.length?`<br>📷 ${point.photos.length} foto(s) do SIGA — clique para ver`:'';
    const gallery=point.photos?.length?'<div class="map-photos">'+point.photos.map(photo=>`<a href="/api/siga/photos/${encodeURIComponent(photo.id)}" data-title="Ordem ${escape(point.order)} · ${escape(point.team)}" target="_blank" rel="noopener"><img src="/api/siga/photos/${encodeURIComponent(photo.id)}?mini=1" alt="Foto ${escape(photo.form)}" loading="lazy"><small>${escape(photo.form)}</small></a>`).join('')+'</div>':'';
+   return {tip:html+activityNote+photoCount,popup:html+activityNote+gallery};
+  };
+  for(const point of visible){
+   const together=spots.get(point.lat+','+point.lng)!,place=`<br>GPS ${gps(point.lat,point.lng)}`,others=together.length-1;
    const position=mode==='route'&&route?route.ids.indexOf(point.id)+1:0;
    const marker=position?L.marker([point.lat,point.lng],{icon:L.divIcon({className:'map-route-number',html:String(position),iconSize:[26,26],iconAnchor:[13,13]})}):L.circleMarker([point.lat,point.lng],{radius:point.siga_status?8:7,weight:point.siga_status?4:2,color:sigaRing(point.siga_status),fillColor:colors[point.team]||'#475569',fillOpacity:.9});
-   marker.bindTooltip(html+activityNote+photoCount).bindPopup(html+activityNote+gallery,{maxWidth:360}).addTo(layer.current);
+   marker.bindTooltip(()=>details(point).tip+place+(others?`<br><b>Mais ${others} ${others===1?'ordem':'ordens'} neste ponto.</b> Clique para ver.`:''))
+    .bindPopup(()=>[point,...together.filter(other=>other!==point)].map(other=>details(other).popup).join('<hr>')+place,{maxWidth:360,maxHeight:380}).addTo(layer.current);
    if(search.trim()&&visible.length===1)window.setTimeout(()=>marker.openPopup(),300);
   }}
-  if(fitNext.current&&visible.length){fitNext.current=false;map.current.fitBounds(L.latLngBounds(visible.map(point=>[point.lat,point.lng] as [number,number])),{padding:[30,30],maxZoom:14});}
+  const sequence=(point:Point)=>mode==='route'&&route&&route.ids.includes(point.id)?`${route.ids.indexOf(point.id)+1}. `:'';
+  tags.current?.set(mode==='heat'?[]:visible.map(point=>({lat:point.lat,lng:point.lng,color:colors[point.team]||'#475569',lines:[sequence(point)+point.order]})));
+  if(fitNext.current&&visible.length){fitNext.current=false;map.current.fitBounds(L.latLngBounds(visible.map(point=>[point.lat,point.lng] as [number,number])),{padding:[30,30],maxZoom:search.trim()?18:14});}
  },[data,sigaFilter,onlyPhotos,search,mode,route,mapZoom]);
  const shownTeams=[...new Set(data?.points.map(point=>point.team)||[])].sort();
  return <div className="intelligence-page">
