@@ -1339,6 +1339,31 @@ class GoogleImportTest(unittest.TestCase):
         self.assertEqual([row[1][0] for row in rows], ["7202"])
         self.assertIn("Confira o ano", issues[0]["message"])
 
+    def test_report_images_follow_the_ticket(self):
+        import base64
+        jpeg=b"\xff\xd8\xff"+b"x"*50; image="data:image/jpeg;base64,"+base64.b64encode(jpeg).decode()
+        ticket={"kind":"problem","title":"Tela","description":"Veja o print","module":"Mapa"}
+        self.assertEqual(self.call("/feedback","usuario",{**ticket,"images":[image]*4})[0],400)
+        self.assertEqual(self.call("/feedback","usuario",{**ticket,"images":["data:image/png;base64,"+base64.b64encode(b"PNG").decode()]})[0],400)
+        self.assertEqual(self.call("/feedback/mine","usuario")[1]["items"],[])
+        self.assertEqual(self.call("/feedback","usuario",{**ticket,"images":[image,image]})[0],201)
+        ids=self.call("/feedback/mine","usuario")[1]["items"][0]["images"]; self.assertEqual(len(ids),2)
+        self.assertEqual(self.call("/admin/chat","admin-a")[1]["messages"][-1]["feedback"]["images"],ids)
+        self.assertEqual(self.call("/feedback","admin-a")[1]["items"][0]["images"],ids)
+        def get(number,user):
+            try:
+                with urlopen(Request(f"{self.base_url}/report-images/{number}",headers={"Cookie":"sp_session="+self.tokens[user]} if user else {}),timeout=5) as r: return r.status,r.read()
+            except HTTPError as error:
+                with error: return error.code,None
+        self.assertEqual(get(ids[0],"usuario"),(200,jpeg)); self.assertEqual(get(ids[0],"admin-b"),(200,jpeg)); self.assertEqual(get(ids[0],None)[0],401)
+        # Imagem do chat: só administradores; comando não leva imagem; limpar a conversa apaga só as dela.
+        self.assertEqual(self.call("/admin/chat","admin-a",{"text":"/hoje","images":[image]})[0],400)
+        self.assertEqual(self.call("/admin/chat","admin-a",{"text":"","images":[image]})[0],200)
+        message=[m for m in self.call("/admin/chat","admin-b")[1]["messages"] if m["user_id"]][-1]; self.assertEqual(message["text"],"(imagem)")
+        self.assertEqual(get(message["images"][0],"usuario")[0],404); self.assertEqual(get(message["images"][0],"admin-b")[0],200)
+        self.assertEqual(self.call("/admin/chat/clear","admin-a",{})[0],200)
+        self.assertEqual(get(message["images"][0],"admin-b")[0],404); self.assertEqual(get(ids[1],"admin-b")[0],200)
+
     def test_admin_chat_is_admin_only(self):
         self.assertEqual(self.call("/admin/chat","admin-a",{"text":"  Bom dia, equipe  "})[0],200)
         self.assertEqual(self.call("/admin/chat","admin-a",{"text":""})[0],400)

@@ -1,17 +1,19 @@
 import {useEffect,useRef,useState} from 'react';
 import {Bot,Camera,ClipboardCheck,ClipboardList,EyeOff,MessageSquare,Send,Volume2,VolumeX} from 'lucide-react';
 import {playChatSound} from './ChatNotifier';
+import {ImageDrafts,ImagePicker,ImageStrip,useImages} from './ImageAttach';
 import MissingReturns from './MissingReturns';
 import './adminChat.css';
 
 type Status='open'|'in_progress'|'resolved';
-type Ticket={id:number;title:string;kind:string;status:Status;assigned_to:string;author?:string;module?:string;description?:string;resolution?:string};
+type Ticket={id:number;title:string;kind:string;status:Status;assigned_to:string;author?:string;module?:string;description?:string;resolution?:string;images?:number[]};
 type Channel='tickets'|'talk';
 type Command={name:string;sample:string;description:string};
-type Message={id:number;channel:Channel;command?:string;user_id:number;author:string;text:string;created_at:string;feedback_id:number|null;feedback?:Ticket|null};
-type BoardItem={id:number;title:string;kind:string;module:string;author:string;author_user_id:number|null;status:Status;assigned_to:string|null;created_at:string;description?:string;resolution?:string|null};
+type Message={id:number;channel:Channel;command?:string;user_id:number;author:string;text:string;created_at:string;feedback_id:number|null;feedback?:Ticket|null;images?:number[]};
+type BoardItem={id:number;title:string;kind:string;module:string;author:string;author_user_id:number|null;status:Status;assigned_to:string|null;created_at:string;description?:string;resolution?:string|null;images?:number[]};
 type Person={id:number;name:string;role:string};
 
+const IMAGE_ONLY='(imagem)';
 const BOT_NAME='Bot do Sistema';
 const statusLabel:Record<Status,string>={open:'Aberto',in_progress:'Em andamento',resolved:'Resolvido'};
 const kindLabel=(kind:string)=>kind==='problem'?'Problema':'Melhoria';
@@ -69,6 +71,7 @@ export default function AdminChat({onOrder,onOpenReports,onOpenOrder,onReturn,so
  const [avatars,setAvatars]=useState<Record<number,number>>({});
  const [text,setText]=useState('');
  const [error,setError]=useState('');
+ const pictures=useImages();
  const [sending,setSending]=useState(false);
  const [busy,setBusy]=useState<number|null>(null);
  // Resposta sendo escrita para fechar um chamado; "place" separa o cartão do chat do quadro ao lado.
@@ -135,15 +138,16 @@ export default function AdminChat({onOrder,onOpenReports,onOpenOrder,onReturn,so
 
  async function send(given?:string){
   const value=(given??text).trim();
-  if(!value||sending)return;
+  const images=given?[]:pictures.images;
+  if((!value&&!images.length)||sending||pictures.working)return;
   if(value.toLowerCase()==='/limpar'){void clearChat();return}
   setSending(true);
   try{
-   const response=await fetch('/api/admin/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text:value,channel})});
+   const response=await fetch('/api/admin/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text:value,channel,images})});
    const result=await response.json();
    if(!response.ok)throw Error(result.error||'Falha ao enviar.');
    if(result.reply)setReplies(previous=>[...previous,{id:-Date.now(),channel,command:value,user_id:0,author:BOT_NAME,text:result.reply,created_at:result.at,feedback_id:null}].slice(-30));
-   setText('');stick.current=true;await load();
+   setText('');if(images.length)pictures.clear();stick.current=true;await load();
   }catch(failure){setError(failure instanceof Error?failure.message:'Falha ao enviar.')}
   finally{setSending(false)}
  }
@@ -222,6 +226,7 @@ export default function AdminChat({onOrder,onOpenReports,onOpenOrder,onReturn,so
  function report(ticket:Ticket,limit:number){
   return <>
    {ticket.description&&<div className="chat-ticket-text"><LongText text={ticket.description} limit={limit} onOrder={onOrder}/></div>}
+   <ImageStrip ids={ticket.images}/>
    {ticket.resolution&&<div className="chat-ticket-text answer"><b>Resposta</b> <LongText text={ticket.resolution} limit={limit} onOrder={onOrder}/></div>}
   </>;
  }
@@ -271,14 +276,16 @@ export default function AdminChat({onOrder,onOpenReports,onOpenOrder,onReturn,so
        <div className="chat-row-avatar">{!grouped&&avatar(message.user_id,name)}</div>
        <div className="chat-row-body">
         {!grouped&&<div className="chat-row-head"><b>{name}</b>{bot?<span className="chat-tag bot">BOT</span>:role&&<span className={'chat-tag'+(role==='Administrador principal'?' principal':'')}>{role}</span>}<time>{when(message.created_at)}</time>{message.command&&<span className="chat-private"><EyeOff size={13}/> Só você vê · {message.command}</span>}</div>}
-        <div className="chat-row-text"><OrderText text={message.text} onOrder={onOrder}/></div>
+        {!(message.images?.length&&message.text===IMAGE_ONLY)&&<div className="chat-row-text"><OrderText text={message.text} onOrder={onOrder}/></div>}
+        <ImageStrip ids={message.images}/>
         {message.feedback_id&&latestCard.get(message.feedback_id)===message.id?card(message.feedback_id):null}
        </div>
       </div>;
      })}
     </div>
     {error&&<p role="alert" className="warning">{error}</p>}
-    <form className="admin-chat-form" onSubmit={event=>{event.preventDefault();void send()}}>
+    <ImageDrafts state={pictures} disabled={sending}/>
+    <form className="admin-chat-form" onPaste={pictures.paste} onSubmit={event=>{event.preventDefault();void send()}}>
      {options.length>0&&<ul className="chat-commands" role="listbox" aria-label="Comandos">{options.map((command,index)=><li key={command.name}><button type="button" role="option" aria-selected={index===Math.min(picked,options.length-1)} onMouseEnter={()=>setPicked(index)} onClick={()=>choose(command)}><b>/{command.name}</b>{command.sample&&<i>{command.sample}</i>}<span>{command.description}</span></button></li>)}</ul>}
      {me&&avatar(me.id,me.name,36)}
      <textarea ref={box} value={text} maxLength={2000} rows={2} aria-label="Mensagem" placeholder={channel==='tickets'?'Comente um chamado. Comece com o número, como #11, para ligar a ele.':'Escreva uma mensagem ou digite / para ver os comandos.'}
@@ -289,7 +296,8 @@ export default function AdminChat({onOrder,onOpenReports,onOpenOrder,onReturn,so
        if(options.length&&(event.key==='Tab'||event.key==='Enter'&&!event.shiftKey)){event.preventDefault();choose(options[Math.min(picked,options.length-1)]);return}
        if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();void send()}
       }}/>
-     <button className="primary" type="submit" disabled={sending||!text.trim()}><Send size={15}/> Enviar</button>
+     <ImagePicker state={pictures} disabled={sending}/>
+     <button className="primary" type="submit" disabled={sending||pictures.working||(!text.trim()&&!pictures.images.length)}><Send size={15}/> Enviar</button>
     </form>
    </div>
    <aside className="chat-board" aria-label="Chamados e retornos">
@@ -304,7 +312,7 @@ export default function AdminChat({onOrder,onOpenReports,onOpenOrder,onReturn,so
     </div>
     <div className="chat-board-list">
      {!shown.length&&<p className="admin-chat-empty">Nenhum chamado aqui.</p>}
-     {shown.map(item=>{const ticket:Ticket={id:item.id,title:item.title,kind:item.kind,status:item.status,assigned_to:item.assigned_to||'',author:item.author,description:item.description,resolution:item.resolution||''};
+     {shown.map(item=>{const ticket:Ticket={id:item.id,title:item.title,kind:item.kind,status:item.status,assigned_to:item.assigned_to||'',author:item.author,description:item.description,resolution:item.resolution||'',images:item.images};
       return <div key={item.id} className={'chat-board-item '+item.status}>
        <div className="chat-board-title"><b>#{item.id}</b><span>{item.title}</span><span className="chat-status">{statusLabel[item.status]}</span></div>
        <div className="chat-board-meta">{kindLabel(item.kind)}{item.module?' · '+item.module:''} · {when(item.created_at)}</div>

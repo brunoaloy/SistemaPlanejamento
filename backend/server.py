@@ -422,6 +422,9 @@ def init_db():
   CREATE TABLE IF NOT EXISTS permission_audit(id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL, account TEXT NOT NULL, actor TEXT NOT NULL, changed_at TEXT NOT NULL, before_json TEXT NOT NULL, after_json TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS account_tutorial(user_id INTEGER PRIMARY KEY,done INTEGER NOT NULL DEFAULT 0,dismissed INTEGER NOT NULL DEFAULT 0,last_session TEXT NOT NULL DEFAULT '',updated_at TEXT NOT NULL DEFAULT '');
   CREATE TABLE IF NOT EXISTS assistant_log(id INTEGER PRIMARY KEY AUTOINCREMENT,step TEXT NOT NULL,feedback_id INTEGER,text TEXT NOT NULL,commit_id TEXT NOT NULL DEFAULT '',created_at TEXT NOT NULL,note TEXT NOT NULL DEFAULT '',noted_at TEXT NOT NULL DEFAULT '');
+  CREATE TABLE IF NOT EXISTS report_images(id INTEGER PRIMARY KEY AUTOINCREMENT,feedback_id INTEGER,message_id INTEGER,user_id INTEGER NOT NULL,created_at TEXT NOT NULL,data BLOB NOT NULL);
+  CREATE INDEX IF NOT EXISTS idx_report_images_feedback ON report_images(feedback_id);
+  CREATE INDEX IF NOT EXISTS idx_report_images_message ON report_images(message_id);
   CREATE TABLE IF NOT EXISTS user_feedback(
    id INTEGER PRIMARY KEY, author TEXT NOT NULL, module TEXT NOT NULL,
    kind TEXT NOT NULL CHECK(kind IN ('problem','improvement')), title TEXT NOT NULL,
@@ -2531,6 +2534,31 @@ def ensure_admin_chat(c):
    except ValueError: moment=row['created_at']
    c.execute("INSERT INTO admin_chat(user_id,author,text,created_at,feedback_id,channel) VALUES(0,'Bot do Sistema',?,?,?,'tickets')",(f"Relato #{row['id']} de {row['author']}: {row['title']}. Quem assume?",moment,row['id']))
 
+# Prints dos chamados e do chat ficam no próprio banco: entram em todo backup e voltam em toda restauração.
+REPORT_IMAGE_MAX=700*1024
+IMAGE_ONLY='(imagem)'
+def report_images(value):
+ if value is None: return []
+ if not isinstance(value,list) or len(value)>3 or any(not isinstance(item,str) for item in value): raise InvalidRequest('Envie até 3 imagens.')
+ images=[]
+ for item in value:
+  try: data=base64.b64decode(item.split(',',1)[-1],validate=True)
+  except ValueError: raise InvalidRequest('Imagem inválida.') from None
+  if not data.startswith(b'\xff\xd8\xff') or len(data)>REPORT_IMAGE_MAX: raise InvalidRequest('Cada imagem deve ser JPG de até 700 KB.')
+  images.append(data)
+ return images
+def save_report_images(c,images,user_id,feedback_id=None,message_id=None):
+ now=datetime.datetime.now().isoformat(timespec='seconds')
+ c.executemany('INSERT INTO report_images(feedback_id,message_id,user_id,created_at,data) VALUES(?,?,?,?,?)',[(feedback_id,message_id,user_id,now,data) for data in images])
+def image_ids(c,column,ids):
+ found={}
+ if ids:
+  for owner,image in c.execute(f"SELECT {column},id FROM report_images WHERE {column} IN ({','.join('?'*len(ids))}) ORDER BY id",list(ids)): found.setdefault(owner,[]).append(image)
+ return found
+def with_images(c,rows):
+ found=image_ids(c,'feedback_id',[row['id'] for row in rows])
+ return [dict(row,images=found.get(row['id'],[])) for row in rows]
+
 AVATAR_DIR=DATA_DIR/'avatars'
 AVATAR_MAX=400*1024
 def avatar_versions():
@@ -3750,7 +3778,7 @@ class Handler(BaseHTTPRequestHandler):
     or (profile=='supervisor' and path in PROFILE_SUPERVISOR_READ)
     or (profile in ('planner','supervisor') and path=='/api/efficiency')
     or (profile=='supervisor' and self.user['can_export'] and self.user['can_view_values'] and path=='/api/services/export')
-    or bool(re.fullmatch(r'/api/program-services/[0-9]+',path)) or bool(re.fullmatch(r'/api/siga/photos/[0-9]+',path)) or bool(re.fullmatch(r'/api/avatars/[0-9]{1,9}',path)))
+    or bool(re.fullmatch(r'/api/program-services/[0-9]+',path)) or bool(re.fullmatch(r'/api/siga/photos/[0-9]+',path)) or bool(re.fullmatch(r'/api/(avatars|report-images)/[0-9]{1,9}',path)))
   elif method=='POST':
    allowed=(path in ('/api/feedback','/api/account/tutorial','/api/account/avatar','/api/presence/offline','/api/auth/change-password','/api/program-services/selection')
     or (profile=='finance' and path in ('/api/finance/close','/api/finance/services','/api/finance/services/remove'))
@@ -3892,14 +3920,14 @@ class Handler(BaseHTTPRequestHandler):
     # 200 de cada canal: uma conversa longa não empurra os chamados para fora.
     rows=sorted((row for channel in CHAT_CHANNELS for row in c.execute('SELECT id,user_id,author,text,created_at,feedback_id,channel FROM admin_chat WHERE channel=? AND id>? ORDER BY id DESC LIMIT 200',(channel,after))),key=lambda row:row['id'])
     ids=sorted({r['feedback_id'] for r in rows if r['feedback_id']})
-    tickets={r['id']:dict(r) for r in
-     c.execute(f"SELECT {CHAT_TICKET_FIELDS} FROM user_feedback WHERE id IN ({','.join('?'*len(ids))})",ids)} if ids else {}
+    tickets={r['id']:r for r in with_images(c,c.execute(f"SELECT {CHAT_TICKET_FIELDS} FROM user_feedback WHERE id IN ({','.join('?'*len(ids))})",ids).fetchall())} if ids else {}
+    pictures=image_ids(c,'message_id',[r['id'] for r in rows])
     since=q.get('since',[''])[0]
-    changed=[dict(r) for r in c.execute(f'SELECT {CHAT_TICKET_FIELDS} FROM user_feedback WHERE updated_at>?',(since,))] if since else []
+    changed=with_images(c,c.execute(f'SELECT {CHAT_TICKET_FIELDS} FROM user_feedback WHERE updated_at>?',(since,)).fetchall()) if since else []
     primary=[r[0] for r in c.execute('SELECT id FROM app_users WHERE is_primary=1')]
     admins=[{'id':r[0],'name':r[1]} for r in c.execute("SELECT id,display_name FROM app_users WHERE role='admin' AND status='active' ORDER BY is_primary DESC,display_name")]
     return send(self,200,{'me':self.user['id'],'me_name':self.user['display_name'],'primary':primary,'admins':admins,'online':online_users(c),'avatars':avatar_versions(),'epoch':app_setting(c,'admin_chat_epoch'),'now':datetime.datetime.now(datetime.timezone.utc).isoformat(timespec='seconds'),
-     'messages':[dict(r,feedback=tickets.get(r['feedback_id'])) for r in rows],'tickets':changed,'unread':chat_unread(c,self.user['id'])['channels'],'commands':[{'name':name,'sample':sample,'description':description} for name,sample,description in CHAT_COMMANDS]})
+     'messages':[dict(r,feedback=tickets.get(r['feedback_id']),images=pictures.get(r['id'],[])) for r in rows],'tickets':changed,'unread':chat_unread(c,self.user['id'])['channels'],'commands':[{'name':name,'sample':sample,'description':description} for name,sample,description in CHAT_COMMANDS]})
   if path=='/api/admin/operations':
    if not self._require_admin(): return
    with database() as c: return send(self,200,operational_dashboard(c))
@@ -3909,6 +3937,19 @@ class Handler(BaseHTTPRequestHandler):
   if path=='/api/admin/agent':
    if not self._require_admin(): return
    return send(self,200,agent_status())
+  if re.fullmatch(r'/api/report-images/[0-9]{1,9}',path):
+   # Administradores veem tudo; as outras contas, só as imagens dos próprios chamados.
+   with database() as c:
+    row=c.execute('SELECT i.data,f.author_user_id FROM report_images i LEFT JOIN user_feedback f ON f.id=i.feedback_id WHERE i.id=?',(int(path.rsplit('/',1)[1]),)).fetchone()
+   if not row or (self.user['role']!='admin' and row['author_user_id']!=self.user['id']): return send(self,404,{'error':'Imagem não encontrada.'})
+   image=bytes(row['data'])
+   self.send_response(200)
+   self.send_header('Content-Type','image/jpeg')
+   self.send_header('X-Content-Type-Options','nosniff')
+   self.send_header('Content-Length',str(len(image)))
+   self.send_header('Cache-Control','private, max-age=3600')
+   self.end_headers()
+   self.wfile.write(image); return
   if re.fullmatch(r'/api/avatars/[0-9]{1,9}',path):
    photo=AVATAR_DIR/(path.rsplit('/',1)[1]+'.jpg')
    if not photo.is_file(): return send(self,404,{'error':'Sem foto de perfil.'})
@@ -3999,7 +4040,8 @@ class Handler(BaseHTTPRequestHandler):
   if path=='/api/feedback/mine':
    with database() as c:
     rows=c.execute('SELECT id,module,kind,title,description,status,created_at,assigned_to,resolution,updated_at FROM user_feedback WHERE author_user_id=? ORDER BY id DESC LIMIT 100',(self.user['id'],)).fetchall()
-   return send(self,200,{'items':[dict(row) for row in rows]})
+    items=with_images(c,rows)
+   return send(self,200,{'items':items})
   if path=='/api/feedback':
    if not self._require_admin(): return
    try: before=int(q.get('before',['0'])[0])
@@ -4008,7 +4050,8 @@ class Handler(BaseHTTPRequestHandler):
    with database() as c:
     rows=c.execute('SELECT * FROM user_feedback WHERE id<? ORDER BY id DESC LIMIT 51' if before else
      'SELECT * FROM user_feedback ORDER BY id DESC LIMIT 51',(before,) if before else ()).fetchall()
-   return send(self,200,{'items':[dict(row) for row in rows[:50]],'next':rows[49]['id'] if len(rows)>50 else None})
+    items=with_images(c,rows[:50])
+   return send(self,200,{'items':items,'next':rows[49]['id'] if len(rows)>50 else None})
   if path=='/api/auth/me': return send(self,200,{'user':{**self.user,'avatar_version':avatar_versions().get(self.user['id'],0)}})
   if path in ('/api/measurement/production','/api/measurement/budget'):
    period=None
@@ -4633,6 +4676,7 @@ class Handler(BaseHTTPRequestHandler):
     if not self._require_admin(): return
     with database() as c:
      ensure_admin_chat(c)
+     c.execute("DELETE FROM report_images WHERE message_id IN (SELECT id FROM admin_chat WHERE channel='talk')")
      removed=c.execute("DELETE FROM admin_chat WHERE channel='talk'").rowcount
      set_app_setting(c,'admin_chat_epoch',datetime.datetime.now().isoformat(timespec='seconds'))
      chat_notice(c,f"{self.user['display_name']} limpou a conversa.")
@@ -4655,8 +4699,9 @@ class Handler(BaseHTTPRequestHandler):
     return send(self,200,{'ended':ended})
    if path=='/api/admin/chat':
     if not self._require_admin(): return
-    text=str(p.get('text') or '').strip()
+    images=report_images(p.get('images')); text=str(p.get('text') or '').strip() or (IMAGE_ONLY if images else '')
     if not text or len(text)>2000: raise InvalidRequest('Escreva uma mensagem de até 2000 caracteres.')
+    if images and text.startswith('/'): raise InvalidRequest('Comandos não aceitam imagem. Envie a imagem em uma mensagem.')
     channel=p.get('channel','talk')
     if channel not in CHAT_CHANNELS: raise InvalidRequest('Canal inválido.')
     with database() as c:
@@ -4668,6 +4713,7 @@ class Handler(BaseHTTPRequestHandler):
       fid=int(about[1]) if about and c.execute('SELECT 1 FROM user_feedback WHERE id=?',(int(about[1]),)).fetchone() else None
       result={'id':c.execute('INSERT INTO admin_chat(user_id,author,text,created_at,feedback_id,channel) VALUES(?,?,?,?,?,?)',
        (self.user['id'],self.user['display_name'],text,datetime.datetime.now().isoformat(timespec='seconds'),fid,channel)).lastrowid}
+      save_report_images(c,images,self.user['id'],message_id=result['id'])
     return send(self,200,result)
    if path=='/api/assistant':
     if not self._require_primary(): return
@@ -4719,10 +4765,12 @@ class Handler(BaseHTTPRequestHandler):
      or not 1<=len(title.strip())<=120 or not isinstance(description,str)
      or not 1<=len(description.strip())<=4000 or not isinstance(module,str) or len(module)>80):
      return send(self,400,{'error':'Confira o tipo, o título e a descrição do relato.'})
+    images=report_images(p.get('images'))
     with database() as c:
      fid=c.execute('INSERT INTO user_feedback(author,module,kind,title,description,created_at,author_user_id) VALUES(?,?,?,?,?,?,?)',
       (self.user['display_name'],module.strip(),kind,title.strip(),description.strip(),
        datetime.datetime.now(datetime.timezone.utc).isoformat(timespec='seconds'),self.user['id'])).lastrowid
+     save_report_images(c,images,self.user['id'],feedback_id=fid)
      # O diagnóstico ajuda, mas nunca impede o chamado de ser aberto.
      try: c.execute('UPDATE user_feedback SET diagnostic=? WHERE id=?',(json.dumps(feedback_diagnostic(c,self.user,title,description,p.get('client')),ensure_ascii=False),fid))
      except Exception: LOGGER.exception('Falha ao montar o diagnóstico do relato %s',fid)

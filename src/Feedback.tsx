@@ -3,12 +3,13 @@ import type {FormEvent} from 'react';
 import {MessageSquarePlus, RefreshCw, X} from 'lucide-react';
 import './feedback.css';
 import {clientContext} from './clientContext';
+import {ImageDrafts,ImagePicker,ImageStrip,useImages} from './ImageAttach';
 
 const statuses = {open:'Aberto', in_progress:'Em andamento', resolved:'Resolvido'};
 type Status = keyof typeof statuses;
 type Feedback = {
   id:number; author:string; module:string; kind:'problem'|'improvement';
-  title:string; description:string; status:Status; created_at:string; assigned_to?:string; resolution?:string; updated_at?:string; diagnostic?:string;
+  title:string; description:string; status:Status; created_at:string; assigned_to?:string; resolution?:string; updated_at?:string; diagnostic?:string; images?:number[];
 };
 type Failure={at:string;call:string;status:number;cause:string};
 type Diagnostic={at:string;alerts:string[];profile:string;teams:number;version:string;server_version:string;window:[number,number]|null;browser:string;uptime_minutes:number;login_ready:boolean;backup:string;
@@ -67,14 +68,16 @@ export function FeedbackButton({module}: {module:string}) {
   const [description,setDescription] = useState('');
   const [busy,setBusy] = useState(false);
   const [error,setError] = useState('');
+  const pictures = useImages();
 
   function close() {
-    if (busy || ((title.trim() || description.trim()) && !window.confirm('Descartar o relato?'))) return;
+    if (busy || ((title.trim() || description.trim() || pictures.images.length) && !window.confirm('Descartar o relato?'))) return;
     dialog.current?.close();
     setTitle('');
     setDescription('');
     setKind('problem');
     setError('');
+    pictures.clear();
   }
 
   async function submit(event:FormEvent<HTMLFormElement>) {
@@ -82,11 +85,12 @@ export function FeedbackButton({module}: {module:string}) {
     setBusy(true);
     setError('');
     try {
-      await request('/api/feedback','POST',{kind,title,description,module,client:clientContext()});
+      await request('/api/feedback','POST',{kind,title,description,module,client:clientContext(),images:pictures.images});
       dialog.current?.close();
       setTitle('');
       setDescription('');
       setKind('problem');
+      pictures.clear();
     } catch (error) {
       setError((error as Error).message);
     } finally {
@@ -100,7 +104,7 @@ export function FeedbackButton({module}: {module:string}) {
     }}><MessageSquarePlus size={16} aria-hidden="true"/> Relatar problema ou melhoria</button>
     <dialog ref={dialog} className="feedback-dialog" aria-labelledby="feedback-title"
       onCancel={event=>{event.preventDefault();close();}}>
-      <form onSubmit={submit}>
+      <form onSubmit={submit} onPaste={pictures.paste}>
         <div className="feedback-dialog-heading">
           <div>
             <h2 id="feedback-title">Relatar problema ou melhoria</h2>
@@ -120,10 +124,11 @@ export function FeedbackButton({module}: {module:string}) {
             ?'Conte o que aconteceu e em que etapa.'
             :'Descreva a mudança e como ela ajudaria no trabalho.'}</small>
         </label>
+        <div className="feedback-images"><ImagePicker state={pictures} disabled={busy} label="Anexar imagem"/><small className="feedback-meta">Ou cole um print com Ctrl+V. Até 3 imagens.</small><ImageDrafts state={pictures} disabled={busy}/></div>
         {error&&<p className="feedback-error" role="alert">{error}</p>}
         <div className="feedback-actions">
           <button type="button" onClick={close} disabled={busy}>Cancelar</button>
-          <button className="primary" disabled={busy||!title.trim()||!description.trim()}>{busy?'Enviando…':'Enviar relato'}</button>
+          <button className="primary" disabled={busy||pictures.working||!title.trim()||!description.trim()}>{busy?'Enviando…':'Enviar relato'}</button>
         </div>
       </form>
     </dialog>
@@ -186,6 +191,7 @@ export function FeedbackAdmin({pendingCount,onChanged,onCopy}:{pendingCount:numb
       </div>
       <small className="feedback-meta">{item.author} · {item.module} · {new Date(item.created_at).toLocaleString('pt-BR')}</small>
       <p>{item.description}</p>
+      <ImageStrip ids={item.images}/>
       <DiagnosticView item={item} onCopy={onCopy}/>
       <p className="feedback-meta">Responsável: {item.assigned_to||'Aguardando atribuição'}</p>
       {item.resolution&&<p>Resposta: {item.resolution}</p>}
@@ -210,7 +216,7 @@ export function MyFeedback(){
     {error&&<p role="alert">{error}</p>}{loading&&<p>Carregando…</p>}
     {!loading&&!error&&!items.length&&<p>Nenhum relato vinculado à sua conta.</p>}
     {items.map(item=><article key={item.id} className="feedback-item"><div className="feedback-item-heading"><h2>{item.title}</h2><b>{statuses[item.status]}</b></div>
-      <small>{item.module} · {new Date(item.created_at).toLocaleString('pt-BR')}</small><p>{item.description}</p>
+      <small>{item.module} · {new Date(item.created_at).toLocaleString('pt-BR')}</small><p>{item.description}</p><ImageStrip ids={item.images}/>
       <p>Responsável: {item.assigned_to||'Aguardando atribuição'}</p>{item.resolution&&<p>Resposta: {item.resolution}</p>}
     </article>)}
   </section>;
