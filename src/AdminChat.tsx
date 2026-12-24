@@ -5,11 +5,11 @@ import MissingReturns from './MissingReturns';
 import './adminChat.css';
 
 type Status='open'|'in_progress'|'resolved';
-type Ticket={id:number;title:string;kind:string;status:Status;assigned_to:string};
+type Ticket={id:number;title:string;kind:string;status:Status;assigned_to:string;author?:string;module?:string;description?:string;resolution?:string};
 type Channel='tickets'|'talk';
 type Command={name:string;sample:string;description:string};
 type Message={id:number;channel:Channel;command?:string;user_id:number;author:string;text:string;created_at:string;feedback_id:number|null;feedback?:Ticket|null};
-type BoardItem={id:number;title:string;kind:string;module:string;author:string;author_user_id:number|null;status:Status;assigned_to:string|null;created_at:string};
+type BoardItem={id:number;title:string;kind:string;module:string;author:string;author_user_id:number|null;status:Status;assigned_to:string|null;created_at:string;description?:string;resolution?:string|null};
 type Person={id:number;name:string;role:string};
 
 const BOT_NAME='Bot do Sistema';
@@ -36,7 +36,20 @@ async function squareJpeg(file:File){
 }
 
 // Chat interno dos administradores, com a caixa de chamados ao lado.
-export default function AdminChat({onOpenReports,onOpenOrder,onReturn,sound,onSound,onPhoto,editorOpen=false,online:appOnline}:{sound:boolean;onSound:(on:boolean)=>void;onPhoto:()=>void;onOpenReports?:()=>void;onReturn:(id:number)=>void;onOpenOrder:(id:number)=>void;editorOpen?:boolean;online?:Person[]}){
+// Números de ordem no texto viram botões que abrem o histórico da ordem.
+const ORDER_NUMBER=/(?<!\d)(6\d{9})(?!\d)/;
+function OrderText({text,onOrder}:{text:string;onOrder:(order:string)=>void}){
+ return <>{text.split(ORDER_NUMBER).map((part,index)=>index%2?<button key={index} type="button" className="chat-order" title={'Ver a ordem '+part} onClick={()=>onOrder(part)}>{part}</button>:part)}</>;
+}
+// Texto longo aparece resumido, com botão para ver tudo.
+function LongText({text,limit,onOrder}:{text:string;limit:number;onOrder:(order:string)=>void}){
+ const [open,setOpen]=useState(false);
+ const long=text.length>limit+40;
+ const cut=text.slice(0,limit).replace(/\s+\S*$/,'');
+ return <><OrderText text={long&&!open?cut+'…':text} onOrder={onOrder}/>{long&&<button type="button" className="chat-more" aria-expanded={open} onClick={()=>setOpen(!open)}>{open?'Ver menos':'Ver tudo'}</button>}</>;
+}
+
+export default function AdminChat({onOrder,onOpenReports,onOpenOrder,onReturn,sound,onSound,onPhoto,editorOpen=false,online:appOnline}:{onOrder:(order:string)=>void;sound:boolean;onSound:(on:boolean)=>void;onPhoto:()=>void;onOpenReports?:()=>void;onReturn:(id:number)=>void;onOpenOrder:(id:number)=>void;editorOpen?:boolean;online?:Person[]}){
  const [channel,setChannel]=useState<Channel>('talk');
  const [unread,setUnread]=useState<Record<Channel,number>>({tickets:0,talk:0});
  const [commands,setCommands]=useState<Command[]>([]);
@@ -58,6 +71,8 @@ export default function AdminChat({onOpenReports,onOpenOrder,onReturn,sound,onSo
  const [error,setError]=useState('');
  const [sending,setSending]=useState(false);
  const [busy,setBusy]=useState<number|null>(null);
+ // Resposta sendo escrita para fechar um chamado; "place" separa o cartão do chat do quadro ao lado.
+ const [answer,setAnswer]=useState<{place:string;id:number;text:string}|null>(null);
  const [board,setBoard]=useState<BoardItem[]>([]);
  const [filter,setFilter]=useState<'active'|'mine'|'resolved'|'all'>('active');
  const last=useRef(0);
@@ -143,13 +158,13 @@ export default function AdminChat({onOpenReports,onOpenOrder,onReturn,sound,onSo
   }catch(failure){setError(failure instanceof Error?failure.message:'Falha ao limpar o chat.')}
  }
 
- async function act(ticket:Ticket,status:Status,claim:boolean,assignTo?:number){
+ async function act(ticket:Ticket,status:Status,claim:boolean,assignTo?:number,resolution?:string){
   setBusy(ticket.id);
   try{
-   const response=await fetch('/api/feedback/'+ticket.id,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(assignTo?{status,assign_to:assignTo}:{status,claim})});
+   const response=await fetch('/api/feedback/'+ticket.id,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(assignTo?{status,assign_to:assignTo}:{status,claim,...(resolution?{resolution}:{})})});
    const result=await response.json().catch(()=>({}));
    if(!response.ok)throw Error(result.error||'Falha ao atualizar o chamado.');
-   stick.current=true;await load();await loadBoard();
+   setAnswer(current=>current?.id===ticket.id?null:current);stick.current=true;await load();await loadBoard();
   }catch(failure){setError(failure instanceof Error?failure.message:'Falha ao atualizar o chamado.')}
   finally{setBusy(null)}
  }
@@ -181,15 +196,34 @@ export default function AdminChat({onOpenReports,onOpenOrder,onReturn,sound,onSo
   return <span className="chat-avatar" style={style} title={name}>{body}{dot}</span>;
  }
 
- function actions(ticket:Ticket){
+ function actions(ticket:Ticket,place:string){
   const id=ticket.id;
   const mine=!!me&&ticket.assigned_to===me.name;
+  if(answer?.id===id&&answer.place===place&&ticket.status!=='resolved'){
+   const reply=answer.text.trim();
+   return <form className="chat-answer" onSubmit={event=>{event.preventDefault();if(reply)void act(ticket,'resolved',false,undefined,reply)}}>
+    <label>Resposta para {ticket.author||'quem abriu'}
+     <textarea autoFocus rows={4} maxLength={4000} value={answer.text} placeholder="O que foi feito e o que a pessoa precisa conferir." onChange={event=>setAnswer({place,id,text:event.target.value})}/></label>
+    <div className="chat-ticket-actions">
+     <button type="submit" className="primary" disabled={busy===id||!reply}>Responder e resolver</button>
+     {!reply&&<button type="button" disabled={busy===id} onClick={()=>void act(ticket,'resolved',false)}>Resolver sem resposta</button>}
+     <button type="button" disabled={busy===id} onClick={()=>{if(!reply||window.confirm('Descartar a resposta que você escreveu?'))setAnswer(null)}}>Cancelar</button>
+    </div>
+   </form>;
+  }
   return <div className="chat-ticket-actions">
    {ticket.status!=='resolved'&&!mine&&<button type="button" className="primary" disabled={busy===id} onClick={()=>void act(ticket,'in_progress',true)}>{ticket.assigned_to?'Assumir no lugar':'Eu assumo'}</button>}
-   {ticket.status!=='resolved'&&mine&&<button type="button" disabled={busy===id} onClick={()=>void act(ticket,'resolved',false)}>Marcar resolvido</button>}
+   {ticket.status!=='resolved'&&mine&&<button type="button" disabled={busy===id} onClick={()=>{if(!answer?.text.trim()||window.confirm('Descartar a resposta que você estava escrevendo?'))setAnswer({place,id,text:ticket.resolution||''})}}>Resolver…</button>}
    {ticket.status==='resolved'&&<button type="button" disabled={busy===id} onClick={()=>void act(ticket,'open',false)}>Reabrir</button>}
    {ticket.status!=='resolved'&&admins.length>1&&<select aria-label="Passar o chamado para outro administrador" value="" disabled={busy===id} onChange={event=>{const target=Number(event.target.value);if(target)void act(ticket,'in_progress',true,target)}}><option value="">Passar para…</option>{admins.filter(admin=>admin.name!==ticket.assigned_to).map(admin=><option key={admin.id} value={admin.id}>{admin.name}{onlineIds.has(admin.id)?' (online)':''}</option>)}</select>}
   </div>;
+ }
+
+ function report(ticket:Ticket,limit:number){
+  return <>
+   {ticket.description&&<div className="chat-ticket-text"><LongText text={ticket.description} limit={limit} onOrder={onOrder}/></div>}
+   {ticket.resolution&&<div className="chat-ticket-text answer"><b>Resposta</b> <LongText text={ticket.resolution} limit={limit} onOrder={onOrder}/></div>}
+  </>;
  }
 
  // Resumo do chamado dentro da mensagem do bot: situação atual, responsável e ações.
@@ -199,7 +233,8 @@ export default function AdminChat({onOpenReports,onOpenOrder,onReturn,sound,onSo
   return <div className={'chat-ticket '+ticket.status}>
    <div className="chat-ticket-line"><b>#{ticket.id}</b><span>{kindLabel(ticket.kind)}</span><span className="chat-status">{statusLabel[ticket.status]}</span>
     <span className="chat-ticket-owner">{ticket.assigned_to?<>{avatar(idByName.get(ticket.assigned_to),ticket.assigned_to,18)}{ticket.assigned_to}</>:<em>sem responsável</em>}</span></div>
-   {actions(ticket)}
+   {report(ticket,420)}
+   {actions(ticket,'chat')}
   </div>;
  }
 
@@ -236,7 +271,7 @@ export default function AdminChat({onOpenReports,onOpenOrder,onReturn,sound,onSo
        <div className="chat-row-avatar">{!grouped&&avatar(message.user_id,name)}</div>
        <div className="chat-row-body">
         {!grouped&&<div className="chat-row-head"><b>{name}</b>{bot?<span className="chat-tag bot">BOT</span>:role&&<span className={'chat-tag'+(role==='Administrador principal'?' principal':'')}>{role}</span>}<time>{when(message.created_at)}</time>{message.command&&<span className="chat-private"><EyeOff size={13}/> Só você vê · {message.command}</span>}</div>}
-        <div className="chat-row-text">{message.text}</div>
+        <div className="chat-row-text"><OrderText text={message.text} onOrder={onOrder}/></div>
         {message.feedback_id&&latestCard.get(message.feedback_id)===message.id?card(message.feedback_id):null}
        </div>
       </div>;
@@ -269,7 +304,7 @@ export default function AdminChat({onOpenReports,onOpenOrder,onReturn,sound,onSo
     </div>
     <div className="chat-board-list">
      {!shown.length&&<p className="admin-chat-empty">Nenhum chamado aqui.</p>}
-     {shown.map(item=>{const ticket:Ticket={id:item.id,title:item.title,kind:item.kind,status:item.status,assigned_to:item.assigned_to||''};
+     {shown.map(item=>{const ticket:Ticket={id:item.id,title:item.title,kind:item.kind,status:item.status,assigned_to:item.assigned_to||'',author:item.author,description:item.description,resolution:item.resolution||''};
       return <div key={item.id} className={'chat-board-item '+item.status}>
        <div className="chat-board-title"><b>#{item.id}</b><span>{item.title}</span><span className="chat-status">{statusLabel[item.status]}</span></div>
        <div className="chat-board-meta">{kindLabel(item.kind)}{item.module?' · '+item.module:''} · {when(item.created_at)}</div>
@@ -277,7 +312,8 @@ export default function AdminChat({onOpenReports,onOpenOrder,onReturn,sound,onSo
         <span><small>Enviado por</small>{avatar(item.author_user_id,item.author,20)}{item.author}</span>
         <span><small>Capturado por</small>{item.assigned_to?<>{avatar(idByName.get(item.assigned_to),item.assigned_to,20)}{item.assigned_to}</>:<em>ninguém ainda</em>}</span>
        </div>
-       {actions(ticket)}
+       {report(ticket,130)}
+       {actions(ticket,'board')}
       </div>})}
     </div></>}
    </aside>

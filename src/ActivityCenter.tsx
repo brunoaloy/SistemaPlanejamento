@@ -43,6 +43,13 @@ export function ActivityCenter({teams,onOpenOrder,onOpenTimeline}:{teams:string[
 }
 export function OrderTimeline({order,onClose}:{order:string;onClose:()=>void}){
  const dialog=useRef<HTMLDialogElement>(null);
+ // Diz o que é a ordem mesmo quando ela ainda não tem nenhuma movimentação.
+ const [about,setAbout]=useState('');
+ useEffect(()=>{let active=true;void fetch('/api/program-services/lookup?os='+encodeURIComponent(order)).then(async response=>{
+  if(!response.ok)return;
+  const result=await response.json();
+  if(active)setAbout(result.found?[result.data?.descricao,result.data?.conjunto,result.state].filter(Boolean).join(' · '):'Ordem não encontrada na Base de Dados.');
+ }).catch(()=>undefined);return ()=>{active=false}},[order]);
  useEffect(()=>{const element=dialog.current;element?.showModal();return ()=>element?.close()},[]);
- return <dialog ref={dialog} className="workspace-dialog order-timeline" aria-labelledby="order-timeline-title" onCancel={e=>{e.preventDefault();onClose()}}><div className="workspace-dialog-heading"><div><h2 id="order-timeline-title"><Clock3 size={18}/> Histórico da ordem {order}</h2><p>Programações, movimentações e retornos registrados.</p></div><button type="button" aria-label="Fechar histórico" onClick={onClose}><X size={18}/></button></div><ActivityList order={order}/></dialog>;
+ return <dialog ref={dialog} className="workspace-dialog order-timeline" aria-labelledby="order-timeline-title" onCancel={e=>{e.preventDefault();onClose()}}><div className="workspace-dialog-heading"><div><h2 id="order-timeline-title"><Clock3 size={18}/> Histórico da ordem {order}</h2><p>Programações, movimentações e retornos registrados.</p>{about&&<p className="order-about"><b>{about}</b></p>}</div><button type="button" aria-label="Fechar histórico" onClick={onClose}><X size={18}/></button></div><ActivityList order={order}/></dialog>;
 }

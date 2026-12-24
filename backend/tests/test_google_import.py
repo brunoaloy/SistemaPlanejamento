@@ -1355,6 +1355,7 @@ class GoogleImportTest(unittest.TestCase):
         message=self.call(f"/admin/chat?after={last}","admin-a")[1]["messages"][-1]
         self.assertEqual((message["user_id"],message["feedback"]["title"],message["feedback"]["assigned_to"]),(0,"Mapa lento",""))
         self.assertIn("Quem assume?",message["text"])
+        self.assertEqual((message["feedback"]["description"],message["feedback"]["module"],message["feedback"]["resolution"]),("Demora a abrir","Mapa",""))
         fid=message["feedback_id"]
         request=Request(f"{self.base_url}/feedback/{fid}",json.dumps({"status":"in_progress","claim":True}).encode(),
             {"Content-Type":"application/json","Cookie":"sp_session="+self.tokens["admin-a"]},method="PUT")

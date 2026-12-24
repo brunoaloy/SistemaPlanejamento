@@ -2597,6 +2597,7 @@ def chat_notice(c,text,feedback_id=None):
  c.execute('INSERT INTO admin_chat(user_id,author,text,created_at,feedback_id,channel) VALUES(0,?,?,?,?,?)',
   ('Bot do Sistema',text[:2000],datetime.datetime.now().isoformat(timespec='seconds'),feedback_id,'tickets' if feedback_id else 'talk'))
 
+CHAT_TICKET_FIELDS="id,title,kind,status,author,module,description,COALESCE(resolution,'') resolution,COALESCE(assigned_to,'') assigned_to"
 TICKET_STATUS={'open':'aberto','in_progress':'em andamento','resolved':'resolvido'}
 def change_ticket(c,user,fid,status,claim=False,assign=None,resolution=None):
  """Muda situação, responsável ou resposta de um chamado e conta no canal Chamados. Falso se ele não existe."""
@@ -3891,10 +3892,10 @@ class Handler(BaseHTTPRequestHandler):
     # 200 de cada canal: uma conversa longa não empurra os chamados para fora.
     rows=sorted((row for channel in CHAT_CHANNELS for row in c.execute('SELECT id,user_id,author,text,created_at,feedback_id,channel FROM admin_chat WHERE channel=? AND id>? ORDER BY id DESC LIMIT 200',(channel,after))),key=lambda row:row['id'])
     ids=sorted({r['feedback_id'] for r in rows if r['feedback_id']})
-    tickets={r['id']:{'id':r['id'],'title':r['title'],'kind':r['kind'],'status':r['status'],'assigned_to':r['assigned_to'] or ''} for r in
-     c.execute(f"SELECT id,title,kind,status,assigned_to FROM user_feedback WHERE id IN ({','.join('?'*len(ids))})",ids)} if ids else {}
+    tickets={r['id']:dict(r) for r in
+     c.execute(f"SELECT {CHAT_TICKET_FIELDS} FROM user_feedback WHERE id IN ({','.join('?'*len(ids))})",ids)} if ids else {}
     since=q.get('since',[''])[0]
-    changed=[dict(r) for r in c.execute("SELECT id,title,kind,status,COALESCE(assigned_to,'') assigned_to FROM user_feedback WHERE updated_at>?",(since,))] if since else []
+    changed=[dict(r) for r in c.execute(f'SELECT {CHAT_TICKET_FIELDS} FROM user_feedback WHERE updated_at>?',(since,))] if since else []
     primary=[r[0] for r in c.execute('SELECT id FROM app_users WHERE is_primary=1')]
     admins=[{'id':r[0],'name':r[1]} for r in c.execute("SELECT id,display_name FROM app_users WHERE role='admin' AND status='active' ORDER BY is_primary DESC,display_name")]
     return send(self,200,{'me':self.user['id'],'me_name':self.user['display_name'],'primary':primary,'admins':admins,'online':online_users(c),'avatars':avatar_versions(),'epoch':app_setting(c,'admin_chat_epoch'),'now':datetime.datetime.now(datetime.timezone.utc).isoformat(timespec='seconds'),
