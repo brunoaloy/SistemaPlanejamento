@@ -1925,7 +1925,7 @@ setProgramConflict(false);setModalDirty(false);setEditing(p);setOs(p.execution_o
  {section==='Planejamento inteligente'&&profileSectionAllowed(currentUser,section)&&<SmartPlanning teams={teams.filter(team=>team.category==='primaria'&&(!currentUser.profile||currentUser.team_codes?.includes(team.code))).map(team=>team.code)} submit={submitProgramming} onAdjust={scheduleFromMap} onChanged={()=>void refresh()}/>}
  {section==='Apresentação'&&profileSectionAllowed(currentUser,section)&&<PresentationMode capacityLimit={capacityLimit} onExit={()=>{setSection('Visão Geral');setWorkspaceExpanded(false);if(document.fullscreenElement)void document.exitFullscreen().catch(()=>{})}}/>}
  {section==='Atividades'&&<ActivityCenter teams={teams.map(team=>team.code)} onOpenOrder={id=>void openProgramById(id)} onOpenTimeline={setTimelineOrder}/>}
- {section==='Mapa'&&<MapSection teams={Array.from(new Set([...teams.filter(team=>team.category==='primaria').map(team=>team.code),...(mapSelection?.team?[mapSelection.team]:[])]))} initialDate={mapSelection?.date} initialTeam={mapSelection?.team} canPlan={canPlan} onSchedule={scheduleFromMap}/>}
+ {section==='Mapa'&&<MapSection teams={Array.from(new Set([...teams.filter(team=>team.category==='primaria').map(team=>team.code),...(mapSelection?.team?[mapSelection.team]:[])]))} initialDate={mapSelection?.date} initialTeam={mapSelection?.team} canPlan={canPlan} submit={submitProgramming} onChanged={()=>void refresh()} onSchedule={scheduleFromMap}/>}
  {section==='Agente moderador'&&currentUser.role==='admin'&&<AgentPanel/>}
  {section==='Assistente de IA'&&profileSectionAllowed(currentUser,section)&&<Assistant/>}
  {section==='Usuários'&&currentUser.role==='admin'?<UserAdminPanel onNotice={setNotice} teams={teams}/>:null}

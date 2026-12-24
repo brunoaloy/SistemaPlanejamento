@@ -4,6 +4,7 @@ import {geoText,gps,noGpsBox,orderTags} from './orderTags';
 import 'leaflet/dist/leaflet.css';
 import {MapPinned,RefreshCw,Map as MapIcon,Activity,Route,Save} from 'lucide-react';
 import {br} from './calendarDates';
+import type {Submit} from './SmartPlanning';
 import './intelligence.css';
 
 type Point={id:number;order:string;team:string;date:string;status:string;description:string;al:string;geo:string;lat:number;lng:number;siga_status:string;siga_start:string;siga_end:string;siga_team:string;siga_activity_count?:number;photos:{id:string;form:string}[]};
@@ -14,9 +15,11 @@ const palette=['#2563eb','#dc2626','#16a34a','#9333ea','#ea580c','#0891b2','#db2
 const escape=(value:string)=>value.replace(/[&<>"']/g,char=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]!));
 function dateKey(date:Date){return [date.getFullYear(),String(date.getMonth()+1).padStart(2,'0'),String(date.getDate()).padStart(2,'0')].join('-')}
 type RoutePreview={ids:number[];revisions:Record<string,number>;located:number;missing:number;before_km:number;after_km:number};
+type Near={order:string;lat:number;lng:number;geo:string;al:string;priority:string;description:string;kind:number;reason:string;last_date:string;meters:number};
+type NearData={team:string;date:string;stops:number;total:number;items:Near[]};
 type MapMode='points'|'heat'|'route';
 
-export default function MapView({teams,initialDate,initialTeam,canPlan=false}:{teams:string[];initialDate?:string;initialTeam?:string;canPlan?:boolean}){
+export default function MapView({teams,initialDate,initialTeam,canPlan=false,submit,onChanged}:{teams:string[];initialDate?:string;initialTeam?:string;canPlan?:boolean;submit?:Submit;onChanged?:()=>void}){
  const [range,setRange]=useState(()=>{const day=initialDate||dateKey(new Date());return {start:day,end:day}});
  const [mode,setMode]=useState<MapMode>('points');
  const [route,setRoute]=useState<RoutePreview|null>(null);
@@ -33,6 +36,7 @@ export default function MapView({teams,initialDate,initialTeam,canPlan=false}:{t
  const [viewer,setViewer]=useState<{photos:string[];index:number;title:string}|null>(null);
  useEffect(()=>{if(!viewer)return;const close=(event:KeyboardEvent)=>{if(event.key==='Escape')setViewer(null)};window.addEventListener('keydown',close);return ()=>window.removeEventListener('keydown',close)},[viewer]);
  const [data,setData]=useState<MapData|null>(null);
+ const [nearOn,setNearOn]=useState(false),[radius,setRadius]=useState('1'),[near,setNear]=useState<NearData|null>(null),[nearBusy,setNearBusy]=useState(false),[nearError,setNearError]=useState(''),[picked,setPicked]=useState<Set<string>>(new Set());
  const [error,setError]=useState('');
  const [loading,setLoading]=useState(false);
  const element=useRef<HTMLDivElement>(null);
@@ -125,6 +129,15 @@ export default function MapView({teams,initialDate,initialTeam,canPlan=false}:{t
     L.circleMarker(center,{radius,weight:1,color,fillColor:color,fillOpacity:.52}).bindTooltip(group.count+' serviço(s) nesta região').addTo(layer.current);
    }
   }else{
+   // Pendências por baixo e maiores: no mesmo poste de um serviço do dia, sobra o anel em volta dele.
+   const places=new Map<string,Near[]>();
+   for(const item of near?.items||[]){const key=item.lat+','+item.lng;places.set(key,[...(places.get(key)||[]),item])}
+   for(const list of places.values()){
+    const on=list.some(item=>picked.has(item.order));
+    L.circleMarker([list[0].lat,list[0].lng],{radius:list[0].meters?7:12,weight:3,color:'#111827',fillColor:on?'#111827':'#fff',fillOpacity:1})
+     .bindTooltip(`<b>${escape(geoText(list[0].geo))}</b> · sem data<br>${list.slice(0,6).map(item=>`${escape(item.order)} · ${escape(item.description||'Sem descrição')}`).join('<br>')}${list.length>6?`<br>e mais ${list.length-6}`:''}`)
+     .on('click',()=>pick(list.map(item=>item.order))).addTo(layer.current);
+   }
    if(mode==='route'&&ordered.length>1)L.polyline(ordered.map(point=>[point.lat,point.lng] as [number,number]),{color:'#25599b',weight:4,opacity:.85,dashArray:'7 5'}).addTo(layer.current);
   // Ordens no mesmo poste têm o mesmo GPS: o ponto de cima responde por todas.
   const spots=new Map<string,Point[]>();
@@ -145,11 +158,39 @@ export default function MapView({teams,initialDate,initialTeam,canPlan=false}:{t
     .bindPopup(()=>[point,...together.filter(other=>other!==point)].map(other=>details(other).popup).join('<hr>')+place,{maxWidth:360,maxHeight:380}).addTo(layer.current);
    if(search.trim()&&visible.length===1)window.setTimeout(()=>marker.openPopup(),300);
   }}
-  tags.current?.set(mode==='heat'?[]:visible.map(point=>({lat:point.lat,lng:point.lng,color:colors[point.team]||'#475569',lines:[geoText(point.geo)]})));
+  tags.current?.set(mode==='heat'?[]:[...visible.map(point=>({lat:point.lat,lng:point.lng,color:colors[point.team]||'#475569',lines:[geoText(point.geo)]})),...(near?.items||[]).map(item=>({lat:item.lat,lng:item.lng,color:'#111827',lines:[geoText(item.geo)]}))]);
   if(fitNext.current&&visible.length){fitNext.current=false;map.current.fitBounds(L.latLngBounds(visible.map(point=>[point.lat,point.lng] as [number,number])),{padding:[30,30],maxZoom:search.trim()?18:14});}
- },[data,sigaFilter,onlyPhotos,search,mode,route,mapZoom]);
+ },[data,sigaFilter,onlyPhotos,search,mode,route,mapZoom,near,picked]);
  // Sem coordenada não há ponto: seguem a pesquisa, mas não os filtros do SIGA.
  useEffect(()=>{lost.current?.set((data?.no_gps||[]).filter(item=>item.order.includes(search.trim())).map(item=>({order:item.order,geo:item.geo,detail:[item.team,item.description,item.al&&'AL '+item.al].filter(Boolean).join(' · ')})))},[data,search]);
+ const upcoming=range.start>=dateKey(new Date()),nearReady=nearOn&&!!team&&upcoming&&mode!=='heat';
+ // A lista muda quando a programação da equipe muda, não a cada atualização do SIGA.
+ const stops=data?data.points.map(point=>point.id).join(','):null;
+ useEffect(()=>{
+  setNearError('');if(!nearReady||stops===null){setNear(null);return}
+  const controller=new AbortController();setNearBusy(true);
+  void(async()=>{
+   try{
+    const response=await fetch('/api/map/nearby?'+new URLSearchParams({team,date:range.start,radius}),{signal:controller.signal}),result=await response.json();
+    if(!response.ok)throw Error(result.error||'Não foi possível procurar as pendências.');
+    if(!controller.signal.aborted){setNear(result);setPicked(previous=>new Set((result as NearData).items.map(item=>item.order).filter(order=>previous.has(order))))}
+   }catch(failure){if(!controller.signal.aborted){setNear(null);setNearError(failure instanceof Error?failure.message:'Não foi possível procurar as pendências.')}}
+   finally{if(!controller.signal.aborted)setNearBusy(false)}
+  })();
+  return ()=>controller.abort();
+ },[nearReady,team,range.start,radius,stops]);
+ function pick(orders:string[]){setPicked(previous=>{const next=new Set(previous),all=orders.every(order=>next.has(order));orders.forEach(order=>all?next.delete(order):next.add(order));return next})}
+ async function programNear(){
+  const items=near?.items.filter(item=>picked.has(item.order))||[];
+  if(!submit||!near||!items.length||!window.confirm(`Programar ${items.length} ${items.length===1?'ordem':'ordens'} para ${near.team} em ${br(near.date)}?`))return;
+  setNearBusy(true);setNearError('');
+  try{
+   const saved=await submit('/api/program-services/bulk','POST',{team_code:near.team,scheduled_date:near.date,items:items.map(item=>({execution_order:item.order}))});
+   if(!saved)return;
+   setPicked(new Set());setRouteMessage(`${saved.created} ${saved.created===1?'ordem programada':'ordens programadas'} para ${near.team} em ${br(near.date)}, no fim da sequência do dia.`);
+   onChanged?.();await load(true);
+  }catch(failure){setNearError(failure instanceof Error?failure.message:'Não foi possível programar.')}finally{setNearBusy(false)}
+ }
  const shownTeams=[...new Set(data?.points.map(point=>point.team)||[])].sort();
  return <div className="intelligence-page">
   <section className="panel">
@@ -160,6 +201,8 @@ export default function MapView({teams,initialDate,initialTeam,canPlan=false}:{t
     <label>Equipe<select value={team} onChange={event=>setTeam(event.target.value)}><option value="">Todas</option>{teams.map(code=><option key={code} value={code}>{code}</option>)}</select></label>
     <label>Status no SIGA<select value={sigaFilter} onChange={event=>{fitNext.current=true;setMode(previous=>previous==='route'?'points':previous);setSigaFilter(event.target.value)}}><option value="">Todos</option><option value="concluido">Somente concluídas</option><option value="divergente">Concluídas sem retorno Executado</option><option value="sem-foto">Concluídas sem foto</option><option value="andamento">Iniciadas ou em deslocamento</option><option value="pendente">Pendentes</option><option value="problema">Canceladas ou não concluídas</option><option value="sem">Sem dado do SIGA</option></select></label>
     <label className="map-check"><input type="checkbox" checked={onlyPhotos} onChange={event=>{fitNext.current=true;setMode(previous=>previous==='route'?'points':previous);setOnlyPhotos(event.target.checked)}}/> Somente com fotos</label>
+    <label className="map-check" title={!team?'Escolha uma equipe':!upcoming?'Escolha hoje ou uma data futura':undefined}><input type="checkbox" checked={nearOn&&!!team&&upcoming} disabled={!team||!upcoming} onChange={event=>setNearOn(event.target.checked)}/> Pendências perto da equipe</label>
+    {nearReady&&<label>Até<select value={radius} onChange={event=>setRadius(event.target.value)}><option value="0.5">500 m</option><option value="1">1 km</option><option value="2">2 km</option><option value="5">5 km</option></select></label>}
     <button className="primary" disabled={loading||!range.start} onClick={()=>void load()}><RefreshCw size={15}/> {loading?'Carregando…':'Atualizar mapa'}</button>
    </div>
    {error&&<p role="alert" className="warning">{error}</p>}
@@ -167,6 +210,13 @@ export default function MapView({teams,initialDate,initialTeam,canPlan=false}:{t
    {data&&search.trim()&&!data.points.some(matches)&&!data.no_gps.some(item=>item.order.includes(search.trim()))&&<p role="status" className="warning">Nenhuma ordem com "{search.trim()}" programada em {br(range.start)}{sigaFilter||onlyPhotos?' com os filtros escolhidos':''}. Confira a data.</p>}
    {data&&<div className="map-summary"><b>{sigaFilter||onlyPhotos||search.trim()?data.points.filter(matches).length+' de ':''}{data.points.length} serviço(s) no mapa</b>{data.missing?<span>{data.missing} SEM GPS</span>:null}<span>{data.points.filter(point=>point.photos?.length).length} com fotos do SIGA</span><span>{data.points.filter(divergent).length} divergências de retorno</span><span>SIGA: {data.siga_synced_at?'sincronizado às '+new Date(data.siga_synced_at).toLocaleTimeString('pt-BR'):'ainda não sincronizado'} · atualiza a cada 1 minuto</span></div>}
    {routeMessage&&<p role="status" className="notice">{routeMessage}</p>}
+   {nearError&&<p role="alert" className="warning">{nearError}</p>}
+   {nearReady&&!near&&nearBusy&&<p role="status" className="muted">Procurando pendências perto da equipe…</p>}
+   {nearReady&&near&&<div className="map-near" aria-busy={nearBusy}>
+    <p><b>{!near.stops?'A equipe não tem serviço com GPS neste dia.':near.total?`${near.total} ${near.total===1?'ordem sem data':'ordens sem data'} perto dos serviços de ${near.team}.`:`Nenhuma ordem sem data perto dos serviços de ${near.team}. Aumente a distância.`}</b>{near.total>near.items.length&&` Mostrando as ${near.items.length} mais próximas.`}{near.total>0&&' Distância em linha reta. No mapa, elas são os círculos de borda preta.'}</p>
+    {near.items.length>0&&<ul>{near.items.map(item=><li key={item.order}><label>{canPlan&&submit&&<input type="checkbox" checked={picked.has(item.order)} onChange={()=>pick([item.order])}/>}<span><b>{item.order}</b> · {geoText(item.geo)} · {item.meters?item.meters<1000?`a ${item.meters} m`:`a ${(item.meters/1000).toLocaleString('pt-BR',{maximumFractionDigits:1})} km`:'no mesmo poste'}{item.priority&&` · ${item.priority}`}<small>{item.description||'Sem descrição'}{item.al&&` · AL ${item.al}`}{item.kind>0&&` · voltou em ${br(item.last_date)}${item.reason?`: ${item.reason}`:''}`}</small></span></label></li>)}</ul>}
+    {canPlan&&submit&&near.items.length>0&&<div className="map-near-actions"><button type="button" className="primary" disabled={nearBusy||!picked.size} onClick={()=>void programNear()}><Save size={14}/> Programar {picked.size||''}</button>{picked.size>0&&<button type="button" onClick={()=>setPicked(new Set())}>Limpar</button>}</div>}
+   </div>}
    {mode==='heat'&&<div className="map-legend"><b>Serviços por região</b><span><i style={{background:'#16a34a'}}/>1–2</span><span><i style={{background:'#f59e0b'}}/>3–5</span><span><i style={{background:'#dc2626'}}/>6 ou mais</span><span>A escala acompanha o zoom.</span></div>}
    {mode==='route'&&route&&<div className="map-route-summary"><b>Sequência sugerida</b><span>{route.located} com localização · {route.missing} sem coordenadas</span><span>{route.before_km} km → {route.after_km} km (linha reta)</span>{canPlan&&<button type="button" className="primary" disabled={routeBusy||route.located<2} onClick={()=>void saveRoute()}><Save size={14}/> Salvar sequência</button>}</div>}
    <div className="map-legend"><b>Status no SIGA</b><span><i style={{background:'#fff',border:'3px solid #16a34a'}}/>Concluído</span><span><i style={{background:'#fff',border:'3px solid #f59e0b'}}/>Iniciado ou em deslocamento</span><span><i style={{background:'#fff',border:'3px solid #dc2626'}}/>Cancelado ou não concluído</span><span><i style={{background:'#fff',border:'1px solid #94a3b8'}}/>Pendente ou sem dado</span></div>

@@ -10,7 +10,7 @@ type Item={order:string;type:string;lat:number;lng:number;recovered:boolean;area
 type Group={team:string;load:number;limit:number;off:string;planned:[string,number,number,string][];items:Item[];km:number;poles:number;left:number;planned_cents?:number;suggested_cents?:number;goal_cents?:number|null};
 type Named={name:string;total:number};
 type Result={date:string;counts:Record<'total'|'ready'|'no_gps'|'suspect'|'blocked'|'handoff'|'no_team',number>;areas:Named[];packages:Named[];base:Point;defects:(Named&{key:string})[];reasons:Named[];suspects:{order:string;al:string;km:number}[];no_gps:{order:string;geo:string;al:string;area:string;description:string}[];pace:Record<string,number>;weather:{kind:string;when:string[]}|null;groups:Group[]};
-type Submit=(url:string,method:string,payload:Record<string,unknown>)=>Promise<{created:number}|null>;
+export type Submit=(url:string,method:string,payload:Record<string,unknown>)=>Promise<{created:number}|null>;
 type Point=[number,number];
 type Route={available:boolean;km:number;minutes:number;far:number;line:Point[]};
 

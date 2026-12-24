@@ -145,7 +145,7 @@ PROFILE_READ={
  '/api/auth/me','/api/account/tutorial','/api/feedback/mine','/api/settings','/api/teams','/api/calendar','/api/unavailabilities',
  '/api/program-services/page','/api/program-services','/api/program-services/lookup',
  '/api/program-services/bulk-preview','/api/extra-demands','/api/extra-demands/cities',
- '/api/my-day','/api/emergency-calendar','/api/services/return-history','/api/services/timeline','/api/activities','/api/map/services','/api/operations/pending','/api/calendar/route-preview','/api/shutdowns/today','/api/map/unscheduled','/api/planner-handoffs'
+ '/api/my-day','/api/emergency-calendar','/api/services/return-history','/api/services/timeline','/api/activities','/api/map/services','/api/map/nearby','/api/operations/pending','/api/calendar/route-preview','/api/shutdowns/today','/api/map/unscheduled','/api/planner-handoffs'
 }
 PROFILE_SUPERVISOR_READ={'/api/services','/api/services/schema','/api/services/filter-options','/api/services/data','/api/elisandro','/api/elisandro/changes','/api/bulk-change-audit'}
 PROFILE_FINANCE_READ={'/api/service-prices','/api/reports/reasons','/api/reports/daily','/api/reports/weekly',
@@ -2279,9 +2279,9 @@ def short_route(items,start=None):
     if after<before-1e-6: path[i:j+1]=reversed(path[i:j+1]); better=True
  return [items[index-offset] for index in path[offset:]]
 
-def planning_suggestions(c,user,date,teams,limit=0,radius=5,area='',package='',start=None,avoid=(),taken=(),blocked=False,defects=()):
+def planning_suggestions(c,user,date,teams,limit=0,radius=5,area='',package='',start=None,avoid=(),taken=(),blocked=False,defects=(),every=False):
  """Sugere, por equipe, ordens da base ainda sem data: do tipo certo, perto umas das outras e na sequência do caminho.
- limit 0 usa o ritmo de cada equipe. Sem equipes, devolve só as opções dos filtros."""
+ limit 0 usa o ritmo de cada equipe. Sem equipes, devolve só as opções dos filtros. Com every, devolve todas as prontas, sem agrupar."""
  if not 0<=limit<=100 or len(teams)>len(PRIMARY_TEAMS): raise InvalidRequest('Informe até 100 ordens por equipe.')
  if not 1<=radius<=50: raise InvalidRequest('Informe uma distância de 1 a 50 km.')
  if not plausible_schedule_date(date) or date<datetime.date.today().isoformat(): raise InvalidRequest('Selecione hoje ou uma data futura.')
@@ -2325,6 +2325,7 @@ def planning_suggestions(c,user,date,teams,limit=0,radius=5,area='',package='',s
   priority=clean(source.get('PRIO DEF')).upper().strip('-')
   items.append({'order':row['order'],'type':kind,'lat':round(row['point'][0],6),'lng':round(row['point'][1],6),'recovered':row['recovered'],'area':place,'geo':pole_label(source),'al':feeder,'priority':priority,'package':pack,
    'description':clean(source.get('DESCRIÇÃO DA AÇÃO P/ DEF')),'kind':row['kind'],'base_km':round(route_distance(TEAM_BASE,row['point']),1),'reason':reason,'last_date':row['date'],'weight':PLANNING_WEIGHT.get(priority,1)+(.5 if row['kind'] else 0)})
+ if every: return items
  ranked=lambda values:[{'name':name,'total':total} for name,total in sorted(values.items(),key=lambda item:(-item[1],item[0]))]
  result={'date':date,'counts':counts,'areas':ranked(names['area']),'packages':ranked(names['package']),'base':TEAM_BASE,
   'defects':sorted(({'key':key,'name':max(label,key=label.get),'total':sum(label.values())} for key,label in labels.items()),key=lambda item:(-item['total'],item['key'])),'reasons':ranked(reasons)[:6],'suspects':sorted(suspects,key=lambda item:-item['km'])[:60],
@@ -3227,6 +3228,17 @@ def map_services(c,start,end,team,user=None):
    'siga_status':activity.get('status') or '','siga_start':activity.get('start_time') or '','siga_end':activity.get('end_time') or '','siga_team':activity.get('team_code') or '','siga_activity_count':len(activities),'photos':activity_photos})
  return {'start':start,'end':end,'points':points,'total':len(rows),'missing':len(lost),'no_gps':lost,'siga_synced_at':sync['synced_at'] if sync else None}
 
+def nearby_pending(c,user,team,date,radius):
+ """Ordens prontas e sem data a até radius km (linha reta) dos serviços que a equipe já tem no dia."""
+ if not 0<radius<=10: raise InvalidRequest('Informe uma distância de até 10 km.')
+ items=planning_suggestions(c,user,date,[team],every=True); found=[]
+ stops=[map_km(spot) for spot in dict.fromkeys((point['lat'],point['lng']) for point in map_services(c,date,date,team,user)['points'])]
+ for item in items:
+  x,y=map_km((item['lat'],item['lng'])); km=min((math.hypot(x-a,y-b) for a,b in stops),default=None)
+  if km is not None and km<=radius: found.append({**{key:item[key] for key in ('order','lat','lng','geo','al','priority','description','kind','reason','last_date')},'meters':round(km*1000)})
+ found.sort(key=lambda item:(item['meters'],-PLANNING_WEIGHT.get(item['priority'],1),item['order']))
+ return {'team':team,'date':date,'stops':len(stops),'total':len(found),'items':found[:300]}
+
 def siprog_export_key(start,end):
  return f'siprog_last_export:{start}:{end}'
 
@@ -3786,6 +3798,13 @@ class Handler(BaseHTTPRequestHandler):
     with database() as c:
      c.execute('BEGIN')
      return send(self,200,map_services(c,start,end,q.get('team',[''])[0].strip(),self.user))
+   except ValueError as error: return send(self,400,{'error':str(error)})
+  if path=='/api/map/nearby':
+   try:
+    with database() as c:
+     c.execute('BEGIN')
+     return send(self,200,nearby_pending(c,self.user,q.get('team',[''])[0].strip(),q.get('date',[''])[0],float(q.get('radius',['1'])[0])))
+   except PermissionError as error: return send(self,403,{'error':str(error)})
    except ValueError as error: return send(self,400,{'error':str(error)})
   if path=='/api/intelligence':
    try:
