@@ -1,5 +1,5 @@
 import NetworkLogin from './NetworkLogin';
-import {ArrowRight, LockKeyhole} from 'lucide-react';
+import {ArrowRight, LockKeyhole, Zap, CirclePlus, Menu} from 'lucide-react';
 import SyncCenter from './SyncCenter';
 import {AccountPreferenceContext,useAccountPreference,isStringArray} from './accountPreferences';
 import PendingCenter from './PendingCenter';
@@ -1572,6 +1572,9 @@ setProgramConflict(false);setModalDirty(false);setEditing(p);setOs(p.execution_o
   return ()=>document.removeEventListener('fullscreenchange',onFullscreenChange);
  },[]);
 
+ const [calendarMenu,setCalendarMenu]=useState(false);
+ const [calendarMetric,setCalendarMetric]=useAppearancePreference('planejamento.calendar-metric','services',['services','values'] as const,accountId);
+ const showMoney=canViewCalendarValues&&calendarMetric==='values';
  const [calendarDisplay,setCalendarDisplay]=useAppearancePreference<'summary'|'detail'>('planejamento.calendar-first-order','summary',['summary','detail'],accountId);
  useEffect(()=>{
   const onEscape=(event:KeyboardEvent)=>{if(event.key==='Escape'&&!document.querySelector('dialog[open],.overlay'))setWorkspaceExpanded(false)};
@@ -1712,7 +1715,7 @@ setProgramConflict(false);setModalDirty(false);setEditing(p);setOs(p.execution_o
  }
  const updateWatcher=<UpdateWatcher section={section} busy={busy||modalDirty||routeDirty||orderSaving||returnBulkOpen||!!importData} onBack={()=>{if(currentUser)void refresh()}}/>;
  if(authMode!=='app'||!currentUser)return <>{updateWatcher}<NetworkLogin themeControl={themeControl}><AuthScreen mode={authMode} setMode={setAuthMode} onAuthenticated={handleAuthenticated}/></NetworkLogin></>;
- return <AccountPreferenceContext.Provider value={accountId}>{updateWatcher}<div className="shell" data-screen={section} data-sidebar={sidebar} data-density={density} data-expanded={workspaceExpanded} data-presentation={section==='Apresentação'}>
+ return <AccountPreferenceContext.Provider value={accountId}>{updateWatcher}<div className="shell" data-screen={section} data-calendar-menu={calendarMenu} data-sidebar={sidebar} data-density={density} data-expanded={workspaceExpanded} data-presentation={section==='Apresentação'}>
  <aside className="side" aria-label="Sistema de Planejamento">
   <div className="brand"><img className="brand-icon" src="/planejamento.ico" alt="" width={38} height={38}/><strong>Sistema de<br/>Planejamento</strong></div>
   <button className="sidebar-toggle" type="button" aria-expanded={sidebar==='expanded'} aria-controls="planning-nav"
@@ -1748,7 +1751,15 @@ setProgramConflict(false);setModalDirty(false);setEditing(p);setOs(p.execution_o
    <button type="button" className="side-account" title="Minha conta" aria-current={section==='Configurações'?'page':undefined} onClick={()=>setSection('Configurações')}><UserRound size={18} aria-hidden="true"/><span className="nav-label">Minha conta</span></button>
   </div>
  </aside>
- <main><div className="topbar"><WorkspaceTools destinations={[...dailyItems.map(([name])=>name as string),...navigationGroups.flatMap(group=>group.items.map(([name])=>name as string)),'Meus relatos','Versões','Configurações'].filter(name=>profileSectionAllowed(currentUser,name)).map(name=>({section:name,label:sectionLabel(name)}))} onNavigate={setSection} onOpenOrder={openProgramById} admin={currentUser.role==='admin'} feedbackCount={openReportsCount} chatUnread={chatUnread} expanded={workspaceExpanded} onExpand={()=>void toggleWorkspace()}/><Guide key={currentUser.id} role={currentUser.role==='admin'?'admin':currentUser.profile||'viewer'} canPlan={canPlan} canReturn={canReturn} quiet={section==='Apresentação'||showAdd||bulkOpen||!!returning||!!calendarCell||!!quickEdit} isAllowed={name=>profileSectionAllowed(currentUser,name)} onNavigate={setSection}/><div className="connection-controls">
+ <main>
+ {section==='Calendário'&&!workspaceExpanded&&<nav className="week-shortcuts" aria-label="Atalhos da programação">
+  <button type="button" onClick={()=>setCalendarMenu(open=>!open)} aria-controls="planning-nav" aria-expanded={calendarMenu}><Menu size={17}/> {calendarMenu?'Recolher menu':'Menu'}</button>
+  {!calendarMenu&&<>
+    {profileSectionAllowed(currentUser,'Visão Geral')&&navigationButton(['Visão Geral',LayoutDashboard])}
+    {dailyItems.filter(([name])=>profileSectionAllowed(currentUser,name)).map(navigationButton)}
+  </>}
+ </nav>}
+ <div className="topbar"><WorkspaceTools destinations={[...dailyItems.map(([name])=>name as string),...navigationGroups.flatMap(group=>group.items.map(([name])=>name as string)),'Meus relatos','Versões','Configurações'].filter(name=>profileSectionAllowed(currentUser,name)).map(name=>({section:name,label:sectionLabel(name)}))} onNavigate={setSection} onOpenOrder={openProgramById} admin={currentUser.role==='admin'} feedbackCount={openReportsCount} chatUnread={chatUnread} expanded={workspaceExpanded} onExpand={()=>void toggleWorkspace()}/><Guide key={currentUser.id} role={currentUser.role==='admin'?'admin':currentUser.profile||'viewer'} canPlan={canPlan} canReturn={canReturn} quiet={section==='Apresentação'||showAdd||bulkOpen||!!returning||!!calendarCell||!!quickEdit} isAllowed={name=>profileSectionAllowed(currentUser,name)} onNavigate={setSection}/><div className="connection-controls">
     {!online&&<span className="connection-status" role="status" data-online={false}><i aria-hidden="true"/>Sem conexão com o servidor</span>}
     <button className="connection-refresh" type="button" title="Atualizar dados" aria-label="Atualizar dados" onClick={refresh}><RefreshCw size={16}/></button>
    </div><div className="page-feedback">
@@ -1789,8 +1800,19 @@ setProgramConflict(false);setModalDirty(false);setEditing(p);setOs(p.execution_o
    {!(currentDay>=calendarStart&&currentDay<=calendarEnd)&&<button type="button" className="cal-today" onClick={()=>moveCalendarPeriod(0)}>Ir para hoje</button>}</div>
   <div className="calendar-view-switch calendar-period-switch" aria-label="Período do calendário">{([['week','Semana'],['month','Mês'],['day','Dia']] as const).map(([period,label])=><button key={period} type="button" aria-pressed={calendarPeriod===period} onClick={()=>changeCalendarPeriod(period)}>{label}</button>)}</div>
   <div className="cal-bar-actions"><button type="button" className="calendar-map-button" onClick={()=>openMapForDay(calendarCell?.date||(currentDay>=calendarStart&&currentDay<=calendarEnd?currentDay:calendarStart),calendarCell?.team||(calendarTeamFilter.length===1?calendarTeamFilter[0]:''))}><MapPinned size={15}/> Mapa do dia</button> {canExtra&&<button type="button" className="calendar-new-service" disabled={!operatorName} onClick={openExtraNew}><Plus size={16}/> Demanda extra</button>} {canPlan&&<button type="button" className="primary calendar-new-service" onClick={openNew}><Plus size={16}/> Novo serviço</button>}</div>
- </div><div className="cal-tools"><label className="search"><Search size={16}/><input value={search} onChange={e=>setSearch(e.target.value)} placeholder="Buscar ordem ou equipe" aria-label="Buscar ordem ou equipe"/></label> <SearchableMultiFilter compact label="Equipes" value={calendarTeamFilter} options={calendarTeams} onChange={setCalendarTeamFilter}/><div className="calendar-view-switch cal-density-switch" aria-label="Exibição das ordens">{([['summary','Resumo'],['detail','Detalhado']] as const).map(([mode,label])=><button key={mode} type="button" aria-pressed={calendarDisplay===mode} onClick={()=>setCalendarDisplay(mode)}>{label}</button>)}</div>{(search||calendarTeamFilter.length>0)&&<button type="button" className="svc-clear" onClick={()=>{setSearch('');setCalendarTeamFilter([])}}><X size={15}/> Limpar filtros</button>}<MoreMenu><label className="calendar-capacity-control"><input type="checkbox" checked={showCapacity} onChange={e=>setShowCapacity(e.target.checked)}/> Avisar acima de <input type="number" min="1" max="100" aria-label="Limite diário de serviços por equipe" value={capacityLimit} onChange={e=>{const value=Number(e.target.value);if(Number.isInteger(value)&&value>=1&&value<=100)setCapacityLimit(value)}}/> serviços/dia</label></MoreMenu></div><div className="calendar-workspace" data-detail-open={!!calendarCell}><div ref={calendarScroll} className="cal-scroll" tabIndex={0} role="region" aria-label="Grade de programação por equipe"><div className="cal-grid" data-period={calendarPeriod} data-display={calendarDisplay} style={{'--calendar-days':calendarDates.length} as React.CSSProperties}>
-   <div className="cal-corner"/>{calendarDates.map(d=><div className="cal-day" key={iso(d)} aria-current={iso(d)===currentDay?'date':undefined}>{DAYS[(d.getDay()+6)%7].slice(0,3)}<b>{String(d.getDate()).padStart(2,'0')}</b></div>)}
+ </div><div className="cal-tools"><label className="search"><Search size={16}/><input value={search} onChange={e=>setSearch(e.target.value)} placeholder="Buscar ordem ou equipe" aria-label="Buscar ordem ou equipe"/></label> <SearchableMultiFilter compact label="Equipes" value={calendarTeamFilter} options={calendarTeams} onChange={setCalendarTeamFilter}/><div className="calendar-view-switch cal-density-switch" role="group" aria-label="Conteúdo dos cartões">
+   <button type="button" aria-pressed={!showMoney&&calendarDisplay==='summary'} onClick={()=>{setCalendarMetric('services');setCalendarDisplay('summary')}}>Serviços</button>
+   {canViewCalendarValues&&<button type="button" aria-pressed={showMoney&&calendarDisplay==='summary'} onClick={()=>{setCalendarMetric('values');setCalendarDisplay('summary')}}>Valores</button>}
+   <button type="button" aria-pressed={calendarDisplay==='detail'} onClick={()=>setCalendarDisplay('detail')}>Detalhado</button>
+  </div>{(search||calendarTeamFilter.length>0)&&<button type="button" className="svc-clear" onClick={()=>{setSearch('');setCalendarTeamFilter([])}}><X size={15}/> Limpar filtros</button>}<MoreMenu><label className="calendar-capacity-control"><input type="checkbox" checked={showCapacity} onChange={e=>setShowCapacity(e.target.checked)}/> Avisar acima de <input type="number" min="1" max="100" aria-label="Limite diário de serviços por equipe" value={capacityLimit} onChange={e=>{const value=Number(e.target.value);if(Number.isInteger(value)&&value>=1&&value<=100)setCapacityLimit(value)}}/> serviços/dia</label></MoreMenu></div>
+ <div className="week-key">
+  <span data-color="planned">Programado</span><span data-color="done">Executado</span>
+  <span data-color="alert">Atenção</span><span data-color="off">Indisponível</span>
+  <span><Zap size={14}/> Desligamento</span><span><CirclePlus size={14}/> Extra</span>
+  {canViewCalendarValues&&(showMoney||calendarDisplay==='detail')&&<small>Valores em reais, arredondados · * Soma parcial</small>}
+ </div>
+ <div className="calendar-workspace" data-detail-open={!!calendarCell}><div ref={calendarScroll} className="cal-scroll" tabIndex={0} role="region" aria-label="Grade de programação por equipe"><div className="cal-grid" data-period={calendarPeriod} data-display={calendarDisplay} style={{'--calendar-days':calendarDates.length} as React.CSSProperties}>
+   <div className="cal-corner">Equipe</div>{calendarDates.map(d=><div className="cal-day" key={iso(d)} aria-current={iso(d)===currentDay?'date':undefined}>{DAYS[(d.getDay()+6)%7].slice(0,3)}<b>{String(d.getDate()).padStart(2,'0')}</b></div>)}
    {calendarTeams.filter(t=>!calendarTeamFilter.length||calendarTeamFilter.includes(t)).map(t=><Fragment key={t}><div className="cal-team"><b>{t||'Sem equipe'}</b><small>{teamKind(t)}</small>{canViewCalendarValues&&calendarGoals[t]!==undefined&&<small title={goalWorkdays?`Referência do mês em ${goalWorkdays} dias trabalhados: ${brlPrice.format(calendarGoals[t]*goalWorkdays/100)}`:undefined}>Meta {brlRound.format(calendarGoals[t]/100)}</small>}</div>
     {calendarDates.map(d=>{const day=iso(d),dayPrograms=programsByCell.get(t+'|'+day)??EMPTY_PROGRAMS,items=dayPrograms.filter(p=>visibleIds.has(p.id)).sort((a,b)=>(a.sequence_no||999999)-(b.sequence_no||999999));
      const overdue=day<currentDay&&dayPrograms.some(p=>!p.program_return_history?.length),unavailable=unavailabilities.filter(u=>u.team_code===t&&u.start_date<=day&&u.end_date>=day),extras=extraCalendarDays.get(t)?.get(day)??[];
@@ -1801,11 +1823,11 @@ setProgramConflict(false);setModalDirty(false);setEditing(p);setOs(p.execution_o
      const filled=dayPrograms.length>0||extras.length>0||unavailable.length>0||dayShutdowns.length>0;
      return <div key={day} className="cal-cell" data-today={day===currentDay||undefined} data-drop-target={draggedProgram!==null&&canPlan||undefined}
       onDragOver={event=>{if(draggedProgram!==null&&canPlan&&!busy){event.preventDefault();event.dataTransfer.dropEffect='move'}}} onDrop={event=>{event.preventDefault();if(draggedProgram!==null&&!busy)void dropProgram(draggedProgram,t,day)}}>
-      {filled&&<button type="button" className="cal-card" data-kind={!dayPrograms.length?(unavailable.length?'off':extras.length?'extra':'shutdown'):undefined} data-shutdown={dayShutdowns.length>0||undefined} data-dim={!!search.trim()&&!items.length||undefined}
+      {filled&&<button type="button" className="cal-card" data-state={conflict||overdue||overCapacity?'alert':!dayPrograms.length&&unavailable.length?'off':total.executed>0?'done':'planned'} data-kind={!dayPrograms.length?(unavailable.length?'off':extras.length?'extra':'shutdown'):undefined} data-shutdown={dayShutdowns.length>0||undefined} data-dim={!!search.trim()&&!items.length||undefined}
        aria-pressed={calendarCell?.team===t&&calendarCell?.date===day} onClick={()=>openCalendarCell(t,day)} aria-label={`Detalhes de ${t||'Sem equipe'} em ${br(day)}${dayShutdowns.length?', com desligamento':''}`}>
-       {dayShutdowns.length>0&&<span className="cal-flag" title={dayShutdowns.map(item=>item.teams.join(', ')).join(' | ')}>Desligamento{shutdownTeams>1&&<small>{shutdownTeams} equipes</small>}</span>}
-       {dayPrograms.length>0&&<b className="cal-service-count">{dayPrograms.length} {dayPrograms.length===1?'serviço':'serviços'}{day<=currentDay&&<small title={`${total.executed} de ${dayPrograms.length} executados (${share}%)`}>{total.executed}/{dayPrograms.length} exec.</small>}</b>}
-       {canViewCalendarValues&&dayPrograms.length>0&&<div className="cal-financial">
+       {dayShutdowns.length>0&&<span className="cal-flag" title={dayShutdowns.map(item=>item.teams.join(', ')).join(' | ')}><Zap size={13} aria-hidden="true"/>Desligamento{shutdownTeams>1&&<small>{shutdownTeams} equipes</small>}</span>}
+       {dayPrograms.length>0&&(!showMoney||calendarDisplay==='detail')&&<b className="cal-service-count">{dayPrograms.length} {dayPrograms.length===1?'serviço':'serviços'}{day<=currentDay&&<small title={`${total.executed} de ${dayPrograms.length} executados (${share}%)`}>{total.executed}/{dayPrograms.length} exec.</small>}</b>}
+       {canViewCalendarValues&&(showMoney||calendarDisplay==='detail')&&dayPrograms.length>0&&<div className="cal-financial">
         <span title={total.excluded?`${total.label} · ${total.excluded} sem valor ou por metro, fora da soma`:total.label}><small>Prog.</small><b>{total.excluded===dayPrograms.length?'—':brlRound.format(total.cents/100)}{total.excluded>0&&total.excluded<dayPrograms.length&&'*'}</b></span>
         {day<=currentDay&&<><span title={total.executedLabel}><small>Prod.</small><b>{total.executedPriced?brlRound.format(total.executedCents/100):'—'}{total.executedPriced&&total.executedExcluded>0&&'*'}</b></span>
          {target!==undefined&&<span className="cal-goal" data-tone={goal.tone} title={`Meta diária ${brlPrice.format(target/100)} · ${goal.label}${total.executedExcluded?' · Há ordens sem valor':''}`}><small>Meta</small><b>{total.executedPriced?goalPercent(total.executedCents,target):'—'}{total.executedExcluded>0&&total.executedPriced&&'*'}</b></span>}</>}
@@ -1814,7 +1836,7 @@ setProgramConflict(false);setModalDirty(false);setEditing(p);setOs(p.execution_o
        {conflict&&<span className="cal-note" data-tone="warning">Conflito de disponibilidade</span>}
        {overdue&&<span className="cal-note" data-tone="warning">Falta retorno</span>}
        {overCapacity&&<span className="cal-note" data-tone="warning">Acima de {capacityLimit}</span>}
-       {extras.length>0&&<span className="cal-note" data-tone="extra">{extras.length} {extras.length===1?'extra':'extras'}</span>}
+       {extras.length>0&&<span className="cal-note" data-tone="extra"><CirclePlus size={13} aria-hidden="true"/> {extras.length} {extras.length===1?'extra':'extras'}</span>}
        {unavailable.length>0&&<span className="cal-note" data-tone="off" title={unavailable.map(item=>item.description).join(', ')}>{Array.from(new Set(unavailable.map(item=>item.type))).join(', ')}</span>}
       </button>}
       {calendarDisplay==='detail'&&items.length>0&&<button type="button" className="cal-first" draggable={canPlan&&!busy&&!routeBusy&&!orderSaving&&items[0].status!=='Executado'} onDragStart={event=>{if(!canPlan)return;setDraggedProgram(items[0].id);event.dataTransfer.effectAllowed='move';event.dataTransfer.setData('text/plain',String(items[0].id))}} onDragEnd={()=>setDraggedProgram(null)} onClick={()=>openCalendarCell(t,day)}><b>{items[0].execution_order}</b>{items[0].lookup?.descricao||'Serviço cadastrado'}</button>}
