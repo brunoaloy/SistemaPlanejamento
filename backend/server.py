@@ -2230,6 +2230,11 @@ def planning_pace(c):
 
 def planning_team_accepts(team,kind): return team_accepts_service(team,kind) or (kind,team_letter(team)) in ROUTINE_EXCEPTIONS
 
+def pole_label(source):
+ """GEO do poste como aparece nos mapas: vale o GEO NOVO; sem ele, o GEO ANTIGO."""
+ new,old=(str(source.get(name) or '').strip() for name in ('GEO NOVO','GEO ANTIGO'))
+ return f'{new} (antigo {old})' if new and old and new!=old else new or old
+
 def map_km(point): return point[0]*111.2,point[1]*96.5  # plano em km na latitude da região; basta para comparar vizinhos
 
 def nearby_group(items,size,radius,anchors,avoid,origin=None):
@@ -2318,7 +2323,7 @@ def planning_suggestions(c,user,date,teams,limit=0,radius=5,area='',package='',s
   counts['ready']+=1
   if row['order'] in taken: continue
   priority=clean(source.get('PRIO DEF')).upper().strip('-')
-  items.append({'order':row['order'],'type':kind,'lat':round(row['point'][0],6),'lng':round(row['point'][1],6),'recovered':row['recovered'],'area':place,'al':feeder,'priority':priority,'package':pack,
+  items.append({'order':row['order'],'type':kind,'lat':round(row['point'][0],6),'lng':round(row['point'][1],6),'recovered':row['recovered'],'area':place,'geo':pole_label(source),'al':feeder,'priority':priority,'package':pack,
    'description':clean(source.get('DESCRIÇÃO DA AÇÃO P/ DEF')),'kind':row['kind'],'base_km':round(route_distance(TEAM_BASE,row['point']),1),'reason':reason,'last_date':row['date'],'weight':PLANNING_WEIGHT.get(priority,1)+(.5 if row['kind'] else 0)})
  ranked=lambda values:[{'name':name,'total':total} for name,total in sorted(values.items(),key=lambda item:(-item[1],item[0]))]
  result={'date':date,'counts':counts,'areas':ranked(names['area']),'packages':ranked(names['package']),'base':TEAM_BASE,
@@ -2331,15 +2336,15 @@ def planning_suggestions(c,user,date,teams,limit=0,radius=5,area='',package='',s
  for row in c.execute('SELECT DISTINCT execution_order,team_code FROM program_services WHERE scheduled_date=? AND team_code IN (SELECT value FROM json_each(?)) ORDER BY sequence_no,id',(date,json.dumps(teams))): planned.setdefault(row['team_code'],[]).append(row['execution_order'])
  off={row['team_code']:row['type'] for row in c.execute("SELECT team_code,type FROM unavailabilities WHERE start_date<=? AND end_date>=? AND type<>'Sobreaviso'",(date,date))}
  values=scheduled_values(c,date,date,teams) if show_total else {}
- groups=[]
+ groups=[]; known=latest_service_payloads(c,[order for team in planned.values() for order in team])
  for team in dict.fromkeys(teams):
-  points=[[order,round(places[order][0],6),round(places[order][1],6)] for order in planned.get(team,[]) if places.get(order)]; load=day_planning_load(c,team,date); goal=limit or pace[team]
+  points=[[order,round(places[order][0],6),round(places[order][1],6),pole_label(known.get(order) or {})] for order in planned.get(team,[]) if places.get(order)]; load=day_planning_load(c,team,date); goal=limit or pace[team]
   groups.append({'team':team,'load':load,'limit':goal,'off':off.get(team,''),'planned':points,'items':[],'km':0})
  # Quem já tem serviço no dia escolhe primeiro, perto dele; as equipes P, que aceitam mais tipos, por último.
  for group in sorted(groups,key=lambda group:(not group['planned'],'VOTP'.find(team_letter(group['team'])),group['team'])):
   size=0 if group['off'] else max(0,group['limit']-group['load'])
-  anchors=[start] if start else [(lat,lng) for _,lat,lng in group['planned']]
-  origin=tuple(group['planned'][-1][1:]) if group['planned'] else TEAM_BASE
+  anchors=[start] if start else [(lat,lng) for _,lat,lng,_ in group['planned']]
+  origin=tuple(group['planned'][-1][1:3]) if group['planned'] else TEAM_BASE
   if size: group['items']=road_order(nearby_group([item for item in items if accepts(group['team'],item['type'])],size,radius,anchors,avoid,origin),origin)
   used={item['order'] for item in group['items']}; items=[item for item in items if item['order'] not in used]
   spots=[(item['lat'],item['lng']) for item in group['items']]; group['poles']=len(set(spots)); group['left']=sum((item['lat'],item['lng']) in spots and accepts(group['team'],item['type']) for item in items)
@@ -2993,7 +2998,7 @@ def unscheduled_map(c,user):
   if show_values and service not in cents_of: cents_of[service]=(price_for(prices,service) or {}).get('program_cents')
   points.append([order,index('area',' '.join(str(source.get('CONJUNTO') or '').split()).upper() or 'SEM ÁREA'),index('type',str(source.get('EQUIPE PEP') or '').strip().upper().strip('-') or 'Sem tipo'),kind,
    round(lat,6) if row['point'] else None,round(lng,6) if row['point'] else None,str(source.get('AL') or '').strip(),index('service',service),
-   row['date'],cents_of.get(service),owners.index(order_group(types,waiting,order,sides))])
+   row['date'],cents_of.get(service),owners.index(order_group(types,waiting,order,sides)),pole_label(source)])
  return {'areas':list(names['area']),'types':list(names['type']),'services':list(names['service']),'values':bool(show_values),'planners':planner_names(c),'group':planner_group(user),'points':points}
 
 def supervisor_schedule(c,user):
@@ -3218,7 +3223,7 @@ def map_services(c,start,end,team,user=None):
   activity=activities[0] if activities else {}
   activity_photos=[photo for item in activities for photo in photos.get(item['aid'],[])]
   points.append({'id':row['id'],'order':row['execution_order'],'team':row['team_code'],'date':row['scheduled_date'],'status':row['status'] or '',
-   'description':source.get('DESCRIÇÃO DA AÇÃO P/ DEF') or '','al':source.get('AL') or '','lat':lat,'lng':lng,
+   'description':source.get('DESCRIÇÃO DA AÇÃO P/ DEF') or '','al':source.get('AL') or '','geo':pole_label(source),'lat':lat,'lng':lng,
    'siga_status':activity.get('status') or '','siga_start':activity.get('start_time') or '','siga_end':activity.get('end_time') or '','siga_team':activity.get('team_code') or '','siga_activity_count':len(activities),'photos':activity_photos})
  return {'start':start,'end':end,'points':points,'total':len(rows),'missing':missing,'siga_synced_at':sync['synced_at'] if sync else None}
 

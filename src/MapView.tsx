@@ -1,12 +1,12 @@
 import {useEffect,useRef,useState} from 'react';
 import L from 'leaflet';
-import {gps,orderTags} from './orderTags';
+import {geoText,gps,orderTags} from './orderTags';
 import 'leaflet/dist/leaflet.css';
 import {MapPinned,RefreshCw,Map as MapIcon,Activity,Route,Save} from 'lucide-react';
 import {br} from './calendarDates';
 import './intelligence.css';
 
-type Point={id:number;order:string;team:string;date:string;status:string;description:string;al:string;lat:number;lng:number;siga_status:string;siga_start:string;siga_end:string;siga_team:string;siga_activity_count?:number;photos:{id:string;form:string}[]};
+type Point={id:number;order:string;team:string;date:string;status:string;description:string;al:string;geo:string;lat:number;lng:number;siga_status:string;siga_start:string;siga_end:string;siga_team:string;siga_activity_count?:number;photos:{id:string;form:string}[]};
 type MapData={points:Point[];total:number;missing:number;siga_synced_at:string|null};
 const sigaGroup=(status:string)=>!status?'sem':status==='concluído'?'concluido':['iniciado','deslocamento'].includes(status)?'andamento':status==='pendente'?'pendente':'problema';
 const sigaRing=(status:string)=>status==='concluído'?'#16a34a':['iniciado','deslocamento'].includes(status)?'#f59e0b':['cancelado','não concluído','nao concluido','suspenso'].includes(status)?'#dc2626':'#ffffff';
@@ -130,7 +130,7 @@ export default function MapView({teams,initialDate,initialTeam,canPlan=false}:{t
   const spots=new Map<string,Point[]>();
   for(const point of visible){const key=point.lat+','+point.lng;spots.set(key,[...(spots.get(key)||[]),point])}
   const details=(point:Point)=>{
-   const html=`<b>${escape(point.order)}</b><br>Equipe: <b>${escape(point.team)}</b><br>Programado para: <b>${br(point.date)}</b>`+
+   const html=`<b>${escape(point.order)}</b> · ${escape(geoText(point.geo))}<br>Equipe: <b>${escape(point.team)}</b><br>Programado para: <b>${br(point.date)}</b>`+
     (point.siga_status?`<br>SIGA: <b>${escape(point.siga_status)}</b>${point.siga_start?' · '+escape(point.siga_start)+(point.siga_end?'–'+escape(point.siga_end):''):''}`:'<br>SIGA: sem atividade sincronizada')+(point.status?`<br>Retorno no sistema: ${escape(point.status)}`:'')+(point.description?`<br><small>${escape(point.description)}${point.al?' · '+escape(point.al):''}</small>`:'');
    const activityNote=(point.siga_activity_count||0)>1?'<br><small>'+point.siga_activity_count+' atividades SIGA · status mais recente</small>':'';
    const photoCount=point.photos?.length?`<br>📷 ${point.photos.length} foto(s) do SIGA — clique para ver`:'';
@@ -145,8 +145,7 @@ export default function MapView({teams,initialDate,initialTeam,canPlan=false}:{t
     .bindPopup(()=>[point,...together.filter(other=>other!==point)].map(other=>details(other).popup).join('<hr>')+place,{maxWidth:360,maxHeight:380}).addTo(layer.current);
    if(search.trim()&&visible.length===1)window.setTimeout(()=>marker.openPopup(),300);
   }}
-  const sequence=(point:Point)=>mode==='route'&&route&&route.ids.includes(point.id)?`${route.ids.indexOf(point.id)+1}. `:'';
-  tags.current?.set(mode==='heat'?[]:visible.map(point=>({lat:point.lat,lng:point.lng,color:colors[point.team]||'#475569',lines:[sequence(point)+point.order]})));
+  tags.current?.set(mode==='heat'?[]:visible.map(point=>({lat:point.lat,lng:point.lng,color:colors[point.team]||'#475569',lines:[geoText(point.geo)]})));
   if(fitNext.current&&visible.length){fitNext.current=false;map.current.fitBounds(L.latLngBounds(visible.map(point=>[point.lat,point.lng] as [number,number])),{padding:[30,30],maxZoom:search.trim()?18:14});}
  },[data,sigaFilter,onlyPhotos,search,mode,route,mapZoom]);
  const shownTeams=[...new Set(data?.points.map(point=>point.team)||[])].sort();

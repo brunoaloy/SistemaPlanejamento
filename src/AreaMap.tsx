@@ -1,12 +1,12 @@
 import {useEffect,useMemo,useRef,useState} from 'react';
 import L from 'leaflet';
-import {gps,orderTags,type OrderSpot} from './orderTags';
+import {geoText,gps,orderTags,type OrderSpot} from './orderTags';
 import 'leaflet/dist/leaflet.css';
 import {ArrowLeft,ClipboardList,RefreshCw,X} from 'lucide-react';
 import {br} from './calendarDates';
 
 // [ordem, área, tipo de equipe, situação, lat, lng, AL, serviço, última data, centavos, programador (0 linha viva e poda, 1 linha morta e TAT, 2 os dois)]
-type Point=[string,number,number,number,number|null,number|null,string,number,string,number|null,number];
+type Point=[string,number,number,number,number|null,number|null,string,number,string,number|null,number,string];
 type Data={areas:string[];types:string[];services:string[];values:boolean;planners:{VP:string;OT:string};group:string;points:Point[]};
 const kinds=[{name:'Não programadas',one:'Não programada',color:'#2f6fa8'},{name:'Reprogramar',one:'Reprogramar',color:'#d68a10'},{name:'Não executadas',one:'Não executada',color:'#b23a48'}];
 const LIMIT=100;
@@ -83,10 +83,10 @@ export default function AreaMap({canPlan,onSchedule}:{canPlan:boolean;onSchedule
   const labels:OrderSpot[]=[];
   for(const point of current.points){
    if(point[4]===null)continue;
-   labels.push({lat:point[4],lng:point[5]!,color:kinds[point[3]].color,lines:[point[0]]});
+   labels.push({lat:point[4],lng:point[5]!,color:kinds[point[3]].color,lines:[geoText(point[11])]});
    const on=picked.has(point[0]);
    L.circleMarker([point[4],point[5]!],{radius:on?9:6,weight:on?3:1.5,color:on?'#0f2f4d':'#fff',fillColor:kinds[point[3]].color,fillOpacity:.9})
-    .bindTooltip(`<b>${escape(point[0])}</b> · ${kinds[point[3]].one}<br>${escape(data.services[point[7]]||'Sem descrição')}<br>${escape(data.types[point[2]])}${point[6]?' · AL '+escape(point[6]):''}${point[8]?'<br>Última data: '+br(point[8]):''}<br>GPS ${gps(point[4],point[5]!)}`)
+    .bindTooltip(`<b>${escape(geoText(point[11]))}</b><br>${escape(point[0])} · ${kinds[point[3]].one}<br>${escape(data.services[point[7]]||'Sem descrição')}<br>${escape(data.types[point[2]])}${point[6]?' · AL '+escape(point[6]):''}${point[8]?'<br>Última data: '+br(point[8]):''}<br>GPS ${gps(point[4],point[5]!)}`)
     .on('click',()=>{if(canPlan)toggle(point[0])}).addTo(target);
   }
   tags.current?.set(labels);

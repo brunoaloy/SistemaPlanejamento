@@ -385,6 +385,9 @@ class GoogleImportTest(unittest.TestCase):
         self.assertEqual(set(orders(reply)),{"701","702","703","704","705","707","712"})
         group=reply[1]["groups"][0]
         self.assertTrue(next(item for item in group["items"] if item["order"]=="707")["recovered"])
+        self.assertEqual({item["order"]:item["geo"] for item in group["items"] if item["order"] in ("701","702")},{"701":"333333","702":"702000"})
+        label=self.app.pole_label
+        self.assertEqual([label({"GEO NOVO":" 55 ","GEO ANTIGO":"44"}),label({"GEO NOVO":"55","GEO ANTIGO":""}),label({"GEO ANTIGO":"DEL_44"}),label({})],["55 (antigo 44)","55","DEL_44",""])
         self.assertLess(group["km"],.6); self.assertNotIn("cents",group["items"][0])
         self.assertEqual({key:reply[1]["counts"][key] for key in ("no_gps","blocked","no_team","ready")},{"no_gps":1,"blocked":1,"no_team":1,"ready":8})
         self.assertIn("711",orders(ask("limit=20&blocked=1")))
@@ -430,6 +433,7 @@ class GoogleImportTest(unittest.TestCase):
             self.assertEqual([row[0] for row in db.execute("SELECT id FROM program_services WHERE execution_order='703'")],[queued])
         after=ask("limit=10")[1]["groups"][0]
         self.assertEqual((after["load"],len(after["planned"]),after["items"]),(7,7,[]))
+        self.assertIn("333333",{row[3] for row in after["planned"]})
 
     def test_service_type_matches_team_type(self):
         accepts=self.app.team_accepts_service

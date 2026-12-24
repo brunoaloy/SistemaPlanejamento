@@ -1,13 +1,13 @@
 import {useEffect,useMemo,useRef,useState} from 'react';
 import L from 'leaflet';
-import {gps,orderTags,type OrderSpot} from './orderTags';
+import {geoText,gps,orderTags,type OrderSpot} from './orderTags';
 import 'leaflet/dist/leaflet.css';
 import {CloudRain,Crosshair,ExternalLink,RefreshCw,Sparkles,X} from 'lucide-react';
 import {br,iso,todayISO} from './calendarDates';
 import './intelligence.css';
 
-type Item={order:string;type:string;lat:number;lng:number;recovered:boolean;area:string;al:string;priority:string;package:string;description:string;kind:number;base_km:number;base_min?:number;road?:boolean;reason:string;last_date:string;cents?:number|null};
-type Group={team:string;load:number;limit:number;off:string;planned:[string,number,number][];items:Item[];km:number;poles:number;left:number;planned_cents?:number;suggested_cents?:number;goal_cents?:number|null};
+type Item={order:string;type:string;lat:number;lng:number;recovered:boolean;area:string;geo:string;al:string;priority:string;package:string;description:string;kind:number;base_km:number;base_min?:number;road?:boolean;reason:string;last_date:string;cents?:number|null};
+type Group={team:string;load:number;limit:number;off:string;planned:[string,number,number,string][];items:Item[];km:number;poles:number;left:number;planned_cents?:number;suggested_cents?:number;goal_cents?:number|null};
 type Named={name:string;total:number};
 type Result={date:string;counts:Record<'total'|'ready'|'no_gps'|'suspect'|'blocked'|'handoff'|'no_team',number>;areas:Named[];packages:Named[];base:Point;defects:(Named&{key:string})[];reasons:Named[];suspects:{order:string;al:string;km:number}[];pace:Record<string,number>;weather:{kind:string;when:string[]}|null;groups:Group[]};
 type Submit=(url:string,method:string,payload:Record<string,unknown>)=>Promise<{created:number}|null>;
@@ -108,7 +108,7 @@ export default function SmartPlanning({teams,submit,onAdjust,onChanged}:{teams:s
    if(!saved)return;
    setDone(previous=>[...previous,group.team]);
    setNotice(`${orders(saved.created)} ${saved.created===1?'programada':'programadas'} para ${group.team} em ${br(result.date)}.`);
-   setResult(previous=>previous&&{...previous,groups:previous.groups.map(item=>item.team===group.team?{...item,load:item.load+items.length,planned:[...item.planned,...items.map(row=>[row.order,row.lat,row.lng] as [string,number,number])],planned_cents:item.planned_cents===undefined?undefined:item.planned_cents+selectedCents(item),items:[],km:0,poles:0,left:0}:item)});
+   setResult(previous=>previous&&{...previous,groups:previous.groups.map(item=>item.team===group.team?{...item,load:item.load+items.length,planned:[...item.planned,...items.map(row=>[row.order,row.lat,row.lng,row.geo] as [string,number,number,string])],planned_cents:item.planned_cents===undefined?undefined:item.planned_cents+selectedCents(item),items:[],km:0,poles:0,left:0}:item)});
    onChanged();
   }catch(failure){setError(message(failure))}finally{setBusy('')}
  }
@@ -132,8 +132,8 @@ export default function SmartPlanning({teams,submit,onAdjust,onChanged}:{teams:s
   if(start)L.marker(start,{icon:L.divIcon({className:'plan-start',html:'<span></span>',iconSize:[22,22],iconAnchor:[11,11]}),title:'Ponto de partida'}).addTo(target);
   for(const group of result?.groups||[]){
    if(open&&open!==group.team)continue;
-   for(const [order,lat,lng] of group.planned)L.circleMarker([lat,lng],{radius:6,weight:2,color:color(group.team),fillColor:'#fff',fillOpacity:1}).bindTooltip(`<b>${escape(order)}</b><br>Já programada para ${escape(short(group.team))}<br>GPS ${gps(lat,lng)}`).addTo(target);
-   labels.push(...group.planned.map(([order,lat,lng])=>({lat,lng,color:color(group.team),lines:[order+' (já programada)']})));
+   for(const [order,lat,lng,geo] of group.planned)L.circleMarker([lat,lng],{radius:6,weight:2,color:color(group.team),fillColor:'#fff',fillOpacity:1}).bindTooltip(`<b>${escape(geoText(geo))}</b><br>${escape(order)} · já programada para ${escape(short(group.team))}<br>GPS ${gps(lat,lng)}`).addTo(target);
+   labels.push(...group.planned.map(([,lat,lng,geo])=>({lat,lng,color:color(group.team),lines:[geoText(geo)]})));
    const items=chosen(group),spots=new Map<string,number[]>();
    items.forEach((item,index)=>{const key=item.lat+','+item.lng;spots.set(key,[...(spots.get(key)||[]),index])});
    if(base&&spots.size){
@@ -143,10 +143,10 @@ export default function SmartPlanning({teams,submit,onAdjust,onChanged}:{teams:s
     else L.polyline(points,{color:color(group.team),weight:3,opacity:.55,dashArray:'6 6'}).addTo(target);
    }
    for(const list of spots.values()){
-    const item=items[list[0]];
-    labels.push({lat:item.lat,lng:item.lng,color:color(group.team),lines:list.map(index=>`${index+1}. ${items[index].order}`)});
+    const item=items[list[0]],geos=[...new Set(list.map(index=>geoText(items[index].geo)))];
+    labels.push({lat:item.lat,lng:item.lng,color:color(group.team),lines:geos});
     L.circleMarker([item.lat,item.lng],{radius:7,weight:2,color:'#fff',fillColor:color(group.team),fillOpacity:1})
-     .bindTooltip(`<b>${escape(short(group.team))}</b> · AL ${escape(item.al||'—')} · ${number.format(item.base_km)} km da base${item.road?'':' em linha reta'}<br>${list.slice(0,6).map(index=>`${index+1}. ${escape(items[index].order)} · ${escape(items[index].description||'Sem descrição')}`).join('<br>')}${list.length>6?`<br>e mais ${list.length-6}`:''}<br>GPS ${gps(item.lat,item.lng)}`).on('click',()=>setOpen(group.team)).addTo(target);
+     .bindTooltip(`<b>${escape(geos.join(' · '))}</b><br>${escape(short(group.team))} · AL ${escape(item.al||'—')} · ${number.format(item.base_km)} km da base${item.road?'':' em linha reta'}<br>${list.slice(0,6).map(index=>`${index+1}. ${escape(items[index].order)} · ${escape(items[index].description||'Sem descrição')}`).join('<br>')}${list.length>6?`<br>e mais ${list.length-6}`:''}<br>GPS ${gps(item.lat,item.lng)}`).on('click',()=>setOpen(group.team)).addTo(target);
    }
   }
   tags.current?.set(labels);
@@ -194,7 +194,7 @@ export default function SmartPlanning({teams,submit,onAdjust,onChanged}:{teams:s
      {shown&&!!road?.far&&<p className="plan-left">Há poste a mais de 500 m de qualquer rua do mapa. Confira o acesso e o GPS.</p>}
      {group.left>0&&<p className="plan-left">{group.left===1?'Sobra':'Sobram'} {orders(group.left)} nos mesmos postes. Aumente “Ordens por equipe” para fazer tudo de uma vez.</p>}
      {shown&&group.items.length>0&&<ol>{group.items.map(item=><li key={item.order}><label><input type="checkbox" checked={!off.has(item.order)} disabled={!!busy} onChange={()=>setOff(previous=>{const next=new Set(previous);if(!next.delete(item.order))next.add(item.order);return next})}/><span><b>{item.order}</b><em>{item.type}</em>{item.priority&&<em>{item.priority}</em>}{item.cents?<em>{money(item.cents)}</em>:null}
-      <small>{item.description||'Sem descrição'}{item.al&&` · AL ${item.al}`} · {number.format(item.base_km)} km da base{item.road?` (${drive(item.base_min||0)})`:' em linha reta'}</small>{item.kind>0&&<small className="plan-back">Voltou em {br(item.last_date)}{item.reason&&`: ${item.reason}`}</small>}{item.recovered&&<small>Posição de outra ordem do mesmo poste</small>}</span></label></li>)}</ol>}
+      <small>{item.description||'Sem descrição'} · {geoText(item.geo)}{item.al&&` · AL ${item.al}`} · {number.format(item.base_km)} km da base{item.road?` (${drive(item.base_min||0)})`:' em linha reta'}</small>{item.kind>0&&<small className="plan-back">Voltou em {br(item.last_date)}{item.reason&&`: ${item.reason}`}</small>}{item.recovered&&<small>Posição de outra ordem do mesmo poste</small>}</span></label></li>)}</ol>}
      {group.items.length>0&&<div className="plan-group-actions"><button type="button" className="primary" disabled={!!busy||!items.length} onClick={()=>void program(group)}>{busy===group.team?'Aguarde…':`Programar ${items.length}`}</button><button type="button" disabled={!!busy||!items.length} onClick={()=>onAdjust(items.map(item=>item.order),group.team,result.date)}>Ajustar antes</button>{!start&&!group.planned.length&&<button type="button" disabled={!!busy} onClick={()=>void another(group)}><RefreshCw size={14}/> Outra região</button>}</div>}
     </article>})}
     {counts&&<details className="plan-out"><summary>O que ficou fora da sugestão</summary><ul>
