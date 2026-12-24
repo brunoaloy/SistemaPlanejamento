@@ -1,5 +1,6 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
+import SheetNotice from './SheetNotice';
 import { ChevronLeft, ChevronRight, RefreshCw, Search, X } from 'lucide-react';
 import { DAYS, br, iso, isoWeekInfo, monday, todayISO } from './calendarDates';
 
@@ -7,7 +8,7 @@ type Emergency = {
   line:number; team:string; date:string; occurrence:string; note:string; city:string; circuit:string;
   status:string; description:string; started:string; expected_end:string; finished:string; notes:string;
 };
-type WeekData = { items:Emergency[]; source_title:string; source_url:string; last_date:string };
+type WeekData = { items:Emergency[]; source_title:string; source_url:string; last_date:string; saved_at?:string };
 type Cell = { team:string; date:string; items:Emergency[] };
 
 const searchKey=(value:string)=>value.normalize('NFD').replace(/\p{Diacritic}/gu,'').toLocaleLowerCase('pt-BR');
@@ -127,6 +128,7 @@ export default function EmergencyCalendar(){
       <button type="button" onClick={()=>setReload(value=>value+1)}><RefreshCw size={15}/> Atualizar</button>
     </div>
     {error&&<p className="notice" role="alert">{error}</p>}
+    <SheetNotice savedAt={data?.saved_at}/>
     {!data&&!error&&<p role="status">Consultando a planilha de acionamentos…</p>}
     {data&&teams.length===0&&<div className="panel empty">
       <b>{data.items.length?'Nenhum acionamento encontrado com esses filtros.':'Nenhum acionamento nesta semana.'}</b>

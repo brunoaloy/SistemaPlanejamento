@@ -469,6 +469,7 @@ class GoogleImportTest(unittest.TestCase):
         self.assertEqual((poles,repeated,ignored),([("111111",-29.9,-50.1,"PIN-7")],1,{}))
         with closing(self.app.connect()) as db,db: db.executemany("INSERT INTO network_feeders VALUES(?,?,?)",feeders)
         listed=self.call("/map/network","usuario")[1]["feeders"]
+        self.assertIn(tuple(listed[1]["label"]),[a,b,c]); self.assertNotIn("label",listed[0])
         self.assertEqual([row["name"] for row in listed],["PIN-","PIN-7"]); self.assertEqual((listed[1]["km"],listed[1]["equipment"]),({"tri":.2,"mono":.1},{"trafo":1}))
         network=self.call("/map/network?feeder=PIN-7","usuario")[1]["network"]["PIN-7"]
         line=network["lines"]["tri"]; self.assertEqual((len(line),line[0][0],sorted(map(tuple,line[0][1]))),(1,"4#A",sorted([a,b,c])))
@@ -707,6 +708,36 @@ class GoogleImportTest(unittest.TestCase):
         # planilha fora do ar: avisa e não fecha pelo catálogo
         with patch.object(self.app, "measurement_values", side_effect=ValueError("fora")):
             self.assertEqual((self.call(query, "admin-a")[0], close("admin-a", one)[0]), (502, 502))
+
+    def test_sheet_copy_keeps_screens_open_without_google(self):
+        header = ["OPEX/CAPEX", "Data de Execução", "Nº Ordem/PEP", "Vínculo", "Ocorrência - SI", "Equipe", "Serviços executados", "Mês", "Prog/Emer", "Valor PREVISTO", "Coletado", "Valor Fechado"]
+        today = date.today().isoformat(); query = f"/finance/closing?start={today}&end={today}"
+        reads = {1: [[header]], 2: [[["EQUPE"]], [["EQUIPE", "DATA", "VALOR"]]], 3: [[["TIPO", "SERVIÇOS", "VALORES", "UNIDADE"]]] * 3}
+        down = patch.object(self.app, "read_measurement", side_effect=ValueError("fora"))
+        close = {"items": [{"kind": "program", "id": 1, "cents": 100, "manual": True}]}
+        with down: self.assertEqual(self.call(query, "admin-a")[0], 502)  # nunca houve leitura boa
+        with patch.object(self.app, "read_measurement", side_effect=lambda ranges: reads[len(ranges)]):
+            self.assertEqual(self.call(query, "admin-a")[1]["saved_at"], "")
+            self.assertEqual(self.call("/measurement/budget", "admin-a")[1]["saved_at"], "")
+        self.app._measurement_cache.clear()
+        with down:
+            status, data = self.call(query, "admin-a")
+            self.assertEqual((status, data["saved_at"][:10], data["read_at"]), (200, today, data["saved_at"]))
+            self.assertTrue(self.call("/measurement/production", "admin-a")[1]["saved_at"])
+            self.assertTrue(self.call("/measurement/budget", "admin-a")[1]["saved_at"])
+            status, data = self.call("/finance/close", "admin-a", close)
+            self.assertEqual((status, "planilha voltar" in data["error"]), (503, True))
+        self.app._measurement_cache.clear()
+        with patch.object(self.app, "read_measurement", side_effect=lambda ranges: reads[len(ranges)]):
+            self.assertEqual(self.call(query, "admin-a")[1]["saved_at"], "")
+            self.assertEqual(self.call("/finance/close", "admin-a", close)[0], 409)
+        rows = [{"date": today, "team": "X"}]; week = f"/emergency-calendar?start={{0}}&end={{1}}".format(*(str(date.today() - timedelta(days=date.today().weekday() - shift)) for shift in (0, 6)))
+        with patch.object(self.app, "read_google_sheet_values", return_value=("Aba", [], "")), patch.object(self.app, "emergency_calendar_rows", return_value=rows):
+            self.assertEqual(self.call(week, "admin-a")[1]["saved_at"], "")
+        self.app._emergency_calendar_cache = None
+        with patch.object(self.app, "read_google_sheet_values", side_effect=ValueError("fora")):
+            status, data = self.call(week, "admin-a")
+        self.assertEqual((status, data["items"], bool(data["saved_at"])), (200, rows, True))
 
     def test_production_reads_current_month_and_flags_wrong_dates(self):
         today = date.today(); first = today.replace(day=1); serial = (today - date(1899, 12, 30)).days
@@ -1036,6 +1067,29 @@ class GoogleImportTest(unittest.TestCase):
             tool.verify_export(copy)
             with self.assertRaises(RuntimeError):
                 tool.export_backup(copy, folder / "inexistente")
+
+    def test_restore_brings_back_database_and_photos(self):
+        import sys
+        tools = {}
+        for name in ("backup_sqlite", "restaurar_backup"):
+            spec = importlib.util.spec_from_file_location(name + "_test", Path(__file__).resolve().parents[2] / "ferramentas" / (name + ".py"))
+            tools[name] = importlib.util.module_from_spec(spec); spec.loader.exec_module(tools[name])
+        photos = Path(self.app.DB).parent / "fotos_siga"; photos.mkdir(exist_ok=True); (photos / "77.jpg").write_bytes(b"foto")
+        with closing(self.app.connect()) as db, db: db.execute("INSERT INTO siga_photos(file_id,aid,size,created_at) VALUES('77','1',4,'x')")
+        backup = tools["backup_sqlite"].create_backup(self.app.DB)
+        def run(data, *extra):
+            with patch.object(sys, "argv", ["restaurar", str(backup), "--dados", str(data), "--porta", "1", *extra]): tools["restaurar_backup"].main()
+        with TemporaryDirectory() as name:
+            data = Path(name); (data / "planejamento.db").write_bytes(b"estragado"); (data / "planejamento.db-wal").write_bytes(b"velho")
+            run(data); self.assertEqual((data / "planejamento.db").read_bytes(), b"estragado")  # só conferir não muda nada
+            run(data, "--aplicar")
+            self.assertEqual((data / "fotos_siga" / "77.jpg").read_bytes(), b"foto"); self.assertFalse((data / "planejamento.db-wal").exists())
+            with closing(__import__("sqlite3").connect(data / "planejamento.db")) as db: self.assertEqual(db.execute("SELECT COUNT(*) FROM siga_photos").fetchone()[0], 1)
+            self.assertEqual((next(data.glob("antes_da_restauracao_*")) / "planejamento.db").read_bytes(), b"estragado")
+            # foto faltando: recusa e não toca nos dados
+            backup.with_suffix(".fotos.zip").unlink()
+            with self.assertRaises(RuntimeError): run(data, "--aplicar")
+            self.assertEqual(len(list(data.glob("antes_da_restauracao_*"))), 1)
 
     def test_missing_order_check_uses_index(self):
         with closing(self.app.connect()) as c:

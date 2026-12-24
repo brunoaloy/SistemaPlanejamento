@@ -1,5 +1,6 @@
 
 import { useEffect, useMemo, useState } from 'react';
+import SheetNotice from './SheetNotice';
 import { Download, Plus, Search, Trash2 } from 'lucide-react';
 
 const types=['OPEX','CAPEX','OBRAS'] as const;
@@ -43,6 +44,7 @@ export function budgetTotals(lines:BudgetLine[], teams:string[], override:string
 export default function ServiceBudget({teamCodes,allowExport=true}:{teamCodes:string[];allowExport?:boolean}){
   const [catalog,setCatalog]=useState<CatalogItem[]|null>(null);
   const [error,setError]=useState('');
+  const [savedAt,setSavedAt]=useState('');
   const [exportError,setExportError]=useState('');
   const [retry,setRetry]=useState(0);
   const [type,setType]=useState<BudgetType>('OPEX');
@@ -64,7 +66,7 @@ export default function ServiceBudget({teamCodes,allowExport=true}:{teamCodes:st
         const response=await fetch('/api/measurement/budget',{signal:request.signal});
         const data=await response.json();
         if(!response.ok)throw Error(data.error||'Falha ao carregar os catálogos de orçamento.');
-        if(!request.signal.aborted)setCatalog(data.items);
+        if(!request.signal.aborted){setCatalog(data.items);setSavedAt(data.saved_at||'')}
       }catch(error){
         if(!request.signal.aborted)setError(error instanceof Error?error.message:'Falha ao consultar o orçamento.');
       }
@@ -133,6 +135,7 @@ export default function ServiceBudget({teamCodes,allowExport=true}:{teamCodes:st
       <legend>Equipes do orçamento</legend>
       <div>{teamCodes.map(team=><label key={team}><input type="checkbox" checked={teams.includes(team)} onChange={e=>toggleTeam(team,e.target.checked)}/>{team}</label>)}</div>
     </fieldset>
+    <SheetNotice savedAt={savedAt}/>
     {error&&<div className="notice" role="alert">{error}<button type="button" onClick={()=>setRetry(v=>v+1)}>Tentar novamente</button></div>}
     {!catalog&&!error&&<p role="status">Carregando os catálogos da planilha…</p>}
     <div className="measurement-toolbar measurement-service-picker">

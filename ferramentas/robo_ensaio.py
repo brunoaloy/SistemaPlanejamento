@@ -20,6 +20,7 @@ import sys
 import threading
 import time
 import types
+import zlib
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from pathlib import Path
@@ -106,7 +107,7 @@ class Person:
         elapsed = time.monotonic() - started
         route = re.sub(r"/\d+", "/n", path)
         self.robot.measure(route, elapsed)
-        if response.status >= 500:
+        if response.status >= 500 and response.status != 503:  # 503: recusa proposital, o Google está fora
             self.robot.findings.add("problema", f"500 {method} {route}", f"Erro interno ao usar {route}", self.robot.log.last, self.label)
         try:
             return response.status, json.loads(raw)
@@ -147,6 +148,7 @@ class Robot:
         self.times, self.lock = {}, threading.Lock()
         self.ledger = {}  # id da programação -> o que deveria estar gravado
         self.used = set()
+        self.suggested = 0
         self.actions = 0
         self._copy_system(source or ROOT / "dados" / "planejamento.db")
 
@@ -170,6 +172,7 @@ class Robot:
         self.app.LOGGER.propagate = False
         self.clock.set(FIRST_DAY)
         self.app.init_db()
+        self._simulate_sheet()
         password = secrets.token_urlsafe(18)
         with closing(self.app.connect()) as db, db:
             db.execute("DELETE FROM app_sessions")
@@ -180,6 +183,28 @@ class Robot:
         self.server = self.app.ThreadingHTTPServer(("127.0.0.1", 0), self.app.Handler)
         self.port = self.server.server_address[1]
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def _simulate_sheet(self):
+        """Planilha de medição da cópia: a última leitura guardada no banco, mais o previsto que o Financeiro lança na semana."""
+        header = ["OPEX/CAPEX", "Data de Execução", "Nº Ordem/PEP", "Vínculo", "Ocorrência - SI", "Equipe", "Serviços executados", "Mês", "Prog/Emer", "Valor PREVISTO", "Coletado", "Valor Fechado"]
+        base = {"previsto": [[header]], "production": [[["EQUIPE"]], [["EQUIPE", "DATA", "VALOR"]]], "budget": [[["TIPO", "SERVIÇOS", "VALORES", "UNIDADE"]]] * 3}
+        self.sheet_lines = []
+        self.sheet_online = True
+
+        def read(ranges):
+            if not self.sheet_online:
+                raise ValueError("Google fora do ar (ensaio).")
+            section = "previsto" if len(ranges) == 1 else "production" if len(ranges) == 2 else "budget"
+            values = list(base[section])
+            if section == "previsto":
+                values[0] = [*values[0], *self.sheet_lines]
+            return values
+
+        with closing(self.app.connect()) as db:
+            for name, data in db.execute("SELECT name,data FROM sheet_copies").fetchall():
+                if name in base:
+                    base[name] = json.loads(zlib.decompress(data))
+        self.app.read_measurement = read
 
     def close(self):
         self.server.shutdown()
@@ -279,11 +304,13 @@ class Robot:
             return
         suggestion = person.get("/api/planning/suggestions", date=day, team=mine, limit=6)
         for group in suggestion.get("groups", []):
-            items = [{**item, "execution_order": item["order"]} for item in group["items"][:2] if item["order"] not in self.used]
+            with self.lock:  # outro programador pode estar aceitando a mesma ordem
+                items = [item["order"] for item in group["items"] if item["order"] not in self.used][:2]
+                self.used.update(items)
             if items:
-                if person.must("aceitar a sugestão da fila", "POST", "/api/program-services/schedule-pending", {"items": [{"id": item["id"], "revision": item["revision"]} for item in items], "team_code": group["team"], "scheduled_date": day, "capacity_limit": 6}):
-                    self.used.update(item["execution_order"] for item in items)
-                    self.remember(items, group["team"], day)
+                saved = person.must("aceitar a sugestão do planejamento", "POST", "/api/program-services/bulk", {"items": [{"execution_order": order} for order in items], "team_code": group["team"], "scheduled_date": day})
+                self.remember((saved or {}).get("services"), group["team"], day)
+                self.suggested += len(items) if saved else 0
         self.adjust(person, day)
 
     def adjust(self, person, day):
@@ -341,6 +368,7 @@ class Robot:
     def finance_week(self, person):
         week = {"start": FIRST_DAY.isoformat(), "end": (FIRST_DAY + real.timedelta(days=4)).isoformat()}
         person.get("/api/finance/closing", start="2026-12-01", end="2026-12-31")
+        self.release_planned(week)
         listed = person.get("/api/finance/closing", **week).get("open", [])
         expected = {key for key, value in self.ledger.items() if value["status"] == "Executado" and week["start"] <= value["date"] <= week["end"]}
         shown = {row["id"] for row in listed if row["kind"] == "program"}
@@ -349,13 +377,16 @@ class Robot:
         ready = [row for row in listed if not row["reasons"]]
         review = [row for row in listed if row["reasons"]]
         self.finance_note = f"{len(ready)} ordens prontas e {len(review)} para conferir"
-        items = [{"kind": row["kind"], "id": row["id"], "cents": row["unit_cents"]} for row in ready]
+        items = [{"kind": row["kind"], "id": row["id"], "cents": row["cents"]} for row in ready]
         # Em Conferir, a pessoa informa o valor na mão.
         items += [{"kind": row["kind"], "id": row["id"], "cents": 10000 + sum(service["cents"] for service in row["added"]), "manual": True, "note": "Ensaio"} for row in review]
+        if not ready:
+            self.findings.add("problema", "nenhuma pronta", "Nenhuma ordem executada ficou pronta para fechar, mesmo com o previsto na planilha", "", person.label)
+        self.google_down(person, week, items)
         if not items or not person.must("fechar as ordens da semana", "POST", "/api/finance/close", {"items": items}):
             return
         closed = person.get("/api/finance/closing", **week)
-        if sum(row["cents"] for row in closed.get("closed", [])) != sum(item["cents"] for item in items):
+        if sum(row["cents"] for row in closed.get("closed", []) if not row["sheet"]) != sum(item["cents"] for item in items):
             self.findings.add("problema", "total do fechamento", "O total fechado é diferente da soma das ordens", "", person.label)
         person.mistake("fechar duas vezes", "fechar a mesma ordem duas vezes", "POST", "/api/finance/close", {"items": items[:1]})
         supervisors = self.role("supervisor")
@@ -369,6 +400,28 @@ class Robot:
                 value["status"] = "Não executado"
                 if not any(row["changed"] for row in person.get("/api/finance/closing", **week).get("closed", [])):
                     self.findings.add("problema", "aviso de mudança", "O Financeiro não é avisado quando o retorno de uma ordem fechada muda", "", person.label)
+
+    def release_planned(self, week):
+        """O Financeiro lança o previsto na planilha para a maior parte das ordens executadas; o resto fica para conferir."""
+        for value in self.ledger.values():
+            if value["status"] == "Executado" and week["start"] <= value["date"] <= week["end"] and self.random.random() < .75:
+                serial = (real.date.fromisoformat(value["date"]) - real.date(1899, 12, 30)).days
+                self.sheet_lines.append(["OPEX", serial, value["order"], "", "", value["team"], "Ensaio", "", "", self.random.randint(50, 5000), "", ""])
+        self.app._measurement_cache.clear()
+
+    def google_down(self, person, week, items):
+        """Sem o Google, as telas continuam abrindo com a última leitura e o fechamento espera a planilha voltar."""
+        self.sheet_online = False
+        self.app._measurement_cache.clear()
+        if not person.get("/api/finance/closing", **week).get("saved_at"):
+            self.findings.add("problema", "google fora", "Sem o Google, o Fechamento não avisa que usa uma leitura guardada", "", person.label)
+        status, data = person.call("POST", "/api/finance/close", {"items": items[:1]})
+        if items and status != 503:
+            self.findings.add("problema", "fechar sem google", "Sem o Google, o Fechamento gravou um valor que pode estar velho", f"Resposta {status}", person.label)
+        else:
+            self.findings.add("seguro", "google fora", "o Google sair do ar durante o fechamento", f"O sistema avisa: {data.get('error', '')}", person.label)
+        self.sheet_online = True
+        self.app._measurement_cache.clear()
 
     def common_mistakes(self, today, target):
         """Erros e dúvidas típicos de quem está aprendendo a usar."""
@@ -504,6 +557,8 @@ class Robot:
             self.check(today)
         for person in self.role("finance")[:1]:
             self.finance_week(person)
+        if not self.suggested:
+            self.findings.add("problema", "sem sugestão", "O Planejamento inteligente não sugeriu nenhuma ordem na semana", "", "Programador")
         if [row[0] for row in self.query("PRAGMA integrity_check")] != ["ok"]:
             self.findings.add("problema", "integridade", "O banco da cópia ficou danificado depois da semana simulada", "")
         for route, values in self.times.items():

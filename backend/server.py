@@ -10,7 +10,7 @@ from http.cookies import SimpleCookie
 from pathlib import Path
 from decimal import Decimal, ROUND_HALF_UP
 from io import BytesIO
-import gzip
+import gzip, zlib
 from xml.sax.saxutils import escape
 from zipfile import ZipFile, ZIP_DEFLATED
 import subprocess
@@ -89,7 +89,9 @@ EMERGENCY_SHEET_GID=2029186526
 MEASUREMENT_SPREADSHEET_ID='1-mBFlT5jZnY3h8LQEElifVUobAXemD-utJ6tGXltbCI'
 MEASUREMENT_PRODUCTION_GID=1548040447
 _measurement_lock=threading.Lock()
+_planning_lock=threading.Lock()
 _measurement_cache={}
+_sheet_saved={}  # planilha -> hora da leitura guardada, enquanto o Google não responde
 _program_sync_previews={}
 # Lançamento oficial: a partir desta data a programação é feita só no sistema (ver src/launch.ts).
 PROGRAM_SHEET_END=datetime.date(2027,1,4)
@@ -413,6 +415,7 @@ def init_db():
   ensure_siga_tables(c)
   c.executescript('''
   CREATE TABLE IF NOT EXISTS pole_positions(geo TEXT PRIMARY KEY,lat REAL NOT NULL,lng REAL NOT NULL,feeders TEXT NOT NULL);
+  CREATE TABLE IF NOT EXISTS sheet_copies(name TEXT PRIMARY KEY,saved_at TEXT NOT NULL,data BLOB NOT NULL);
   CREATE TABLE IF NOT EXISTS network_feeders(feeder TEXT PRIMARY KEY,summary TEXT NOT NULL,data TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS security_events(id INTEGER PRIMARY KEY,event TEXT NOT NULL,ip TEXT NOT NULL,user_id INTEGER,created_at TEXT NOT NULL);
   CREATE INDEX IF NOT EXISTS idx_security_events_created ON security_events(created_at);
@@ -1798,19 +1801,39 @@ def emergency_calendar_rows(values):
   items.append(record)
  return items
 
+def save_sheet_copy(name,values):
+ """Guarda a última leitura boa da planilha, para as telas abrirem quando o Google não responder."""
+ _sheet_saved.pop(name,None)
+ data=zlib.compress(json.dumps(values,ensure_ascii=False).encode()); now=datetime.datetime.now()
+ try:
+  with database() as c:
+   old=c.execute('SELECT saved_at,data FROM sheet_copies WHERE name=?',(name,)).fetchone()
+   if old and old['data']==data and old['saved_at']>(now-datetime.timedelta(minutes=10)).isoformat(): return
+   c.execute('INSERT INTO sheet_copies(name,saved_at,data) VALUES(?,?,?) ON CONFLICT(name) DO UPDATE SET saved_at=excluded.saved_at,data=excluded.data',(name,now.isoformat(timespec='seconds'),data))
+ except sqlite3.Error: LOGGER.warning('Não foi possível guardar a cópia da planilha %s',name)
+
+def load_sheet_copy(name,error):
+ with database() as c: row=c.execute('SELECT saved_at,data FROM sheet_copies WHERE name=?',(name,)).fetchone()
+ if not row: raise error
+ if name not in _sheet_saved: LOGGER.warning('Planilha %s sem resposta (%s): usando a leitura de %s',name,error,row['saved_at'])
+ _sheet_saved[name]=row['saved_at']
+ return json.loads(zlib.decompress(row['data']))
+
 def emergency_calendar(start,end):
  global _emergency_calendar_cache
  with _emergency_calendar_lock:
   now=time.monotonic()
   if _emergency_calendar_cache is None or now>=_emergency_calendar_cache[0]:
-   title,values,_=read_google_sheet_values(EMERGENCY_SPREADSHEET_ID,EMERGENCY_SHEET_GID)
-   items=emergency_calendar_rows(values)
+   try:
+    title,values,_=read_google_sheet_values(EMERGENCY_SPREADSHEET_ID,EMERGENCY_SHEET_GID)
+    items=emergency_calendar_rows(values); save_sheet_copy('emergency',[title,items])
+   except ValueError as error: title,items=load_sheet_copy('emergency',error)
    last_date=max((item['date'] for item in items),default='')
    _emergency_calendar_cache=(time.monotonic()+60,title,items,last_date)
   _,title,items,last_date=_emergency_calendar_cache
  return {'items':[item for item in items if start<=item['date']<=end],
   'source_title':title,'source_url':f'https://docs.google.com/spreadsheets/d/{EMERGENCY_SPREADSHEET_ID}/edit?gid={EMERGENCY_SHEET_GID}',
-  'last_date':last_date}
+  'last_date':last_date,'saved_at':_sheet_saved.get('emergency','')}
 
 def measurement_values(section):
  ranges={
@@ -1822,6 +1845,12 @@ def measurement_values(section):
   cached=_measurement_cache.get(section)
   if cached and time.monotonic()<cached[0]:
    return cached[1]
+  try: values=read_measurement(ranges); save_sheet_copy(section,values)
+  except ValueError as error: values=load_sheet_copy(section,error)
+  _measurement_cache[section]=(time.monotonic()+90,values)
+  return values
+
+def read_measurement(ranges):
   if not GOOGLE_SERVICE_ACCOUNT_FILE.is_file():
    raise ValueError('Credencial do Google Sheets ausente no servidor.')
   try:
@@ -1839,8 +1868,19 @@ def measurement_values(section):
    if len(values)!=len(ranges): raise ValueError('Resposta da planilha incompleta.')
   except Exception as error:
    raise ValueError('Não foi possível ler a planilha de medição.') from error
-  _measurement_cache[section]=(time.monotonic()+90,values)
   return values
+
+def sheet_copy_loop():
+ """Lê as planilhas de hora em hora, para sempre existir uma cópia recente se o Google cair."""
+ while True:
+  for section in ('previsto','production','budget'):
+   try: measurement_values(section)
+   except ValueError as error: LOGGER.warning('Cópia da planilha %s não atualizada: %s',section,error)
+   except Exception: LOGGER.exception('Falha ao guardar a cópia da planilha %s',section)
+  try: emergency_calendar('','')
+  except ValueError as error: LOGGER.warning('Cópia da agenda de emergências não atualizada: %s',error)
+  except Exception: LOGGER.exception('Falha ao guardar a cópia da agenda de emergências')
+  time.sleep(3600)
 
 def measurement_decimal(value):
  if type(value) in (int,float):
@@ -1859,6 +1899,7 @@ def measurement_day_ok(day):
  return bool(day) and (today-datetime.timedelta(days=366)).isoformat()<=day<=today.isoformat()
 
 def measurement_read_at(section):
+ if section in _sheet_saved: return _sheet_saved[section]
  cached=_measurement_cache.get(section)
  age=max(0,90-(cached[0]-time.monotonic())) if cached else 0
  return (datetime.datetime.now()-datetime.timedelta(seconds=age)).isoformat(timespec='seconds')
@@ -1907,7 +1948,7 @@ def measurement_production(period=None):
    'period_goal_cents':service_price_cents(period_goal) if period_goal is not None else None,
    'monthly_ratio':float(produced/goal) if goal else None,
    'period_ratio':float(produced/period_goal) if period_goal else None})
- return {'start':first,'end':last,'teams':result,'wrong_dates':wrong,'last_date':max(last_days.values(),default=''),'read_at':measurement_read_at('production'),
+ return {'start':first,'end':last,'teams':result,'wrong_dates':wrong,'last_date':max(last_days.values(),default=''),'read_at':measurement_read_at('production'),'saved_at':_sheet_saved.get('production',''),
   'months':[{'month':month,'teams':{team:service_price_cents(value) for team,value in months[month].items()}} for month in sorted(months)[-6:]],'source_url':
   f'https://docs.google.com/spreadsheets/d/{MEASUREMENT_SPREADSHEET_ID}/edit?gid={MEASUREMENT_PRODUCTION_GID}'}
 
@@ -2776,7 +2817,7 @@ def finance_closing(c,lines,start,end,goals=None):
   # A mesma ordem executada duas vezes sem lançamento conta uma vez só na estimativa.
   if item['cents'] is None and item['catalog_cents'] and item['order'] not in seen: seen.add(item['order']); add([item['team']],item['date'],'review',item['catalog_cents'])
  return {'start':start,'end':end,'open':items,'closed':closed,'sheet':finance_sheet_only(c,only),'entries':[{'date':day,'team':team,'stage':stage,'cents':cents} for (day,team,stage),cents in entries.items() if cents],
-  'goals':goals or {},'last_date':max((line['date'] for line in lines),default=''),'read_at':measurement_read_at('previsto')}
+  'goals':goals or {},'last_date':max((line['date'] for line in lines),default=''),'read_at':measurement_read_at('previsto'),'saved_at':_sheet_saved.get('previsto','')}
 
 def finance_goals(start,end):
  """Meta de cada equipe na planilha: a do período, proporcional até hoje, e a de um dia."""
@@ -2979,24 +3020,38 @@ def team_overview(c,user):
   'extras_waiting':c.execute("""SELECT COUNT(*) FROM extra_demands WHERE status IN ('Pendente','Reprogramada')
    AND (TRIM(team_code)='' OR (COALESCE(scheduled_date,'')='' AND COALESCE(completion_date,'')=''))""").fetchone()[0]}
 
+_base_orders={'key':None,'data':None}
+_base_orders_lock=threading.Lock()
+def base_orders(c):
+ """Versão atual de cada ordem da base e a posição dela. Só relê quando a base ou os postes mudam: toda alteração deixa histórico. Não modificar o que volta daqui."""
+ key=tuple(c.execute("""SELECT (SELECT COALESCE(MAX(id),0) FROM services),(SELECT COUNT(*) FROM services),(SELECT COALESCE(MAX(id),0) FROM service_edit_history),
+  (SELECT COUNT(*) FROM service_base_exclusions),(SELECT COUNT(*) FROM pole_positions),(SELECT TOTAL(lat+lng) FROM pole_positions)""").fetchone())+(str(DB),)
+ with _base_orders_lock:
+  if _base_orders['key']!=key: _base_orders.update(key=key,data=read_base_orders(c))
+  return _base_orders['data']
+
+def read_base_orders(c):
+ sources=[(row['order_key'],json.loads(row['source_payload'])) for row in c.execute("""SELECT latest.order_key,service.source_payload FROM
+  (SELECT TRIM(execution_order) AS order_key,MAX(id) AS latest_id FROM services GROUP BY TRIM(execution_order)) AS latest JOIN services AS service ON service.id=latest.latest_id
+  WHERE latest.order_key<>'' AND latest.order_key NOT IN (SELECT TRIM(execution_order) FROM service_base_exclusions)""")]
+ pole=lambda source:str(source.get('GEO ANTIGO') or '').strip(); places={}; poles={}; borrowed=set()
+ for order,source in sources:
+  places[order]=coordinates(source)
+  if places[order] and re.search(r'\d{5}',pole(source)): poles.setdefault(pole(source),[]).append(places[order])
+ for order,source in sources:
+  same=None if places[order] else poles.get(pole(source))
+  if same and all(route_distance(same[0],other)<.3 for other in same): places[order]=same[0]; borrowed.add(order)
+ found=kml_points(c,{order:source for order,source in sources if not places[order]}); places.update(found)
+ return sources,places,borrowed,found
+
 def unscheduled_orders(c,mapped=None):
  """Ordens da Base de Dados que ainda precisam de data, e a posição de cada ordem da base.
  Tipos: 0 nunca programada ou sem equipe/data, 1 para reprogramar, 2 não executada. Executadas e já programadas ficam fora.
  Sem GPS, vale a posição das outras ordens do mesmo poste (GEO ANTIGO), quando elas concordam entre si; depois, a do KML da rede.
  As ordens posicionadas pelo KML entram em mapped."""
- sources=[(row['order_key'],json.loads(row['source_payload'])) for row in c.execute("""SELECT latest.order_key,service.source_payload FROM
-  (SELECT TRIM(execution_order) AS order_key,MAX(id) AS latest_id FROM services GROUP BY TRIM(execution_order)) AS latest JOIN services AS service ON service.id=latest.latest_id
-  WHERE latest.order_key<>'' AND latest.order_key NOT IN (SELECT TRIM(execution_order) FROM service_base_exclusions)""")]
- pole=lambda source:str(source.get('GEO ANTIGO') or '').strip(); places={}; poles={}
- for order,source in sources:
-  places[order]=coordinates(source)
-  if places[order] and re.search(r'\d{5}',pole(source)): poles.setdefault(pole(source),[]).append(places[order])
+ sources,places,borrowed,found=base_orders(c)
  programmed=[row[0] for row in c.execute('SELECT DISTINCT execution_order FROM program_services')]
- returns,latest=current_program_state_maps(c,programmed); rows=[]; borrowed=set()
- for order,source in sources:
-  same=None if places[order] else poles.get(pole(source))
-  if same and all(route_distance(same[0],other)<.3 for other in same): places[order]=same[0]; borrowed.add(order)
- found=kml_points(c,{order:source for order,source in sources if not places[order]}); places.update(found)
+ returns,latest=current_program_state_maps(c,programmed); rows=[]
  if mapped is not None: mapped.update(found)
  for order,source in sources:
   recovered=order in borrowed
@@ -3250,9 +3305,41 @@ def map_services(c,start,end,team,user=None):
    'siga_status':activity.get('status') or '','siga_start':activity.get('start_time') or '','siga_end':activity.get('end_time') or '','siga_team':activity.get('team_code') or '','siga_activity_count':len(activities),'photos':activity_photos})
  return {'start':start,'end':end,'points':points,'total':len(rows),'missing':len(lost),'no_gps':lost,'siga_synced_at':sync['synced_at'] if sync else None}
 
+_network_labels={'key':None,'spots':{}}
+_network_labels_lock=threading.Lock()
+def network_labels(c):
+ """Pontos fixos dos nomes: 'label' no tronco do alimentador e 'exit' na saída da subestação. Só recalcula se a rede for importada de novo."""
+ with _network_labels_lock:
+  key=tuple(c.execute('SELECT COUNT(*),MAX(rowid),SUM(LENGTH(data)) FROM network_feeders').fetchone())
+  if _network_labels['key']==key: return _network_labels['spots']
+  rows=[(row['feeder'],json.loads(row['data'])['lines'],json.loads(row['summary'])) for row in c.execute('SELECT feeder,data,summary FROM network_feeders ORDER BY feeder')]
+  stations={name[:-1]:summary['center'] for name,_,summary in rows if name.endswith('-')}
+  spots={}; used={}
+  def farthest(points,taken):
+   # O ponto mais longe dos nomes já colocados na mesma região, para um não cobrir o outro.
+   return max(points,key=lambda point:min((route_distance(point,other) for other in taken),default=0))
+  for name,lines,_ in rows:
+   if name.endswith('-'): continue
+   path=next(([tuple(point) for line in lines[phase] for point in line[1]] for phase in ('tri','bi','mono') if lines.get(phase)),[])
+   if not path: continue
+   region=name.split('-')[0]; labels,exits=used.setdefault(region,([],[]))
+   middle=tuple(sorted(point[axis] for point in path)[len(path)//2] for axis in (0,1))
+   near=sorted(set(path),key=lambda point:(route_distance(point,middle),point)); near=near[:max(1,len(near)//4)]
+   spot={'label':farthest(near[::max(1,len(near)//150)],labels) if labels else near[0]}; labels.append(spot['label'])
+   station=stations.get(region)
+   if station:
+    # Saída: poste do tronco entre 200 e 800 metros da subestação.
+    close=sorted(point for point in set(path) if .2<=route_distance(point,station)<=.8)
+    if close: spot['exit']=farthest(close[::max(1,len(close)//150)],exits); exits.append(spot['exit'])
+   spots[name]=spot
+  _network_labels.update(key=key,spots=spots)
+  return spots
+
 def network_map(c,feeders):
  """Rede dos KMLs: sem alimentador, a lista com o resumo de cada um; com alimentadores, o traçado e os equipamentos deles."""
- if not feeders: return {'feeders':[{'name':row['feeder'],**json.loads(row['summary'])} for row in c.execute('SELECT feeder,summary FROM network_feeders ORDER BY feeder')]}
+ if not feeders:
+  spots=network_labels(c)
+  return {'feeders':[{'name':row['feeder'],**json.loads(row['summary']),**spots.get(row['feeder'],{})} for row in c.execute('SELECT feeder,summary FROM network_feeders ORDER BY feeder')]}
  if len(feeders)>20: raise InvalidRequest('Peça até 20 alimentadores por vez.')
  return {'network':{row['feeder']:json.loads(row['data']) for row in c.execute('SELECT feeder,data FROM network_feeders WHERE feeder IN (SELECT value FROM json_each(?))',(json.dumps(feeders),))}}
 
@@ -3833,9 +3920,10 @@ class Handler(BaseHTTPRequestHandler):
    except ValueError as error: return send(self,400,{'error':str(error)})
   if path=='/api/map/nearby':
    try:
-    with database() as c:
+    with _planning_lock,database() as c:
      c.execute('BEGIN')
-     return send(self,200,nearby_pending(c,self.user,q.get('team',[''])[0].strip(),q.get('date',[''])[0],float(q.get('radius',['1'])[0])))
+     result=nearby_pending(c,self.user,q.get('team',[''])[0].strip(),q.get('date',[''])[0],float(q.get('radius',['1'])[0]))
+    return send(self,200,result)
    except PermissionError as error: return send(self,403,{'error':str(error)})
    except ValueError as error: return send(self,400,{'error':str(error)})
   if path=='/api/intelligence':
@@ -3856,9 +3944,11 @@ class Handler(BaseHTTPRequestHandler):
     points=[(parse_coordinate(lat,90),parse_coordinate(lng,180)) for lat,_,lng in (text.partition(',') for text in (first('start'),*q.get('avoid',[])) if text)]
     if any(None in point for point in points): raise InvalidRequest('Ponto do mapa inválido.')
     start=points.pop(0) if first('start') else None
-    with database() as c:
+    # Um cálculo por vez: vários juntos deixariam as outras telas lentas.
+    with _planning_lock,database() as c:
      c.execute('BEGIN')
-     return send(self,200,planning_suggestions(c,self.user,first('date') or datetime.date.today().isoformat(),q.get('team',[]),int(first('limit','0')),float(first('radius','5')),first('area'),first('package'),start,points,first('taken').split(','),first('blocked')=='1',q.get('defect',[])))
+     result=planning_suggestions(c,self.user,first('date') or datetime.date.today().isoformat(),q.get('team',[]),int(first('limit','0')),float(first('radius','5')),first('area'),first('package'),start,points,first('taken').split(','),first('blocked')=='1',q.get('defect',[]))
+    return send(self,200,result)
    except PermissionError as error: return send(self,403,{'error':str(error)})
    except ValueError as error: return send(self,400,{'error':str(error)})
   if path=='/api/admin/notifications':
@@ -3892,7 +3982,7 @@ class Handler(BaseHTTPRequestHandler):
     except (KeyError,ValueError):
      return send(self,400,{'error':'Selecione um período de produção válido.'})
    try:
-    result=measurement_production(period) if path.endswith('/production') else {'items':measurement_budget_items()}
+    result=measurement_production(period) if path.endswith('/production') else {'items':measurement_budget_items(),'saved_at':_sheet_saved.get('budget','')}
     if path.endswith('/production'):
      lines=finance_sheet_lines()
      with database() as c:
@@ -4450,6 +4540,8 @@ class Handler(BaseHTTPRequestHandler):
     if not self._require_finance(): return
     lines=self._finance_lines()
     if lines is None: return
+    # Com a leitura guardada o valor pode estar velho: fechar espera a planilha voltar.
+    if 'previsto' in _sheet_saved: return send(self,503,{'error':'O Google não está respondendo. Para não gravar um valor antigo, feche as ordens quando a planilha voltar.'})
     try:
      with database() as c:
       ensure_finance(c); c.commit(); c.execute('BEGIN IMMEDIATE')
@@ -5551,6 +5643,7 @@ if __name__=='__main__':
  print('Autenticacao individual por sessao habilitada; o primeiro administrador deve ser configurado em localhost.')
  if not login_ready(): LOGGER.critical('O servidor subiu sem conseguir conferir senhas; o login não vai funcionar neste processo.')
  threading.Thread(target=sheet_check_loop,daemon=True).start()
+ threading.Thread(target=sheet_copy_loop,daemon=True).start()
  threading.Thread(target=weather_loop,daemon=True).start()
  threading.Thread(target=road_loop,daemon=True).start()
  Server((HOST,PORT),Handler).serve_forever()

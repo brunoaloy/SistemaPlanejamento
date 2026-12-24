@@ -1,11 +1,12 @@
 import {useEffect,useMemo,useState} from 'react';
+import SheetNotice from './SheetNotice';
 import {ExternalLink,RefreshCw} from 'lucide-react';
 import {br,iso,todayISO} from './calendarDates';
 import {niceTop} from './FinanceOverview';
 import './finance.css';
 
 type TeamProduction={team:string;entries:number;produced_cents:number;monthly_goal_cents:number|null;period_goal_cents:number|null;last_date:string;waiting:number;waiting_cents:number};
-type ProductionResult={start:string;end:string;teams:TeamProduction[];months:{month:string;teams:Record<string,number>}[];wrong_dates:{line:number;team:string;date:string;cents:number}[];last_date:string;read_at:string;source_url:string};
+type ProductionResult={start:string;end:string;teams:TeamProduction[];months:{month:string;teams:Record<string,number>}[];wrong_dates:{line:number;team:string;date:string;cents:number}[];last_date:string;read_at:string;saved_at?:string;source_url:string};
 type Period='month'|'last'|'week'|'custom';
 
 const periods:[Period,string][]=[['week','Esta semana'],['month','Este mês'],['last','Mês passado'],['custom','Escolher datas']];
@@ -67,6 +68,7 @@ export default function ProductionSheet({calendarTeams}:{calendarTeams:string[]}
    {result&&<div className="production-source"><span role="status">{loading?'Lendo a planilha…':`Planilha lida às ${new Date(result.read_at).toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'})}`}</span><button type="button" disabled={loading} onClick={()=>setRefresh(value=>value+1)}><RefreshCw size={15}/> Atualizar</button><a href={result.source_url} target="_blank" rel="noreferrer">Abrir planilha <ExternalLink size={13} aria-hidden="true"/></a></div>}
   </div>
   {error&&<div className="notice" role="alert">{error} <button type="button" onClick={()=>setRefresh(value=>value+1)}>Tentar novamente</button></div>}
+  <SheetNotice savedAt={result?.saved_at}/>
   {!result&&!error&&<div className="workspace-skeleton" role="status" aria-label="Carregando" style={{height:260}}/>}
   {result&&<>
    <div className="finance-columns production-top">

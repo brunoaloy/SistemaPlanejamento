@@ -1,4 +1,5 @@
 import {useEffect,useMemo,useState} from 'react';
+import SheetNotice from './SheetNotice';
 import {Download,Plus,RotateCcw,Search} from 'lucide-react';
 import {br} from './calendarDates';
 import FinanceOverview,{type Entry,type Goals} from './FinanceOverview';
@@ -10,7 +11,7 @@ type SheetReason='noorder'|'notfound'|'notdone';
 type OpenItem={key:string;kind:'program'|'extra';id:number;order:string;team:string;date:string;service:string;charged:string;lines:number[];catalog_cents:number|null;cents:number|null;code:Reason|'';reasons:string[];added:AddedService[]};
 type ClosedItem={id:number;kind:string;order:string;team:string;date:string;service:string;cents:number;charged:boolean;note:string;closed_by:string;closed_at:string;changed:boolean;sheet:boolean;added:AddedService[]};
 type SheetItem={line:number;type:string;date:string;order:string;occurrence:string;team:string;service:string;cents:number|null;code:SheetReason;status:string};
-type Closing={open:OpenItem[];closed:ClosedItem[];sheet:SheetItem[];entries:Entry[];goals:Goals;last_date:string;read_at:string};
+type Closing={open:OpenItem[];closed:ClosedItem[];sheet:SheetItem[];entries:Entry[];goals:Goals;last_date:string;read_at:string;saved_at?:string};
 type Row=OpenItem|ClosedItem|SheetItem;
 type Sort='date'|'value'|'team';
 type Draft={value?:string;note?:string};
@@ -166,6 +167,7 @@ export default function FinanceClosing({admin,allowExport,onNotice}:{admin:boole
   {error&&<div className="notice" role="alert">{error}{!data&&<> <button type="button" onClick={()=>setRevision(value=>value+1)}>Tentar novamente</button></>}</div>}
   {servicesOf&&<FinanceServices key={servicesOf.key} item={servicesOf} mainCents={typed(servicesOf)} onChanged={()=>setRevision(value=>value+1)} onClose={()=>setAdding('')}/>}
   {!data&&!error&&<div className="workspace-skeleton" role="status" aria-label="Carregando" style={{height:260}}/>}
+  <SheetNotice savedAt={data?.saved_at} extra="Para fechar ordens, espere a planilha voltar."/>
   {data&&<>
    <section className="my-day-numbers finance-tiles" aria-label="Resumo do período">
     <button type="button" aria-pressed={tab==='ready'} onClick={()=>setTab('ready')}><span>Prontas para fechar</span><strong>{money(sum(view.ready))}</strong><small>{orders(view.ready.length)} com previsto</small></button>
@@ -179,7 +181,7 @@ export default function FinanceClosing({admin,allowExport,onNotice}:{admin:boole
      {day&&<button type="button" onClick={()=>setDay('')} aria-label="Tirar o filtro do dia">Só {br(day)} ×</button>}
      <label className="finance-sort">Ordenar por<select value={sort} onChange={event=>{setSort(event.target.value as Sort);setPage(0)}}><option value="date">{tab==='closed'?'Fechamento':'Data'}</option><option value="value">Maior valor</option><option value="team">Equipe</option></select></label>
      {allowExport&&<button type="button" disabled={!list.length} onClick={()=>void exportList()}><Download size={16}/> Exportar para Excel</button>}
-     {tab==='ready'&&<button type="button" className="primary" disabled={!chosen.length||busy} onClick={closeSelected}>{chosen.length?`Fechar ${orders(chosen.length)} · ${money(chosenCents)}`:'Selecione para fechar'}</button>}
+     {tab==='ready'&&<button type="button" className="primary" disabled={!chosen.length||busy||!!data.saved_at} onClick={closeSelected}>{chosen.length?`Fechar ${orders(chosen.length)} · ${money(chosenCents)}`:'Selecione para fechar'}</button>}
     </div>
     {(tab==='review'||tab==='sheet')&&all.length>0&&<div className="finance-reasons" role="group" aria-label="Motivo">
      <button type="button" aria-pressed={!reason} onClick={()=>setReason('')}>Todos <b>{number.format(all.length)}</b></button>
@@ -195,7 +197,7 @@ export default function FinanceClosing({admin,allowExport,onNotice}:{admin:boole
        <td className="finance-money">{item.catalog_cents===null?'—':money(item.catalog_cents)}</td>
        <td><input className="finance-short" inputMode="decimal" aria-label={'Valor da ordem '+item.order} placeholder="R$" value={draft.value||''} onChange={event=>change(item.key,{value:event.target.value})}/></td>
        <td><input aria-label={'Observação da ordem '+item.order} maxLength={300} value={draft.note||''} onChange={event=>change(item.key,{note:event.target.value})}/></td>
-       <td className="finance-actions"><button type="button" className="primary" disabled={busy||cents===null} onClick={()=>closeReviewed(item,true)}>{cents===null?'Fechar':'Fechar '+money(cents)}</button><button type="button" disabled={busy} onClick={()=>closeReviewed(item,false)}>Não cobrar</button></td>
+       <td className="finance-actions"><button type="button" className="primary" disabled={busy||cents===null||!!data.saved_at} onClick={()=>closeReviewed(item,true)}>{cents===null?'Fechar':'Fechar '+money(cents)}</button><button type="button" disabled={busy||!!data.saved_at} onClick={()=>closeReviewed(item,false)}>Não cobrar</button></td>
       </tr>})}</tbody></>}
      {tab==='sheet'&&<><thead><tr><th>Linha</th><th>Ordem</th><th>Serviço e situação</th><th>Equipe</th><th>Data</th><th className="finance-money">Previsto</th></tr></thead>
       <tbody>{slice(sheet).map(item=><tr key={item.line}><td>{item.line}</td><td><b>{item.order||'Sem ordem'}</b>{item.occurrence&&<small>SI/ocorrência {item.occurrence}</small>}</td><td className="finance-text">{item.service||'Sem descrição'}<small className={item.code==='notdone'?'finance-reason':undefined}>{item.status}</small></td><td className="finance-team">{item.team}<small>{item.type}</small></td><td>{br(item.date)}</td><td className="finance-money">{item.cents===null?'Sem valor':money(item.cents)}</td></tr>)}</tbody></>}
