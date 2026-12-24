@@ -1,6 +1,6 @@
 import {useEffect,useMemo,useRef,useState} from 'react';
 import L from 'leaflet';
-import {geoText,gps,orderTags,type OrderSpot} from './orderTags';
+import {geoText,gps,noGpsBox,orderTags,type OrderSpot} from './orderTags';
 import 'leaflet/dist/leaflet.css';
 import {CloudRain,Crosshair,ExternalLink,RefreshCw,Sparkles,X} from 'lucide-react';
 import {br,iso,todayISO} from './calendarDates';
@@ -9,7 +9,7 @@ import './intelligence.css';
 type Item={order:string;type:string;lat:number;lng:number;recovered:boolean;area:string;geo:string;al:string;priority:string;package:string;description:string;kind:number;base_km:number;base_min?:number;road?:boolean;reason:string;last_date:string;cents?:number|null};
 type Group={team:string;load:number;limit:number;off:string;planned:[string,number,number,string][];items:Item[];km:number;poles:number;left:number;planned_cents?:number;suggested_cents?:number;goal_cents?:number|null};
 type Named={name:string;total:number};
-type Result={date:string;counts:Record<'total'|'ready'|'no_gps'|'suspect'|'blocked'|'handoff'|'no_team',number>;areas:Named[];packages:Named[];base:Point;defects:(Named&{key:string})[];reasons:Named[];suspects:{order:string;al:string;km:number}[];pace:Record<string,number>;weather:{kind:string;when:string[]}|null;groups:Group[]};
+type Result={date:string;counts:Record<'total'|'ready'|'no_gps'|'suspect'|'blocked'|'handoff'|'no_team',number>;areas:Named[];packages:Named[];base:Point;defects:(Named&{key:string})[];reasons:Named[];suspects:{order:string;al:string;km:number}[];no_gps:{order:string;geo:string;al:string;area:string;description:string}[];pace:Record<string,number>;weather:{kind:string;when:string[]}|null;groups:Group[]};
 type Submit=(url:string,method:string,payload:Record<string,unknown>)=>Promise<{created:number}|null>;
 type Point=[number,number];
 type Route={available:boolean;km:number;minutes:number;far:number;line:Point[]};
@@ -63,7 +63,7 @@ export default function SmartPlanning({teams,submit,onAdjust,onChanged}:{teams:s
  const [options,setOptions]=useState<Result|null>(null),[result,setResult]=useState<Result|null>(null);
  const [off,setOff]=useState<Set<string>>(new Set()),[done,setDone]=useState<string[]>([]),[open,setOpen]=useState(''),[avoid,setAvoid]=useState<Record<string,Point[]>>({});
  const [routes,setRoutes]=useState<Record<string,Route>>({}),[busy,setBusy]=useState(''),[error,setError]=useState(''),[notice,setNotice]=useState('');
- const element=useRef<HTMLDivElement>(null),map=useRef<L.Map|null>(null),layer=useRef<L.LayerGroup|null>(null),tags=useRef<ReturnType<typeof orderTags>|null>(null),place=useRef<(point:Point)=>void>(()=>{});
+ const element=useRef<HTMLDivElement>(null),map=useRef<L.Map|null>(null),layer=useRef<L.LayerGroup|null>(null),tags=useRef<ReturnType<typeof orderTags>|null>(null),lost=useRef<ReturnType<typeof noGpsBox>|null>(null),place=useRef<(point:Point)=>void>(()=>{});
  const color=(team:string)=>palette[Math.max(0,teams.indexOf(team))%palette.length];
 
  useEffect(()=>{const controller=new AbortController();load(new URLSearchParams({date:todayISO()}),controller.signal).then(setOptions).catch(failure=>{if(!controller.signal.aborted)setError(message(failure))});return ()=>controller.abort()},[]);
@@ -71,7 +71,7 @@ export default function SmartPlanning({teams,submit,onAdjust,onChanged}:{teams:s
   if(!element.current)return;
   const instance=L.map(element.current).setView([-29.8,-50.2],9);map.current=instance;
   L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,referrerPolicy:'strict-origin-when-cross-origin',attribution:'&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'}).addTo(instance);
-  layer.current=L.layerGroup().addTo(instance);tags.current=orderTags(instance);
+  layer.current=L.layerGroup().addTo(instance);tags.current=orderTags(instance);lost.current=noGpsBox(instance);
   instance.on('click',event=>place.current([event.latlng.lat,event.latlng.lng]));
   return ()=>{instance.remove();map.current=null};
  },[]);
@@ -158,6 +158,7 @@ export default function SmartPlanning({teams,submit,onAdjust,onChanged}:{teams:s
   if(spots.length)map.current?.fitBounds(L.latLngBounds(spots),{padding:[44,44],maxZoom:17});
  },[result,open]);
 
+ useEffect(()=>{lost.current?.set((result||options)?.no_gps.map(item=>({order:item.order,geo:item.geo,detail:[item.description,title(item.area),item.al&&'AL '+item.al].filter(Boolean).join(' · ')}))||[])},[result,options]);
  const pace=useMemo(()=>picked.map(team=>options?.pace[team]).filter((value):value is number=>!!value),[options,picked]);
  const straight=roads.some(key=>routes[key]&&!routes[key].available);
  const counts=result?.counts,rain=result?.weather&&['rain','storm'].includes(result.weather.kind);
@@ -199,7 +200,7 @@ export default function SmartPlanning({teams,submit,onAdjust,onChanged}:{teams:s
     </article>})}
     {counts&&<details className="plan-out"><summary>O que ficou fora da sugestão</summary><ul>
      {counts.blocked>0&&<li><b>{number.format(counts.blocked)}</b> {blocked?'voltaram com impedimento e foram incluídas':'voltaram com impedimento e pedem solução antes'}: {result!.reasons.map(item=>`${item.name} (${item.total})`).join(', ')}.</li>}
-     {counts.no_gps>0&&<li><b>{number.format(counts.no_gps)}</b> sem GPS na base de dados.</li>}
+     {counts.no_gps>0&&<li><b>{number.format(counts.no_gps)}</b> sem GPS na base de dados. A lista está no quadro “SEM GPS” do mapa.</li>}
      {counts.suspect>0&&<li><b>{number.format(counts.suspect)}</b> com GPS suspeito, longe do próprio alimentador: {result!.suspects.slice(0,8).map(item=>`${item.order} (${item.al}, ${item.km} km)`).join(', ')}.</li>}
      {counts.handoff>0&&<li><b>{number.format(counts.handoff)}</b> em repasse entre os programadores.</li>}
      {counts.no_team>0&&<li><b>{number.format(counts.no_team)}</b> de tipo que as equipes escolhidas não fazem, ou sem tipo.</li>}

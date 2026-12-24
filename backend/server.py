@@ -2296,7 +2296,7 @@ def planning_suggestions(c,user,date,teams,limit=0,radius=5,area='',package='',s
   key=(team,kind)
   if key not in accepted: accepted[key]=planning_team_accepts(team,kind)
   return accepted[key]
- clean=lambda value:' '.join(str(value or '').split()); names={'area':{},'package':{}}; reasons={}; defects=set(defects); labels={}; suspects=[]
+ clean=lambda value:' '.join(str(value or '').split()); names={'area':{},'package':{}}; reasons={}; defects=set(defects); labels={}; suspects=[]; lost=[]
  counts=dict.fromkeys(('total','ready','no_gps','suspect','blocked','handoff','no_team'),0); items=[]; taken=set(taken)
  # Centro de cada alimentador: posição a mais de 20 km dele e sem vizinha do mesmo alimentador é provável erro de digitação.
  feeders={}
@@ -2316,7 +2316,7 @@ def planning_suggestions(c,user,date,teams,limit=0,radius=5,area='',package='',s
   if reason and any(part.strip() and not READY_REASON.search(service_price_key(part)) for part in reason.split(',')):
    counts['blocked']+=1; reasons[reason]=reasons.get(reason,0)+1
    if not blocked: continue
-  if not row['point']: counts['no_gps']+=1; continue
+  if not row['point']: counts['no_gps']+=1; lost.append({'order':row['order'],'geo':pole_label(source),'al':clean(source.get('AL')),'area':place,'description':text}); continue
   feeder=clean(source.get('AL')); center=centers.get(feeder)
   if center and route_distance(row['point'],center)>20 and sum(route_distance(row['point'],other)<3 for other in feeders[feeder])<4:
    counts['suspect']+=1; suspects.append({'order':row['order'],'al':feeder,'km':round(route_distance(row['point'],center))}); continue
@@ -2328,7 +2328,7 @@ def planning_suggestions(c,user,date,teams,limit=0,radius=5,area='',package='',s
  ranked=lambda values:[{'name':name,'total':total} for name,total in sorted(values.items(),key=lambda item:(-item[1],item[0]))]
  result={'date':date,'counts':counts,'areas':ranked(names['area']),'packages':ranked(names['package']),'base':TEAM_BASE,
   'defects':sorted(({'key':key,'name':max(label,key=label.get),'total':sum(label.values())} for key,label in labels.items()),key=lambda item:(-item['total'],item['key'])),'reasons':ranked(reasons)[:6],'suspects':sorted(suspects,key=lambda item:-item['km'])[:60],
-  'pace':{team:pace[team] for team in scope},'weather':weather_day(date) if teams else None,'groups':[]}
+  'no_gps':lost,'pace':{team:pace[team] for team in scope},'weather':weather_day(date) if teams else None,'groups':[]}
  if not teams: return result
  show_items=not user.get('profile') or user.get('can_view_values'); show_total=show_items or user.get('profile')=='planner'; prices=service_prices(c) if show_total else {}
  price=lambda text:(price_for(prices,text) or {}).get('program_cents')
@@ -3214,18 +3214,18 @@ def map_services(c,start,end,team,user=None):
   seen.add((r['aid'],r['name'],r['size']))
   photos.setdefault(r['aid'],[]).append({'id':r['file_id'],'form':'Inicial' if 'Inicial' in r['form_label'] else 'Final' if 'Final' in r['form_label'] else ''})
  sync=c.execute('SELECT synced_at FROM siga_sync WHERE id=1').fetchone()
- points=[]; missing=0
+ points=[]; lost=[]
  for row in rows:
   source=sources.get(row['execution_order']) or {}
   lat=parse_coordinate(source.get('LATITUDE DEFEITO'),90); lng=parse_coordinate(source.get('LONGITUDE DEFEITO'),180)
-  if lat is None or lng is None: missing+=1; continue
+  if lat is None or lng is None: lost.append({'order':row['execution_order'],'team':row['team_code'],'date':row['scheduled_date'],'geo':pole_label(source),'al':source.get('AL') or '','description':source.get('DESCRIÇÃO DA AÇÃO P/ DEF') or ''}); continue
   activities=siga.get((row['execution_order'],row['scheduled_date'],row['team_code'].strip().upper()),[])
   activity=activities[0] if activities else {}
   activity_photos=[photo for item in activities for photo in photos.get(item['aid'],[])]
   points.append({'id':row['id'],'order':row['execution_order'],'team':row['team_code'],'date':row['scheduled_date'],'status':row['status'] or '',
    'description':source.get('DESCRIÇÃO DA AÇÃO P/ DEF') or '','al':source.get('AL') or '','geo':pole_label(source),'lat':lat,'lng':lng,
    'siga_status':activity.get('status') or '','siga_start':activity.get('start_time') or '','siga_end':activity.get('end_time') or '','siga_team':activity.get('team_code') or '','siga_activity_count':len(activities),'photos':activity_photos})
- return {'start':start,'end':end,'points':points,'total':len(rows),'missing':missing,'siga_synced_at':sync['synced_at'] if sync else None}
+ return {'start':start,'end':end,'points':points,'total':len(rows),'missing':len(lost),'no_gps':lost,'siga_synced_at':sync['synced_at'] if sync else None}
 
 def siprog_export_key(start,end):
  return f'siprog_last_export:{start}:{end}'

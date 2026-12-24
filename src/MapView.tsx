@@ -1,13 +1,13 @@
 import {useEffect,useRef,useState} from 'react';
 import L from 'leaflet';
-import {geoText,gps,orderTags} from './orderTags';
+import {geoText,gps,noGpsBox,orderTags} from './orderTags';
 import 'leaflet/dist/leaflet.css';
 import {MapPinned,RefreshCw,Map as MapIcon,Activity,Route,Save} from 'lucide-react';
 import {br} from './calendarDates';
 import './intelligence.css';
 
 type Point={id:number;order:string;team:string;date:string;status:string;description:string;al:string;geo:string;lat:number;lng:number;siga_status:string;siga_start:string;siga_end:string;siga_team:string;siga_activity_count?:number;photos:{id:string;form:string}[]};
-type MapData={points:Point[];total:number;missing:number;siga_synced_at:string|null};
+type MapData={points:Point[];total:number;missing:number;no_gps:{order:string;team:string;date:string;geo:string;al:string;description:string}[];siga_synced_at:string|null};
 const sigaGroup=(status:string)=>!status?'sem':status==='concluído'?'concluido':['iniciado','deslocamento'].includes(status)?'andamento':status==='pendente'?'pendente':'problema';
 const sigaRing=(status:string)=>status==='concluído'?'#16a34a':['iniciado','deslocamento'].includes(status)?'#f59e0b':['cancelado','não concluído','nao concluido','suspenso'].includes(status)?'#dc2626':'#ffffff';
 const palette=['#2563eb','#dc2626','#16a34a','#9333ea','#ea580c','#0891b2','#db2777','#65a30d','#7c3aed','#ca8a04','#0f766e','#be123c','#4f46e5','#15803d'];
@@ -38,7 +38,7 @@ export default function MapView({teams,initialDate,initialTeam,canPlan=false}:{t
  const element=useRef<HTMLDivElement>(null);
  const map=useRef<L.Map|null>(null);
  const layer=useRef<L.LayerGroup|null>(null);
- const tags=useRef<ReturnType<typeof orderTags>|null>(null);
+ const tags=useRef<ReturnType<typeof orderTags>|null>(null),lost=useRef<ReturnType<typeof noGpsBox>|null>(null);
 
  const colors=Object.fromEntries(teams.map((code,index)=>[code,palette[index%palette.length]]));
  useEffect(()=>{
@@ -50,7 +50,7 @@ export default function MapView({teams,initialDate,initialTeam,canPlan=false}:{t
   });
   street.on('tileerror',()=>setTileError(true)).addTo(instance);
   instance.on('zoomend',()=>setMapZoom(instance.getZoom()));
-  layer.current=L.layerGroup().addTo(map.current);tags.current=orderTags(instance);
+  layer.current=L.layerGroup().addTo(map.current);tags.current=orderTags(instance);lost.current=noGpsBox(instance);
   const container=element.current;
   const openPhoto=(event:MouseEvent)=>{
    const link=(event.target as HTMLElement).closest('.map-photos a') as HTMLAnchorElement|null;
@@ -148,6 +148,8 @@ export default function MapView({teams,initialDate,initialTeam,canPlan=false}:{t
   tags.current?.set(mode==='heat'?[]:visible.map(point=>({lat:point.lat,lng:point.lng,color:colors[point.team]||'#475569',lines:[geoText(point.geo)]})));
   if(fitNext.current&&visible.length){fitNext.current=false;map.current.fitBounds(L.latLngBounds(visible.map(point=>[point.lat,point.lng] as [number,number])),{padding:[30,30],maxZoom:search.trim()?18:14});}
  },[data,sigaFilter,onlyPhotos,search,mode,route,mapZoom]);
+ // Sem coordenada não há ponto: seguem a pesquisa, mas não os filtros do SIGA.
+ useEffect(()=>{lost.current?.set((data?.no_gps||[]).filter(item=>item.order.includes(search.trim())).map(item=>({order:item.order,geo:item.geo,detail:[item.team,item.description,item.al&&'AL '+item.al].filter(Boolean).join(' · ')})))},[data,search]);
  const shownTeams=[...new Set(data?.points.map(point=>point.team)||[])].sort();
  return <div className="intelligence-page">
   <section className="panel">
@@ -162,8 +164,8 @@ export default function MapView({teams,initialDate,initialTeam,canPlan=false}:{t
    </div>
    {error&&<p role="alert" className="warning">{error}</p>}
    {tileError&&<p role="status" className="map-tile-notice">Alguns trechos do mapa de ruas não carregaram.</p>}
-   {data&&search.trim()&&!data.points.some(matches)&&<p role="status" className="warning">Nenhuma ordem com "{search.trim()}" programada em {br(range.start)}{sigaFilter||onlyPhotos?' com os filtros escolhidos':''}. Confira a data.</p>}
-   {data&&<div className="map-summary"><b>{sigaFilter||onlyPhotos||search.trim()?data.points.filter(matches).length+' de ':''}{data.points.length} serviço(s) no mapa</b>{data.missing?<span>{data.missing} sem coordenadas</span>:null}<span>{data.points.filter(point=>point.photos?.length).length} com fotos do SIGA</span><span>{data.points.filter(divergent).length} divergências de retorno</span><span>SIGA: {data.siga_synced_at?'sincronizado às '+new Date(data.siga_synced_at).toLocaleTimeString('pt-BR'):'ainda não sincronizado'} · atualiza a cada 1 minuto</span></div>}
+   {data&&search.trim()&&!data.points.some(matches)&&!data.no_gps.some(item=>item.order.includes(search.trim()))&&<p role="status" className="warning">Nenhuma ordem com "{search.trim()}" programada em {br(range.start)}{sigaFilter||onlyPhotos?' com os filtros escolhidos':''}. Confira a data.</p>}
+   {data&&<div className="map-summary"><b>{sigaFilter||onlyPhotos||search.trim()?data.points.filter(matches).length+' de ':''}{data.points.length} serviço(s) no mapa</b>{data.missing?<span>{data.missing} SEM GPS</span>:null}<span>{data.points.filter(point=>point.photos?.length).length} com fotos do SIGA</span><span>{data.points.filter(divergent).length} divergências de retorno</span><span>SIGA: {data.siga_synced_at?'sincronizado às '+new Date(data.siga_synced_at).toLocaleTimeString('pt-BR'):'ainda não sincronizado'} · atualiza a cada 1 minuto</span></div>}
    {routeMessage&&<p role="status" className="notice">{routeMessage}</p>}
    {mode==='heat'&&<div className="map-legend"><b>Serviços por região</b><span><i style={{background:'#16a34a'}}/>1–2</span><span><i style={{background:'#f59e0b'}}/>3–5</span><span><i style={{background:'#dc2626'}}/>6 ou mais</span><span>A escala acompanha o zoom.</span></div>}
    {mode==='route'&&route&&<div className="map-route-summary"><b>Sequência sugerida</b><span>{route.located} com localização · {route.missing} sem coordenadas</span><span>{route.before_km} km → {route.after_km} km (linha reta)</span>{canPlan&&<button type="button" className="primary" disabled={routeBusy||route.located<2} onClick={()=>void saveRoute()}><Save size={14}/> Salvar sequência</button>}</div>}

@@ -390,6 +390,7 @@ class GoogleImportTest(unittest.TestCase):
         self.assertEqual([label({"GEO NOVO":" 55 ","GEO ANTIGO":"44"}),label({"GEO NOVO":"55","GEO ANTIGO":""}),label({"GEO ANTIGO":"DEL_44"}),label({})],["55 (antigo 44)","55","DEL_44",""])
         self.assertLess(group["km"],.6); self.assertNotIn("cents",group["items"][0])
         self.assertEqual({key:reply[1]["counts"][key] for key in ("no_gps","blocked","no_team","ready")},{"no_gps":1,"blocked":1,"no_team":1,"ready":8})
+        self.assertEqual([(item["order"],item["geo"]) for item in reply[1]["no_gps"]],[("708","708000")])
         self.assertIn("711",orders(ask("limit=20&blocked=1")))
         self.assertEqual(orders(ask("limit=5&start=-29.501,-50.1")),["706"])
         self.assertEqual(orders(ask("limit=5&area=TORRES%201")),["706"])

@@ -1,6 +1,6 @@
 import {useEffect,useMemo,useRef,useState} from 'react';
 import L from 'leaflet';
-import {geoText,gps,orderTags,type OrderSpot} from './orderTags';
+import {geoText,gps,noGpsBox,orderTags,type OrderSpot} from './orderTags';
 import 'leaflet/dist/leaflet.css';
 import {ArrowLeft,ClipboardList,RefreshCw,X} from 'lucide-react';
 import {br} from './calendarDates';
@@ -26,7 +26,7 @@ function Bar({counts}:{counts:number[]}){const total=counts.reduce((sum,value)=>
 export default function AreaMap({canPlan,onSchedule}:{canPlan:boolean;onSchedule:(orders:string[])=>void}){
  const [data,setData]=useState<Data|null>(null),[error,setError]=useState(''),[revision,setRevision]=useState(0);
  const [shown,setShown]=useState([true,true,true]),[type,setType]=useState(''),[owner,setOwner]=useState(''),[area,setArea]=useState<number|null>(null),[chosen,setChosen]=useState<string[]>([]),[notice,setNotice]=useState('');
- const element=useRef<HTMLDivElement>(null),map=useRef<L.Map|null>(null),layer=useRef<L.LayerGroup|null>(null),tags=useRef<ReturnType<typeof orderTags>|null>(null);
+ const element=useRef<HTMLDivElement>(null),map=useRef<L.Map|null>(null),layer=useRef<L.LayerGroup|null>(null),tags=useRef<ReturnType<typeof orderTags>|null>(null),lost=useRef<ReturnType<typeof noGpsBox>|null>(null);
  useEffect(()=>{
   const controller=new AbortController();setError('');
   fetch('/api/map/unscheduled',{signal:controller.signal}).then(async response=>{const result=await response.json();if(!response.ok)throw Error(result.error||'Falha ao calcular as áreas.');setData(result);if(!revision)setOwner(result.group)})
@@ -37,7 +37,7 @@ export default function AreaMap({canPlan,onSchedule}:{canPlan:boolean;onSchedule
   if(!element.current)return;
   const instance=L.map(element.current,{preferCanvas:true}).setView([-29.8,-50.1],9);map.current=instance;
   L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,referrerPolicy:'strict-origin-when-cross-origin',attribution:'&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'}).addTo(instance);
-  layer.current=L.layerGroup().addTo(instance);tags.current=orderTags(instance);
+  layer.current=L.layerGroup().addTo(instance);tags.current=orderTags(instance);lost.current=noGpsBox(instance);
   return ()=>{instance.remove();map.current=null};
  },[]);
  const byType=useMemo(()=>data?data.points.filter(point=>(!type||data.types[point[2]]===type)&&(!owner||point[10]===2||point[10]===(owner==='VP'?0:1))):[],[data,type,owner]);
@@ -91,6 +91,11 @@ export default function AreaMap({canPlan,onSchedule}:{canPlan:boolean;onSchedule
   }
   tags.current?.set(labels);
  },[data,groups,current,picked,canPlan]);
+ useEffect(()=>{
+  if(!data)return;
+  lost.current?.set((current?current.points:visible).filter(point=>point[4]===null).map(point=>({order:point[0],geo:point[11],picked:picked.has(point[0]),
+   detail:[data.services[point[7]],!current&&title(data.areas[point[1]]),point[6]&&'AL '+point[6]].filter(Boolean).join(' · ')})),current&&canPlan?toggle:undefined);
+ },[data,visible,current,picked,canPlan]);
  const feeders=useMemo(()=>{const totals=new Map<string,number>();for(const point of current?.points||[])totals.set(point[6]||'Sem AL',(totals.get(point[6]||'Sem AL')||0)+1);return [...totals].sort((a,b)=>b[1]-a[1]).slice(0,8)},[current]);
  return <div className="area-page">
   <div className="area-filters">
@@ -111,7 +116,7 @@ export default function AreaMap({canPlan,onSchedule}:{canPlan:boolean;onSchedule
      <p className="area-total"><b>{number.format(current.points.length)}</b> ordens{data.values&&current.cents>0&&<> · {reais.format(current.cents/100)}</>}</p><Bar counts={current.counts}/>
      <dl>{current.counts.map((value,kind)=>value>0&&<div key={kind}><dt><i style={{background:kinds[kind].color}}/>{kinds[kind].name}</dt><dd>{number.format(value)}</dd></div>)}</dl>
      <h3>Alimentadores com mais ordens</h3><dl>{feeders.map(([name,total])=><div key={name}><dt>{name}</dt><dd>{number.format(total)}</dd></div>)}</dl>
-     {current.unplaced>0&&<p className="muted">{number.format(current.unplaced)} sem coordenada não aparecem no mapa.</p>}
+     {current.unplaced>0&&<p className="muted">{number.format(current.unplaced)} sem GPS: veja no quadro “SEM GPS” do mapa.</p>}
      {canPlan&&<div className="area-pick">{notice&&<p role="status">{notice}</p>}
       {!chosen.length?<p className="muted">Clique nas ordens do mapa para escolher as que quer programar.</p>:<p><b>{chosen.length}</b> {chosen.length===1?'ordem escolhida':'ordens escolhidas'} <button type="button" className="svc-clear" onClick={()=>{setChosen([]);setNotice('')}}><X size={14}/> Limpar</button></p>}
       <button type="button" onClick={pickOnScreen}>Escolher as que estão na tela</button>

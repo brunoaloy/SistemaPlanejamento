@@ -7,7 +7,7 @@ export const gps=(lat:number,lng:number)=>`${lat.toFixed(6)}, ${lng.toFixed(6)}`
 const escape=(value:string)=>value.replace(/[&<>"']/g,char=>`&#${char.charCodeAt(0)};`);
 const hits=(a:Box,b:Box)=>a[0]<b[2]&&b[0]<a[2]&&a[1]<b[3]&&b[1]<a[3];
 
-export const geoText=(geo:string)=>geo?'GEO '+geo:'Sem GEO';
+export const geoText=(geo:string)=>geo?'GEO '+geo:'SEM GPS';
 
 /** Etiquetas com o GEO do poste ao lado do ponto, quando o mapa está perto.
  *  Só entra a que cabe sem cobrir outra etiqueta ou outro ponto; aproximando, as demais aparecem. */
@@ -40,4 +40,29 @@ export function orderTags(map:L.Map){
  }
  map.on('moveend',draw);
  return {set(next:OrderSpot[]){spots=next;draw()}};
+}
+
+export type LostOrder={order:string;geo:string;detail:string;picked?:boolean};
+/** Quadro "SEM GPS" no canto do mapa: ordens sem coordenada na base, que não têm ponto para marcar. */
+export function noGpsBox(map:L.Map){
+ const box=L.DomUtil.create('details','no-gps'),summary=L.DomUtil.create('summary','',box),list=L.DomUtil.create('ul','',box);
+ const control=new L.Control({position:'topright'});control.onAdd=()=>box;control.addTo(map);
+ L.DomEvent.disableClickPropagation(box);L.DomEvent.disableScrollPropagation(box);
+ let orders:LostOrder[]=[],pick:((order:string)=>void)|undefined;
+ function fill(){
+  if(!box.open)return;
+  const top=list.scrollTop;
+  list.replaceChildren(...orders.map(item=>{
+   const row=document.createElement('li'),target=pick?document.createElement('button'):row,name=document.createElement('b'),detail=document.createElement('small');
+   if(target instanceof HTMLButtonElement){target.type='button';target.setAttribute('aria-pressed',String(!!item.picked));target.onclick=()=>pick?.(item.order);row.append(target)}
+   name.textContent=`${item.order} · ${item.geo?'GEO '+item.geo:'sem GEO'}`;detail.textContent=item.detail;target.append(name,detail);
+   return row;
+  }));
+  list.scrollTop=top;
+ }
+ box.addEventListener('toggle',fill);
+ return {set(next:LostOrder[],onPick?:(order:string)=>void){
+  orders=next;pick=onPick;box.hidden=!next.length;if(!next.length)box.open=false;
+  summary.textContent=`SEM GPS · ${next.length.toLocaleString('pt-BR')} ${next.length===1?'ordem':'ordens'}`;fill();
+ }};
 }
