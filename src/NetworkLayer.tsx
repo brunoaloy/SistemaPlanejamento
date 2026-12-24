@@ -19,6 +19,23 @@ const kinds:Record<string,{name:string;one:string;tag:string;color:string}>={
  capacitor:{name:'Capacitores',one:'Capacitor',tag:'CP',color:'#a16207'},
  regulador:{name:'Reguladores',one:'Regulador',tag:'RG',color:'#0e7490'},
  rebaixadora:{name:'Rebaixadoras',one:'Rebaixadora',tag:'RB',color:'#334155'}};
+// Desenhos inspirados nos símbolos de diagrama elétrico, em 16 x 16.
+const shapes:Record<string,string>={
+ trafo:'<circle cx="8" cy="5" r="4"/><circle cx="8" cy="11" r="4"/>',
+ religador:'<path d="M12.8 6A5.2 5.2 0 1 0 13.2 9"/><path d="M13.4 2.6V6.2H9.8"/>',
+ faca:'<path d="M1 11h3M12 11h3M4 11l7-6.5"/><circle cx="4" cy="11" r=".9"/><circle cx="12" cy="11" r=".9"/>',
+ fusivel:'<path d="M1 8h2.5M12.5 8H15"/><rect x="3.5" y="5" width="9" height="6" rx="1"/><path d="M3.5 8h9"/>',
+ repetidora:'<rect x="2.5" y="2.2" width="11" height="4.4" rx="1"/><rect x="2.5" y="9.4" width="11" height="4.4" rx="1"/><path d="M2.5 4.4h11M2.5 11.6h11"/>',
+ telecomandada:'<path d="M1 13h3M12 13h3M4 13l6.5-4.5M5 5.2a4.5 4.5 0 0 1 6 0M3 2.8a7.4 7.4 0 0 1 10 0"/>',
+ chave:'<path d="M1 11h4M11 11h4M5 11l6-6"/>',
+ loop:'<path d="M3 7a5 5 0 0 1 9-2M13 9a5 5 0 0 1-9 2M12.4 1.8V5.2H9M3.6 14.2v-3.4H7"/>',
+ capacitor:'<path d="M1 8h5.4M9.6 8H15M6.4 3v10M9.6 3v10"/>',
+ regulador:'<circle cx="8" cy="8" r="4.4"/><path d="M2.5 13.5l11-11M9.8 2.5h3.7v3.7"/>',
+ rebaixadora:'<circle cx="5.4" cy="5.6" r="3.2"/><circle cx="5.4" cy="10.4" r="3.2"/><path d="M12.6 3v9.4M10.4 10.2l2.2 2.4 2.2-2.4"/>',
+ station:'<path d="M9 1.5L3.5 9H8l-1 5.5L12.5 7H8z" fill="currentColor"/>'};
+const symbol=(kind:string)=>`<svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${shapes[kind]}</svg>`;
+const Tag=({kind,text,color}:{kind:string;text:string;color:string})=><b className="network-tag" style={{background:color}}><i dangerouslySetInnerHTML={{__html:symbol(kind)}}/>{text}</b>;
+const TAG=40,TALL=18;
 // O começo do nome do alimentador é a região; "areas" são os nomes dela na base de dados.
 const regions:Record<string,{name:string;areas:string[]}>={
  ASA:{name:'Arroio do Sal',areas:['ARROIO DO SAL']},ATL:{name:'Atlântida',areas:['ATLANTIDA']},ATL2:{name:'Atlântida 2',areas:[]},ATS:{name:'Atlântida Sul',areas:['ATLANTIDA SUL']},
@@ -105,8 +122,8 @@ export default function NetworkLayer({map,area=''}:{map:L.Map|null;area?:string}
     taken.push([x,y,x+width,y+height]);return true;
    };
    const few=inside.length<=FEW,dots=!few&&(inside.length>BADGES||zoom<NEAR);
-   if(stations)for(const feeder of feeders||[])if(isStation(feeder.name)&&view.contains(feeder.center)){const at=map.latLngToContainerPoint(feeder.center);taken.push([at.x-32,at.y-11,at.x+32,at.y+11])}
-   if(!dots)for(const item of inside){const at=map.latLngToContainerPoint([item.lat,item.lng]);taken.push([at.x-11,at.y+7,at.x+11,at.y+23])}
+   if(stations)for(const feeder of feeders||[])if(isStation(feeder.name)&&view.contains(feeder.center)){const at=map.latLngToContainerPoint(feeder.center);taken.push([at.x-40,at.y-11,at.x+40,at.y+11])}
+   if(!dots)for(const item of inside){const at=map.latLngToContainerPoint([item.lat,item.lng]);taken.push([at.x-TAG/2,at.y+7,at.x+TAG/2,at.y+7+TALL])}
    // O quadro aberto cobre a esquerda do mapa: o nome procura lugar no que sobra.
    const west=open&&map.getSize().x>=700?map.containerPointToLatLng([325,0]).lng:-180;
    for(const name of wanted){
@@ -125,11 +142,11 @@ export default function NetworkLayer({map,area=''}:{map:L.Map|null;area?:string}
     const info=kinds[item.kind],{lat,lng}=item,html=balloon(item);
     // Com muitos na tela, pontos simples; aproximando, a sigla logo abaixo do poste, sem cobrir a ordem que estiver nele.
     if(dots){L.circleMarker([lat,lng],{...style(),radius:4,weight:1,color:'#fff',fillColor:info.color,fillOpacity:1}).bindTooltip(html).bindPopup(html).addTo(target);continue}
-    const at=map.latLngToContainerPoint([lat,lng]),full=26+item.code.length*7+8,named=(few||zoom>=NAMES)&&free(at.x+12,at.y+7,full-23,16);
-    L.marker([lat,lng],{keyboard:false,zIndexOffset:-1000,icon:L.divIcon({className:'network-badge',html:`<span style="background:${info.color}">${info.tag}</span>${named?`<b style="border-color:${info.color}">${escape(item.code)}</b>`:''}`,iconSize:[named?full:22,16],iconAnchor:[11,-7]})}).bindTooltip(html).bindPopup(html).addTo(target);
+    const at=map.latLngToContainerPoint([lat,lng]),full=TAG+item.code.length*7+10,named=(few||zoom>=NAMES)&&free(at.x+TAG/2+1,at.y+7,full-TAG-1,TALL);
+    L.marker([lat,lng],{keyboard:false,zIndexOffset:-1000,icon:L.divIcon({className:'network-badge',html:`<span style="background:${info.color}">${symbol(item.kind)}${info.tag}</span>${named?`<b style="border-color:${info.color}">${escape(item.code)}</b>`:''}`,iconSize:[named?full:TAG,TALL],iconAnchor:[TAG/2,-7]})}).bindTooltip(html).bindPopup(html).addTo(target);
    }
    if(stations)for(const feeder of feeders||[])if(isStation(feeder.name))
-    L.marker(feeder.center,{keyboard:false,icon:L.divIcon({className:'network-badge station',html:`<span>SE ${escape(feeder.name.slice(0,-1))}</span>`,iconSize:[64,22],iconAnchor:[32,11]})}).bindTooltip(`<b>${escape(label(feeder.name))}</b><br>GPS ${gps(...feeder.center)}`).addTo(target);
+    L.marker(feeder.center,{keyboard:false,icon:L.divIcon({className:'network-badge station',html:`<span>${symbol('station')}SE ${escape(feeder.name.slice(0,-1))}</span>`,iconSize:[80,22],iconAnchor:[40,11]})}).bindTooltip(`<b>${escape(label(feeder.name))}</b><br>GPS ${gps(...feeder.center)}`).addTo(target);
   }
   draw();map.on('moveend',draw);return ()=>{map.off('moveend',draw)};
  },[host,equipment,shownKinds,except,stations,feeders,wanted,details,shownPhases,open]);
@@ -177,14 +194,14 @@ export default function NetworkLayer({map,area=''}:{map:L.Map|null;area?:string}
     </fieldset>
     <fieldset><legend>Rede</legend>{(Object.keys(phases) as Phase[]).map(phase=><label key={phase}><input type="checkbox" checked={shownPhases.has(phase)} onChange={()=>setPhases(toggled(shownPhases,phase))}/><i style={{background:phases[phase].color}}/>{phases[phase].name}{chosen.size>0&&<small>{number.format(length(phase))} km</small>}</label>)}</fieldset>
     <fieldset><legend>Equipamentos</legend>
-     <label><input type="checkbox" checked={stations} onChange={seeStations}/><b className="network-tag" style={{background:'#111827'}}>SE</b>Subestações<small>{feeders.filter(feeder=>isStation(feeder.name)).length}</small></label>
+     <label><input type="checkbox" checked={stations} onChange={seeStations}/><Tag kind="station" text="SE" color="#111827"/>Subestações<small>{feeders.filter(feeder=>isStation(feeder.name)).length}</small></label>
      {!chosen.size&&<p role="status">Escolha uma região ou um alimentador para ver os equipamentos.</p>}
      {chosen.size>0&&<input type="search" placeholder="Buscar equipamento pelo número" aria-label="Buscar equipamento" value={wantedCode} onChange={event=>setWantedCode(event.target.value)}/>}
      {Object.entries(kinds).filter(([kind])=>!chosen.size||total(kind)>0).map(([kind,info])=>{
       const items=equipment[kind]||[],query=plain(wantedCode),matches=query?items.filter(item=>plain(item.code).includes(query)):items,listed=chosen.size>0&&(query?matches.length>0:expanded.has(kind));
       if(query&&!matches.length)return null;
       const on=items.filter(isShown).length;
-      return <div key={kind} className="network-kind"><div><label><input type="checkbox" disabled={!chosen.size} checked={on>0&&on===items.length} ref={input=>{if(input)input.indeterminate=on>0&&on<items.length}} onChange={()=>toggleKind(kind)}/><b className="network-tag" style={{background:info.color}}>{info.tag}</b>{info.name}</label>
+      return <div key={kind} className="network-kind"><div><label><input type="checkbox" disabled={!chosen.size} checked={on>0&&on===items.length} ref={input=>{if(input)input.indeterminate=on>0&&on<items.length}} onChange={()=>toggleKind(kind)}/><Tag kind={kind} text={info.tag} color={info.color}/>{info.name}</label>
        {chosen.size>0&&<button type="button" disabled={!!query} aria-expanded={listed} aria-label={`Ver a lista de ${info.name.toLowerCase()}`} onClick={()=>setExpanded(toggled(expanded,kind))}>{number.format(query?matches.length:total(kind))} {listed?'▴':'▾'}</button>}</div>
        {listed&&<ul>{matches.slice(0,ROWS).map(item=><li key={item.id}><input type="checkbox" aria-label={`Mostrar ${info.one.toLowerCase()} ${item.code}`} checked={isShown(item)} onChange={()=>setExcept(toggled(except,item.id))}/><button type="button" title="Ir até ele no mapa" onClick={()=>goTo(item)}>{item.code}<small>{item.extra&&item.extra+' · '}{label(item.feeder)}</small></button></li>)}{matches.length>ROWS&&<li><p>Mostrando {ROWS} de {number.format(matches.length)}. Busque pelo número para achar os outros.</p></li>}</ul>}</div>})}
      {!!plain(wantedCode)&&chosen.size>0&&!Object.values(equipment).some(list=>list.some(item=>plain(item.code).includes(plain(wantedCode))))&&<p>Nenhum equipamento com esse número nos alimentadores marcados.</p>}
