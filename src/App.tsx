@@ -1756,7 +1756,7 @@ setProgramConflict(false);setModalDirty(false);setEditing(p);setOs(p.execution_o
  </aside>
  <main>
  {section==='Calendário'&&!workspaceExpanded&&<nav className="week-shortcuts" aria-label="Atalhos da programação">
-  <button type="button" onClick={()=>setCalendarMenu(open=>!open)} aria-controls="planning-nav" aria-expanded={calendarMenu}><Menu size={17}/> {calendarMenu?'Recolher menu':'Menu'}</button>
+  <button type="button" onClick={()=>setCalendarMenu(open=>!open)} aria-controls="planning-nav" aria-expanded={calendarMenu}><Menu size={17}/> {calendarMenu?'Ver atalhos':'Menu'}</button>
   {!calendarMenu&&<>
     {profileSectionAllowed(currentUser,'Visão Geral')&&navigationButton(['Visão Geral',LayoutDashboard])}
     {dailyItems.filter(([name])=>profileSectionAllowed(currentUser,name)).map(navigationButton)}
@@ -1818,7 +1818,7 @@ setProgramConflict(false);setModalDirty(false);setEditing(p);setOs(p.execution_o
    <div className="cal-corner">Equipe</div>{calendarDates.map(d=><div className="cal-day" key={iso(d)} aria-current={iso(d)===currentDay?'date':undefined}>{DAYS[(d.getDay()+6)%7].slice(0,3)}<b>{String(d.getDate()).padStart(2,'0')}</b></div>)}
    {calendarTeams.filter(t=>!calendarTeamFilter.length||calendarTeamFilter.includes(t)).map(t=><Fragment key={t}><div className="cal-team"><b>{t||'Sem equipe'}</b><small>{teamKind(t)}</small>{canViewCalendarValues&&calendarGoals[t]!==undefined&&<small title={goalWorkdays?`Referência do mês em ${goalWorkdays} dias trabalhados: ${brlPrice.format(calendarGoals[t]*goalWorkdays/100)}`:undefined}>Meta {brlRound.format(calendarGoals[t]/100)}</small>}</div>
     {calendarDates.map(d=>{const day=iso(d),dayPrograms=programsByCell.get(t+'|'+day)??EMPTY_PROGRAMS,items=dayPrograms.filter(p=>visibleIds.has(p.id)).sort((a,b)=>(a.sequence_no||999999)-(b.sequence_no||999999));
-     const overdue=day<currentDay&&dayPrograms.some(p=>!p.program_return_history?.length),unavailable=unavailabilities.filter(u=>u.team_code===t&&u.start_date<=day&&u.end_date>=day),extras=extraCalendarDays.get(t)?.get(day)??[];
+     const overdue=day<currentDay&&dayPrograms.some(p=>!p.status?.trim()&&!p.program_return_history?.length),unavailable=unavailabilities.filter(u=>u.team_code===t&&u.start_date<=day&&u.end_date>=day),extras=extraCalendarDays.get(t)?.get(day)??[];
      const total=calendarServiceTotal(dayPrograms),share=dayPrograms.length?Math.round(total.executed/dayPrograms.length*100):0,overCapacity=showCapacity&&dayPrograms.length>capacityLimit;
      const target=calendarGoals[t],goal=calendarExecutionGoal(target,total);
      const conflict=(dayPrograms.length>0||extras.length>0)&&unavailable.some(item=>item.description==='Turno Inteiro'||item.type.toLocaleLowerCase('pt-BR')==='folga');

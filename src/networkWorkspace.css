@@ -49,6 +49,14 @@
   position:absolute; top:12px; right:12px; width:34px; height:34px; padding:0; color:white; cursor:pointer;
 }
 .shell button.skyline-motion:hover { background:#244574; }
+.shell .overview { grid-template-columns:minmax(0,1fr); }
+.shell .overview > .overview-performance { grid-area:auto; }
+.shell .overview-summary .overview-kpi > div { min-width:0; }
+@media(max-width:1200px){
+  .shell .overview .overview-summary { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .shell .overview-summary .overview-kpi:nth-child(2) { border-right:0; }
+  .shell .overview-summary .overview-kpi:nth-child(-n+2) { border-bottom:1px solid var(--border); }
+}
 .shell .overview .overview-period-bar { display:flex; align-items:center; flex-wrap:wrap; gap:12px; justify-content:flex-start; }
 .shell .overview-period-bar > b { font-size:14px; font-weight:600; }
 .shell .overview-period-bar .overview-week-controls { margin-left:auto; }
