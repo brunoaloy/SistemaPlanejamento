@@ -1977,7 +1977,32 @@ def measurement_budget_items():
    items.append({'id':f'{category}-{index}','type':category,'name':name,'unit':unit,'unit_cents':cents})
  return sorted(items,key=lambda item:(item['type'],service_price_key(item['name']),item['unit'],item['unit_cents']))
 
+PROVISIONAL_ORDER=re.compile(r'(?:SEM|CRIAR)\s+ORDEM\b',re.I)
+def orders_by_indexing(c):
+ # Indexação -> ordens visíveis na Base. A mesma indexação é o mesmo defeito, mesmo que o número da ordem mude.
+ hidden={row[0].strip() for row in c.execute('SELECT execution_order FROM service_base_exclusions')}; found={}
+ for order,indexing in c.execute("SELECT TRIM(execution_order),UPPER(TRIM(indexing)) FROM services WHERE TRIM(COALESCE(execution_order,''))<>'' AND LENGTH(TRIM(COALESCE(indexing,'')))>5 ORDER BY id"):
+  if order not in hidden and order not in found.setdefault(indexing,[]): found[indexing].append(order)
+ return found
+def same_indexing(index, data, order):
+ # Devolve (ordens provisórias, ordens com número) que têm a mesma indexação e outro número.
+ others=[x for x in index.get(str(data.get('INDEXAÇÃO') or '').strip().upper(),[]) if x!=order]
+ return [x for x in others if PROVISIONAL_ORDER.match(x)],[x for x in others if x.isdigit()]
+def latest_service(c, order):
+ return c.execute('SELECT * FROM services WHERE TRIM(execution_order)=? ORDER BY id DESC LIMIT 1',(order,)).fetchone()
+def replace_provisional_order(c, old, new):
+ # A ordem provisória recebeu o número definitivo: programação, retornos e plano acompanham.
+ for table in ('services','program_services','service_return_history','planner_handoffs'):
+  if c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",(table,)).fetchone(): # os repasses só têm tabela depois do primeiro uso
+   c.execute(f'UPDATE {table} SET execution_order=? WHERE TRIM(execution_order)=?',(new,old))
+ for table in ('service_plan_links','service_returns','program_sheet_snapshot'):
+  c.execute(f'UPDATE OR IGNORE {table} SET execution_order=? WHERE TRIM(execution_order)=?',(new,old))
+
+def removable_provisional(c, orders):
+ return [x for x in orders if not c.execute('SELECT 1 FROM program_services WHERE TRIM(execution_order)=?',(x,)).fetchone()]
+
 def build_google_preview(c, rows):
+ index=orders_by_indexing(c); listed={order_text(r.get('ORDEM DE EXECUÇÃO','')) for r in rows}; replaced=set()
  results=[]; seen=set(); counts={'new_count':0,'changed_count':0,'same_count':0,'invalid_count':0,'duplicate_count':0}
  for idx,data_in in enumerate(rows,2):
   line=int(data_in.get('_source_line',idx)) if isinstance(data_in,dict) else idx
@@ -1989,13 +2014,19 @@ def build_google_preview(c, rows):
    results.append({'line':line,'execution_order':os,'kind':'duplicate-paste','issue':'Ordem repetida na própria planilha','data':data,'differences':{}}); counts['duplicate_count']+=1; continue
   seen.add(os)
   oldrow=c.execute('SELECT * FROM services WHERE TRIM(execution_order)=? ORDER BY id DESC LIMIT 1',(os,)).fetchone()
+  replaces=''
+  if not oldrow:
+   provisional,numbered=same_indexing(index,data,os)
+   if PROVISIONAL_ORDER.match(os) and numbered: counts['same_count']+=1; continue
+   if os.isdigit(): replaces=next((x for x in provisional if x not in listed and x not in replaced),'')
+   if replaces: replaced.add(replaces); oldrow=latest_service(c,replaces)
   if not oldrow:
    results.append({'line':line,'execution_order':os,'kind':'new','issue':'Nova ordem','data':data,'differences':{},'_old_snapshot':None}); counts['new_count']+=1; continue
   old=payload(oldrow)
   # Célula vazia na origem não apaga um dado já existente; apenas valores preenchidos são comparados.
   diffs={k:{'old':str(old.get(k,'') or ''),'new':str(v or '')} for k,v in data.items() if str(v or '').strip() and str(old.get(k,'') or '').strip()!=str(v or '').strip()}
   if diffs:
-   results.append({'line':line,'execution_order':os,'kind':'update','issue':'Dados diferentes — requer confirmação','data':data,'differences':diffs,'_old_snapshot':{k:str(old.get(k,'') or '') for k,v in data.items() if str(v or '').strip()}}); counts['changed_count']+=1
+   results.append({'line':line,'execution_order':os,'kind':'update','issue':f'Número novo de {replaces} — requer confirmação' if replaces else 'Dados diferentes — requer confirmação','data':data,'differences':diffs,'replaces':replaces,'_old_snapshot':{k:str(old.get(k,'') or '') for k,v in data.items() if str(v or '').strip()}}); counts['changed_count']+=1
   else:
    counts['same_count']+=1
  return results, counts
@@ -4429,6 +4460,9 @@ class Handler(BaseHTTPRequestHandler):
      if item['kind']=='new':
       if current: raise ValueError(f"A ordem {item['execution_order']} já entrou na base após esta prévia. Consulte novamente.")
       continue
+     if item.get('replaces'):
+      if current: raise ValueError(f"A ordem {item['execution_order']} já entrou na base após esta prévia. Consulte novamente.")
+      current=latest_service(c,item['replaces'])
      if not current: raise ValueError(f"A ordem {item['execution_order']} mudou desde a prévia. Consulte novamente.")
      current_payload=payload(current)
      for key,expected in item.get('_old_snapshot',{}).items():
@@ -4436,7 +4470,8 @@ class Handler(BaseHTTPRequestHandler):
     cur=c.execute('INSERT INTO import_batches(file_name,sheet_name,total_rows,created_at,imported_by) VALUES(?,?,?,?,?)',(f"Google Sheets — {preview['spreadsheet_id'][:12]}",preview['sheet_title'],len(selected),now,actor)); bid=cur.lastrowid
     for item in selected:
      data={str(k):str(v or '').strip() for k,v in item['data'].items()}; os=order_text(item['execution_order']); data['ORDEM DE EXECUÇÃO']=os
-     oldrow=c.execute('SELECT * FROM services WHERE TRIM(execution_order)=? ORDER BY id DESC LIMIT 1',(os,)).fetchone()
+     if item.get('replaces'): replace_provisional_order(c,item['replaces'],os)
+     oldrow=latest_service(c,os)
      if oldrow:
       old=payload(oldrow); merged=dict(old); merged.update({k:v for k,v in data.items() if v!=''})
       # QTD UPS é um campo quantitativo novo; não deve ser confundido com
@@ -5055,18 +5090,28 @@ class Handler(BaseHTTPRequestHandler):
    if path=='/api/base/bulk-preview':
     headers=p.get('headers',[]); rows=p.get('rows',[])
     if not isinstance(headers,list) or not isinstance(rows,list) or not rows: return send(self,400,{'error':'Cole ao menos uma linha com cabeçalho e dados.'})
-    results=[]; seen=set()
+    results=[]; seen=set(); replaced=set()
     with database() as c:
+     index=orders_by_indexing(c)
      for idx,raw in enumerate(rows,1):
       data={str(k):str(v or '').strip() for k,v in raw.items() if str(k) in headers}
       os=order_text(data.get('ORDEM DE EXECUÇÃO',''))
       if not os: results.append({'line':idx,'execution_order':'','kind':'invalid','issue':'ORDEM DE EXECUÇÃO vazia','data':data,'differences':{}}); continue
       if os in seen: results.append({'line':idx,'execution_order':os,'kind':'duplicate-paste','issue':'Ordem repetida na colagem','data':data,'differences':{}}); continue
       seen.add(os)
-      oldrow=c.execute('SELECT * FROM services WHERE TRIM(execution_order)=? ORDER BY id DESC LIMIT 1',(os,)).fetchone()
-      if not oldrow: results.append({'line':idx,'execution_order':os,'kind':'new','issue':'Nova ordem','data':data,'differences':{}}); continue
+      oldrow=latest_service(c,os)
+      provisional,numbered=same_indexing(index,data if data.get('INDEXAÇÃO') or not oldrow else payload(oldrow),os); issue=''; leftovers=[]
+      if PROVISIONAL_ORDER.match(os):
+       if os in replaced: results.append({'line':idx,'execution_order':os,'kind':'duplicate-paste','issue':'Mesma indexação de outra linha da colagem','data':data,'differences':{}}); continue
+       if not oldrow and numbered: results.append({'line':idx,'execution_order':os,'kind':'same','issue':f'Mesma indexação da ordem {numbered[0]}, que já existe','data':data,'differences':{}}); continue
+      elif os.isdigit():
+       if any(x in replaced for x in provisional): results.append({'line':idx,'execution_order':os,'kind':'duplicate-paste','issue':'Mesma indexação de outra linha da colagem','data':data,'differences':{}}); continue
+       if not oldrow and provisional: replaced.add(provisional[0]); oldrow=latest_service(c,provisional[0]); issue=f'Número novo de {provisional[0]} — requer confirmação'
+       elif oldrow: leftovers=removable_provisional(c,provisional)
+      if not oldrow: results.append({'line':idx,'execution_order':os,'kind':'new','issue':f'Nova ordem — a indexação já aparece na ordem {numbered[0]}' if numbered else 'Nova ordem','data':data,'differences':{}}); continue
       old=payload(oldrow); diffs={k:{'old':str(old.get(k,'') or ''),'new':str(v or '')} for k,v in data.items() if str(old.get(k,'') or '').strip()!=str(v or '').strip()}
-      results.append({'line':idx,'execution_order':os,'kind':'update' if diffs else 'same','issue':'Dados diferentes — requer confirmação' if diffs else 'Já existe e está igual','data':data,'differences':diffs})
+      if leftovers: diffs['Linha provisória']={'old':', '.join(leftovers),'new':'sai da Base'}
+      results.append({'line':idx,'execution_order':os,'kind':'update' if diffs else 'same','issue':issue or 'Dados diferentes — requer confirmação' if diffs else 'Já existe e está igual','data':data,'differences':diffs})
     return send(self,200,{'items':results,'new_count':sum(x['kind']=='new' for x in results),'changed_count':sum(x['kind']=='update' for x in results),'same_count':sum(x['kind']=='same' for x in results),'invalid_count':sum(x['kind'] in ('invalid','duplicate-paste') for x in results)})
    if path=='/api/settings': return send(self,405,{'error':'A identificação agora vem da conta autenticada.'})
    if path=='/api/base/bulk-save':
@@ -5075,15 +5120,23 @@ class Handler(BaseHTTPRequestHandler):
     now=datetime.datetime.now().isoformat(timespec='seconds'); inserted=updated=linked=0
     with database() as c:
      actor=require_operator(c)
-     cur=c.execute('INSERT INTO import_batches(file_name,sheet_name,total_rows,created_at,imported_by) VALUES(?,?,?,?,?)',('Cadastro manual em massa','Base de dados',len(items),now,actor)); bid=cur.lastrowid
+     cur=c.execute('INSERT INTO import_batches(file_name,sheet_name,total_rows,created_at,imported_by) VALUES(?,?,?,?,?)',('Cadastro manual em massa','Base de dados',len(items),now,actor)); bid=cur.lastrowid; index=orders_by_indexing(c); replaced=set()
      for item in items:
       data={str(k):str(v or '').strip() for k,v in item.items()}; os=order_text(data.get('ORDEM DE EXECUÇÃO',''))
       if not os: continue
       data['ORDEM DE EXECUÇÃO']=os
-      oldrow=c.execute('SELECT * FROM services WHERE TRIM(execution_order)=? ORDER BY id DESC LIMIT 1',(os,)).fetchone()
+      oldrow=latest_service(c,os)
+      provisional,numbered=same_indexing(index,data if data.get('INDEXAÇÃO') or not oldrow else payload(oldrow),os)
+      provisional=[x for x in provisional if x not in replaced] if os.isdigit() else []; replaces=''
+      if not oldrow and provisional: replaces=provisional[0]; oldrow=latest_service(c,replaces)
+      elif not oldrow and numbered and PROVISIONAL_ORDER.match(os): continue
       if oldrow:
        old=payload(oldrow)
        if os in approved:
+        if replaces: replace_provisional_order(c,replaces,os); replaced.add(replaces)
+        else:
+         for extra in removable_provisional(c,provisional):
+          c.execute('INSERT OR IGNORE INTO service_base_exclusions(execution_order,excluded_by,excluded_at,reason) VALUES(?,?,?,?)',(extra,actor,now,f'Mesma indexação da ordem {os}, que tem o número definitivo.')); replaced.add(extra)
         merged=dict(old); merged.update(data)
         c.execute('UPDATE services SET source_payload=?,execution_order=?,inspection_order=?,indexing=?,inspection_date=?,busbar=?,district=?,execution_status=?,executed_status=? WHERE id=?',(json.dumps(merged,ensure_ascii=False),os,str(merged.get('ORDEM DE INSPEÇÃO') or ''),str(merged.get('INDEXAÇÃO') or ''),str(merged.get('DATA INSPEÇÃO') or ''),str(merged.get('BARRAMENTO') or ''),str(merged.get('CONJUNTO') or ''),str(merged.get('STATUS EXECUÇÃO') or ''),str(merged.get('Executado') or ''),oldrow['id']))
         c.execute('INSERT INTO service_edit_history(execution_order,old_payload,new_payload,changed_by,changed_at,change_type) VALUES(?,?,?,?,?,?)',(os,json.dumps(old,ensure_ascii=False),json.dumps(merged,ensure_ascii=False),actor,now,'Atualização confirmada em massa')); updated+=1

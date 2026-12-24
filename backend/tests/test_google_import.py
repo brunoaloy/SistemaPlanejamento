@@ -452,6 +452,37 @@ class GoogleImportTest(unittest.TestCase):
         self.assertEqual((after["load"],len(after["planned"]),after["items"]),(7,7,[]))
         self.assertIn("333333",{row[3] for row in after["planned"]})
 
+    def test_same_indexing_replaces_provisional_order(self):
+        H=["ORDEM DE EXECUÇÃO","INDEXAÇÃO","BARRAMENTO"]; row=lambda o,x,b="1":dict(zip(H,(o,x,b)))
+        def send(rows,approve=()):
+            items=self.call("/base/bulk-preview","admin-a",{"headers":H,"rows":rows})[1]["items"]
+            chosen=[i["data"] for i in items if i["kind"]=="new" or i["execution_order"] in approve]
+            return items,self.call("/base/bulk-save","admin-a",{"items":chosen,"approved_updates":list(approve)})[1] if chosen else None
+        send([row("SEM ORDEM 1","INDEX0001"),row("SEM ORDEM 2","INDEX0002"),row("9002","INDEX0003"),row("SEM ORDEM 4","INDEX0004")])
+        with closing(self.app.connect()) as db, db:
+            db.execute("INSERT INTO program_services(execution_order,team_code,scheduled_date,created_at,updated_at) VALUES('SEM ORDEM 1','T','2026-12-29','x','x')")
+        items,_=send([row("9001","INDEX0001")])
+        self.assertEqual((items[0]["kind"],items[0]["differences"]["ORDEM DE EXECUÇÃO"]["old"]),("update","SEM ORDEM 1"))
+        _,saved=send([row("9001","INDEX0001","7")],["9001"]); self.assertEqual((saved["inserted"],saved["updated"]),(0,1))
+        with closing(self.app.connect()) as db:
+            self.assertEqual([tuple(r) for r in db.execute("SELECT execution_order,busbar FROM services WHERE indexing='INDEX0001'")],[("9001","7")])
+            self.assertEqual(db.execute("SELECT execution_order FROM program_services").fetchone()[0],"9001")
+        # A provisória antiga colada de novo não volta; a mesma indexação com outro número só avisa.
+        self.assertEqual(send([row("SEM ORDEM 1","INDEX0001")])[0][0]["kind"],"same")
+        items=self.call("/base/bulk-preview","admin-a",{"headers":H,"rows":[row("9009","INDEX0003")]})[1]["items"]
+        self.assertEqual(items[0]["kind"],"new"); self.assertIn("9002",items[0]["issue"])
+        # Número definitivo que já existe: a provisória que sobrou sai da lista.
+        with closing(self.app.connect()) as db, db:
+            db.execute("INSERT INTO services(batch_id,source_row,source_payload,execution_order,indexing,imported_at) SELECT batch_id,9,replace(source_payload,'SEM ORDEM 2','9022'),'9022',indexing,'x' FROM services WHERE execution_order='SEM ORDEM 2'")
+        items,saved=send([row("9022","INDEX0002")],["9022"]); self.assertIn("Linha provisória",items[0]["differences"]); self.assertEqual(saved["updated"],1)
+        with closing(self.app.connect()) as db:
+            self.assertEqual([r[0] for r in db.execute("SELECT execution_order FROM service_base_exclusions")],["SEM ORDEM 2"])
+            google=self.app.build_google_preview(db,[row("9004","INDEX0004"),row("SEM ORDEM 1","INDEX0001")])
+            self.assertEqual([(i["kind"],i["replaces"]) for i in google[0]],[("update","SEM ORDEM 4")])
+        self.app._google_previews["g"]={"user_id":self.user_ids["admin-a"],"created_at":datetime.now(timezone.utc).isoformat(),"sheet_title":"Base","headers":H,"items":google[0],"counts":google[1],"spreadsheet_id":"x","gid":"0"}
+        status,_=self.call("/google-sheets/commit","admin-a",{"preview_id":"g","approved_updates":["9004"]}); self.assertEqual(status,200)
+        with closing(self.app.connect()) as db: self.assertEqual([r[0] for r in db.execute("SELECT execution_order FROM services WHERE indexing='INDEX0004'")],["9004"])
+
     def test_network_from_kml(self):
         import importlib.util,sqlite3,tempfile,zipfile
         path=Path(__file__).resolve().parents[2]/"ferramentas"/"importar_kml.py"
