@@ -1,0 +1,217 @@
+.network-login {
+  --network-sky: #0c2244;
+  --network-horizon: #436cb1;
+  --network-action: #245ae0;
+  --network-on-action: #fff;
+  --surface: #fff;
+  --text: #142f40;
+  --muted: #52697b;
+  --border: #cbd6e1;
+  --network-field: #fff;
+  --network-edge: clamp(18px, 4vw, 72px);
+  position: relative;
+  isolation: isolate;
+  min-height: 100vh;
+  min-height: 100dvh;
+  display: grid;
+  grid-template-rows: auto 1fr auto;
+  grid-template-columns: minmax(0, 1fr);
+  background: var(--network-sky);
+}
+:root[data-theme="dark"] .network-login {
+  --network-sky: #060f24;
+  --network-horizon: #264475;
+  --network-action: #8db7ff;
+  --network-on-action: #0e2357;
+  --surface: #122039;
+  --text: #f2f6fa;
+  --muted: #b6cadb;
+  --border: #485e74;
+  --network-field: #1b2d3d;
+}
+
+.network-scene {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: -1;
+  pointer-events: none;
+}
+.network-scene > svg { width: 100%; height: 100%; display: block; }
+.network-scene::after {
+  content: "";
+  position: absolute;
+  top: 24%;
+  left: 79.5%;
+  transform: translate(-50%, -50%);
+  width: min(23vw, 37vh);
+  aspect-ratio: 1;
+  background: radial-gradient(closest-side, #f1f6fd 24.6%, #a4d6ff62 25.6%, transparent 100%);
+}
+@keyframes network-flow { to { stroke-dashoffset: -540; } }
+@keyframes network-town { to { opacity: .35; } }
+@keyframes network-appear {
+  from { opacity: 0; transform: translateY(17px); }
+  to { opacity: 1; transform: none; }
+}
+.network-scene .network-flow {
+  stroke-dasharray: 4 536;
+  animation: network-flow 6s linear infinite;
+}
+.network-scene .network-twinkle { animation: network-town 3.5s ease-in-out alternate infinite; }
+.network-login[data-paused="true"] .network-scene :is(.network-flow,.network-twinkle) {
+  animation-play-state: paused;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .network-login[data-paused="false"] .auth-card {
+    animation: network-appear .75s cubic-bezier(.22,.8,.24,1) both;
+  }
+}
+
+.network-top, .network-footer {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding: clamp(16px, 4vh, 44px) var(--network-edge);
+  color: #d0e4ff;
+}
+.network-identity {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  font-size: 14px;
+  font-weight: 720;
+  letter-spacing: -.025em;
+  color: #f1f6ff;
+}
+.network-tools { display: flex; }
+.network-tools button, .network-theme {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 42px;
+  height: 42px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  color: inherit;
+  background: transparent;
+  cursor: pointer;
+}
+.network-tools button:hover, .network-theme:hover { background: #ffffff22; }
+.network-tools button:focus-visible, .network-theme:focus-within { outline: 2px solid #fff; }
+.network-theme .appearance-control, .network-theme select {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  width: 100%;
+  min-width: 0;
+  height: 100%;
+  cursor: pointer;
+}
+:root[data-theme="dark"] .network-theme .lucide-moon,
+:root:not([data-theme="dark"]) .network-theme .lucide-sun { display: none; }
+.network-footer { text-align: left; font-size: 12px; line-height: 1.5; }
+.network-footer span:last-child { white-space: nowrap; }
+
+.network-access {
+  width: 100%;
+  margin: 0;
+  max-width: none;
+  padding: 12px 18px 28px;
+  display: grid;
+  place-items: center;
+}
+.network-login .auth-card {
+  width: min(370px, 100%);
+  min-width: 0;
+  padding: 32px 34px;
+  gap: 22px;
+  background: var(--surface);
+  color: var(--text);
+  border: 0;
+  border-radius: 22px;
+  box-shadow: 0 24px 75px #020c244a;
+  overflow-wrap: anywhere;
+}
+.network-login .auth-card h1 {
+  color: var(--text);
+  font-size: 26px;
+  font-weight: 750;
+  line-height: 1.2;
+  letter-spacing: -.045em;
+  text-align: center;
+}
+.network-login .auth-form-heading p, .network-login .auth-card > p {
+  color: var(--muted);
+  text-align: center;
+  font-size: 14px;
+}
+.network-login .auth-state-icon { align-self: center; }
+.network-login .auth-card label { color: var(--text); gap: 7px; font-weight: 600; }
+.network-login .login-username { display: block; position: relative; }
+.network-login :is(.login-username,.password-field-control) > svg {
+  position: absolute;
+  top: 50%;
+  left: 14px;
+  transform: translateY(-50%);
+  pointer-events: none;
+  color: var(--muted);
+}
+.network-login .auth-card input {
+  min-height: 46px;
+  background: var(--network-field);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}
+.network-login .auth-card :is(.login-username,.password-field-control) input { padding-left: 42px; }
+.network-login .auth-card input::placeholder { color: var(--muted); opacity: 1; }
+.network-login .auth-card :is(input,button):focus-visible {
+  outline: 2px solid var(--network-action);
+  outline-offset: 2px;
+}
+.network-login .auth-card .auth-button {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin: 2px 0 0;
+  min-height: 47px;
+  border: 0;
+  border-radius: 12px;
+  background: var(--network-action) !important;
+  color: var(--network-on-action) !important;
+  font: 700 14px var(--app-font);
+  cursor: pointer;
+}
+.network-login .auth-button:not(:disabled):hover { filter: brightness(1.08); }
+.network-login .auth-button:disabled { cursor: wait; }
+.network-login .auth-links {
+  align-items: center;
+  flex-wrap: wrap;
+  color: var(--muted);
+  font-size: 13px;
+  padding: 0;
+}
+.network-login .auth-links button { color: var(--network-action); padding: 6px; }
+.network-login .auth-links button:hover { text-decoration: underline; }
+.network-login .auth-error { display: flex; gap: 8px; line-height: 1.5; }
+.network-login .auth-error svg { flex-shrink: 0; }
+@media (max-width: 600px) {
+  .network-login { background: #07172d; }
+  .network-scene { top: 58px; height: clamp(240px, 68vw, 360px); }
+  .network-scene::after { width: 23%; }
+  .network-top { background: var(--network-sky); padding-block: 8px; }
+  .network-login .auth-card { padding: 28px 22px; gap: 18px; }
+  .network-login .auth-card input { font-size: 16px; }
+  .network-identity { font-size: 12px; gap: 7px; }
+  .network-identity img { width: 32px; height: 32px; }
+  .network-footer { font-size: 11px; }
+  .network-login .network-access { padding: clamp(112px, 36vw, 180px) 14px 12px; }
+}
+@media (max-height: 630px) {
+  .network-top, .network-footer { padding-block: 10px; }
+  .network-access { padding-block: 8px; }
+}

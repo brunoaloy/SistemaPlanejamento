@@ -1,3 +1,5 @@
+import NetworkLogin from './NetworkLogin';
+import {ArrowRight, LockKeyhole} from 'lucide-react';
 import SyncCenter from './SyncCenter';
 import {AccountPreferenceContext,useAccountPreference,isStringArray} from './accountPreferences';
 import PendingCenter from './PendingCenter';
@@ -464,9 +466,9 @@ function DatabaseView({operatorName,onNotice,isAdmin,section,onNavigate,density,
  </section>
 }
 
-function PasswordField({label,value,onChange,autoComplete='new-password',placeholder,minLength=12,required=true,onBlur}:{label:string;value:string;onChange:(value:string)=>void;autoComplete?:string;placeholder?:string;minLength?:number;required?:boolean;onBlur?:()=>void}){
+function PasswordField({icon,label,value,onChange,autoComplete='new-password',placeholder,minLength=12,required=true,onBlur}:{icon?:React.ReactNode;label:string;value:string;onChange:(value:string)=>void;autoComplete?:string;placeholder?:string;minLength?:number;required?:boolean;onBlur?:()=>void}){
  const [visible,setVisible]=useState(false);
- return <label className="password-field"><span>{label}</span><div className="password-field-control"><input required={required} minLength={minLength} type={visible?'text':'password'} autoComplete={autoComplete} value={value} onChange={e=>onChange(e.target.value)} onBlur={onBlur} placeholder={placeholder}/><button type="button" className="password-visibility-toggle" onClick={()=>setVisible(v=>!v)} aria-label={visible?'Ocultar senha':'Mostrar senha'} aria-pressed={visible} title={visible?'Ocultar senha':'Mostrar senha'}>{visible?<EyeOff size={17}/>:<Eye size={17}/>}</button></div></label>;
+ return <label className="password-field"><span>{label}</span><div className="password-field-control">{icon}<input required={required} minLength={minLength} type={visible?'text':'password'} autoComplete={autoComplete} value={value} onChange={e=>onChange(e.target.value)} onBlur={onBlur} placeholder={placeholder}/><button type="button" className="password-visibility-toggle" onClick={()=>setVisible(v=>!v)} aria-label={visible?'Ocultar senha':'Mostrar senha'} aria-pressed={visible} title={visible?'Ocultar senha':'Mostrar senha'}>{visible?<EyeOff size={17}/>:<Eye size={17}/>}</button></div></label>;
 }
 
 const writeModuleLabels={planning:'Programação de serviços',returns:'Retornos de campo',unavailability:'Indisponibilidades',extra_demands:'Demandas extras'};
@@ -492,26 +494,6 @@ function profileSectionAllowed(user:AuthUser|null,section:string){
  return false;
 }
 type AuthMode='loading'|'setup'|'login'|'register'|'pending'|'app';
-function AuthLayout({children}:{children:React.ReactNode}){
- return <div className="auth-shell auth-redesign">
-  <aside className="auth-brand-panel" aria-label="Sistema de Planejamento">
-   <div className="auth-brand-content">
-    <div className="auth-brand-identity"><img src="/planejamento.ico" alt="" width={56} height={56}/><span>Sistema de Planejamento</span></div>
-    <div className="auth-brand-message">
-     <h2>Planejamento de<br/>manutenção</h2>
-     <p>Programação de equipes e acompanhamento dos serviços de campo.</p>
-
-    </div>
-    <small className="auth-brand-footer">Desenvolvido por Gilmar Armichi e Bruno Aloy</small>
-   </div>
-  </aside>
-  <main className="auth-main">
-   <div className="auth-main-inner">{children}</div>
-   <footer className="auth-version">Sistema de Planejamento · V1.3.0</footer>
-  </main>
- </div>;
-}
-
 function AuthScreen({mode,setMode,onAuthenticated}:{mode:AuthMode;setMode:(v:AuthMode)=>void;onAuthenticated:(u:AuthUser)=>void}){
  const [name,setName]=useState(''),[username,setUsername]=useState(''),[password,setPassword]=useState(''),[confirm,setConfirm]=useState(''),[loading,setLoading]=useState(false),[error,setError]=useState('');
  useEffect(()=>{
@@ -524,31 +506,31 @@ function AuthScreen({mode,setMode,onAuthenticated}:{mode:AuthMode;setMode:(v:Aut
   if(mode==='register'){setMode('pending');setPassword('');setConfirm('');return}
   onAuthenticated(d.user);
  }catch(err){setError(err instanceof Error?err.message:'Falha de comunicação com o servidor.')}finally{setLoading(false)}}
- if(mode==='loading')return <AuthLayout><div className="auth-card" role="status"><div className="auth-state-icon"><RefreshCw size={24}/></div><h1>Verificando acesso</h1><p>Aguarde a conexão com o servidor.</p></div></AuthLayout>;
- if(mode==='pending')return <AuthLayout><div className="auth-card"><div className="auth-state-icon"><CheckCircle2 size={26}/></div><h1>Solicitação enviada</h1><p>Seu cadastro está aguardando aprovação de um administrador. Depois da aprovação, entre com seu login e senha.</p><button className="primary auth-button" onClick={()=>setMode('login')}>Voltar para o login</button></div></AuthLayout>;
+ if(mode==='loading')return <div className="auth-card" role="status"><div className="auth-state-icon"><RefreshCw size={24}/></div><h1>Verificando acesso</h1><p>Aguarde a conexão com o servidor.</p></div>;
+ if(mode==='pending')return <div className="auth-card"><div className="auth-state-icon"><CheckCircle2 size={26}/></div><h1>Solicitação enviada</h1><p>Seu cadastro está aguardando aprovação de um administrador. Depois da aprovação, entre com seu login e senha.</p><button className="primary auth-button" onClick={()=>setMode('login')}>Voltar para o login</button></div>;
  const setup=mode==='setup',register=mode==='register',login=mode==='login';
  function changeMode(next:AuthMode){
   setError('');setPassword('');setConfirm('');
   if(next==='register'){setName('');setUsername('')}
   setMode(next);
  }
- return <AuthLayout><form className="auth-card" onSubmit={submit}>
+ return <form className="auth-card" onSubmit={submit}>
   <div className="auth-form-heading">
-   <h1>{setup?'Configuração inicial':register?'Solicitar acesso':'Entrar no sistema'}</h1>
-   <p>{setup?'Crie a conta do primeiro administrador neste computador servidor.':register?'Preencha seus dados para solicitar a aprovação de acesso.':'Use seu login e senha para continuar.'}</p>
+   <h1>{setup?'Configuração inicial':register?'Solicitar acesso':'Acesse sua conta'}</h1>
+   <p>{setup?'Crie a conta do primeiro administrador neste computador servidor.':register?'Preencha seus dados para solicitar a aprovação de acesso.':'Planejamento de manutenção'}</p>
   </div>
   {setup&&<div className="auth-local-warning">Esta etapa só funciona no computador servidor, acessando <b>http://localhost:8766</b>.</div>}
   <div className="auth-fields">
    {(setup||register)&&<label>Nome completo<input required maxLength={100} value={name} onChange={e=>setName(e.target.value)} placeholder="Seu nome" autoComplete="name"/></label>}
-   <label>Login<input required minLength={3} maxLength={32} autoComplete="username" value={username} onChange={e=>setUsername(e.target.value)} placeholder="Digite seu usuário"/></label>
-   <PasswordField label="Senha" value={password} onChange={setPassword} autoComplete={login?'current-password':'new-password'} placeholder={login?'Digite sua senha':'Mínimo de 12 caracteres'}/>
-   {(setup||register)&&<PasswordField label="Confirmar senha" value={confirm} onChange={setConfirm} autoComplete="new-password" placeholder="Repita a senha"/>}
+   <label>Login<span className="login-username"><UserRound size={18} aria-hidden="true"/><input required minLength={3} maxLength={32} autoComplete="username" value={username} onChange={e=>setUsername(e.target.value)} placeholder="Seu usuário"/></span></label>
+   <PasswordField icon={<LockKeyhole size={17} aria-hidden="true"/>} label="Senha" value={password} onChange={setPassword} autoComplete={login?'current-password':'new-password'} placeholder={login?'Sua senha':'Mínimo de 12 caracteres'}/>
+   {(setup||register)&&<PasswordField icon={<LockKeyhole size={17} aria-hidden="true"/>} label="Confirmar senha" value={confirm} onChange={setConfirm} autoComplete="new-password" placeholder="Repita a senha"/>}
   </div>
   {error&&<div className="auth-error" role="alert"><AlertCircle size={17} aria-hidden="true"/><span>{error}</span></div>}
-  <button className="primary auth-button" disabled={loading}>{loading?'Aguarde…':setup?'Criar primeiro administrador':register?'Enviar solicitação':'Entrar no sistema'}</button>
+  <button className="primary auth-button" disabled={loading}>{loading?'Aguarde…':setup?'Criar primeiro administrador':register?'Enviar solicitação':'Entrar no sistema'}{login&&!loading&&<ArrowRight size={18} aria-hidden="true"/>}</button>
   {!setup&&<div className="auth-links">{login?<><span>Primeiro acesso?</span><button type="button" disabled={loading} onClick={()=>changeMode('register')}>Solicitar cadastro</button></>:<button type="button" disabled={loading} onClick={()=>changeMode('login')}>Voltar para o login</button>}</div>}
   {setup&&<small className="auth-note">Use uma senha exclusiva e guarde-a em local seguro.</small>}
- </form></AuthLayout>;
+ </form>;
 }
 
 function UserAdminPanel({onNotice,teams}:{onNotice:(s:string)=>void;teams:Team[]}){
@@ -1729,7 +1711,7 @@ setProgramConflict(false);setModalDirty(false);setEditing(p);setOs(p.execution_o
   if(removing)await removeProgramming(removing);
  }
  const updateWatcher=<UpdateWatcher section={section} busy={busy||modalDirty||routeDirty||orderSaving||returnBulkOpen||!!importData} onBack={()=>{if(currentUser)void refresh()}}/>;
- if(authMode!=='app'||!currentUser)return <>{updateWatcher}<div className="auth-theme">{themeControl}</div><AuthScreen mode={authMode} setMode={setAuthMode} onAuthenticated={handleAuthenticated}/></>;
+ if(authMode!=='app'||!currentUser)return <>{updateWatcher}<NetworkLogin themeControl={themeControl}><AuthScreen mode={authMode} setMode={setAuthMode} onAuthenticated={handleAuthenticated}/></NetworkLogin></>;
  return <AccountPreferenceContext.Provider value={accountId}>{updateWatcher}<div className="shell" data-sidebar={sidebar} data-density={density} data-expanded={workspaceExpanded} data-presentation={section==='Apresentação'}>
  <aside className="side" aria-label="Sistema de Planejamento">
   <div className="brand"><img className="brand-icon" src="/planejamento.ico" alt="" width={38} height={38}/><strong>Sistema de<br/>Planejamento</strong></div>
