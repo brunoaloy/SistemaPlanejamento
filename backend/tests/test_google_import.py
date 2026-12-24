@@ -601,6 +601,11 @@ class GoogleImportTest(unittest.TestCase):
         daily = result["executed_by_team"][team][day]
         self.assertEqual((daily["count"], daily["scheduled"], daily["ups"]), (2, 3, 3.75))
         self.assertEqual(result["ups_by_team"][team][day], 12.75)
+        criteria = quote(json.dumps({"scheduled_date":[day], "team_code":[team]}))
+        status, page = self.call("/program-services/page?filters="+criteria, "admin-a")
+        self.assertEqual(status, 200)
+        self.assertEqual({p["execution_order"]:p["lookup"]["qtd_ups"] for p in page["services"]},
+                         {"601":"1.25","602":"2.5","603":"9"})
         status, result = self.call("/calendar?start=2026-12-01&end=2026-12-31", "admin-a")
         self.assertEqual(status, 200)
         self.assertEqual(len(result["services"]), 3)

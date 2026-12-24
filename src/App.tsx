@@ -1,3 +1,4 @@
+import ServiceFocus from './ServiceFocus';
 import NetworkLogin from './NetworkLogin';
 import {ArrowRight, LockKeyhole, Zap, CirclePlus, Menu} from 'lucide-react';
 import SyncCenter from './SyncCenter';
@@ -227,7 +228,8 @@ function extraNeedsShutdown(demand: ExtraDemand) {
  return mentionsShutdown(demand.si, demand.anomaly_description, demand.reason_observation);
 }
 
-type ExtraDemand={id:number;service_price?:ServicePrice|null;locality:string;occurrence:string;nds:string;team_code:string;scheduled_date:string;completion_date:string;execution_order:string;al:string;component_no:string;busbar:string;anomaly_description:string;defect_qty:string;si:string;reason_observation:string;status:string;month:string;created_by:string;created_at:string;updated_at:string}; type Team={code:string;category:string}; type Unavailability={id:number;group_id:string;start_date:string;end_date:string;team_code:string;type:string;description:string;observation:string;created_by:string;created_at:string;updated_by?:string;updated_at?:string}; type Program={id:number;service_price?:ServicePrice|null;revision:number;summary?:boolean;has_program_return?:boolean;shutdown_mode?:ShutdownMode;support_teams?:string;sequence_no?:number;execution_order:string;origin:string;team_code:string;scheduled_date:string;authorization:string;status:string;reason:string;observation:string;lookup:any;return_history?:any[];program_return_history?:any[]};
+type ExtraDemand={id:number;service_price?:ServicePrice|null;locality:string;occurrence:string;nds:string;team_code:string;scheduled_date:string;completion_date:string;execution_order:string;al:string;component_no:string;busbar:string;anomaly_description:string;defect_qty:string;si:string;reason_observation:string;status:string;month:string;created_by:string;created_at:string;updated_at:string}; type Team={code:string;category:string}; type Unavailability={id:number;group_id:string;start_date:string;end_date:string;team_code:string;type:string;description:string;observation:string;created_by:string;created_at:string;updated_by?:string;updated_at?:string};
+export type Program={id:number;service_price?:ServicePrice|null;revision:number;summary?:boolean;has_program_return?:boolean;shutdown_mode?:ShutdownMode;support_teams?:string;sequence_no?:number;execution_order:string;origin:string;team_code:string;scheduled_date:string;authorization:string;status:string;reason:string;observation:string;lookup:any;return_history?:any[];program_return_history?:any[]};
 
 function shareText(p:Program){return [`Equipe: ${p.team_code||''}`,`Ordem de serviço: ${p.execution_order||''}`,`Descrição do serviço: ${p.lookup?.descricao??''}`,`AL: ${p.lookup?.al??''}`,`N° de comp: ${p.lookup?.comp??''}`,`GEO NOVO: ${p.lookup?.geo_novo??''}`,`GEO ANTIGO: ${p.lookup?.geo_antigo??''}`,`SI: ${p.authorization??''}`,`Origem: ${p.origin??''}`,...(p.shutdown_mode==='with_shutdown'?[`Desligamento: ${[p.team_code,...splitTeams(p.support_teams)].filter(Boolean).join(', ')}`]:[])].join('\n')}
 async function copyTextCompat(text:string):Promise<boolean>{
@@ -973,6 +975,7 @@ export default function App(){
  const refreshRequest=useRef<AbortController|null>(null);
  const [pendingPrograms,setPendingPrograms]=useState<Program[]>([]),[teams,setTeams]=useState<Team[]>([]),[unavailabilities,setUnavailabilities]=useState<Unavailability[]>([]),[extraDemands,setExtraDemands]=useState<ExtraDemand[]>([]),[extraCities,setExtraCities]=useState<string[]>([]),[showAdd,setShowAdd]=useState(false),[editing,setEditing]=useState<Program|null>(null);
  const [cadastroPage,setCadastroPage]=useState(0);
+ const [serviceLayout,setServiceLayout]=useAppearancePreference('planejamento.service-layout','focus',['focus','table'] as const,accountId);
  const [allColumns,setAllColumns]=useAccountPreference('planejamento.cadastro-all-columns',false,(value):value is boolean=>typeof value==='boolean',accountId);
  const [cadastroPageSize,setCadastroPageSize]=useAccountPreference('planejamento.cadastro-page-size',25,(value):value is number=>typeof value==='number'&&[10,25,50,100].includes(value),accountId);
  const [cadastroResult,setCadastroResult]=useState<{key:string;criteria:string;data:CadastroPageData}|null>(null);
@@ -1860,13 +1863,17 @@ setProgramConflict(false);setModalDirty(false);setEditing(p);setOs(p.execution_o
    <button type="button" aria-pressed={cadastroView==='pendentes'} onClick={()=>setCadastroView('pendentes')}>A programar{counts?.pending!==undefined&&<span className="svc-tab-count">{counts.pending}</span>}</button>
    {(!currentUser.profile||['planner','supervisor'].includes(currentUser.profile))&&<button type="button" aria-pressed={cadastroView==='repasses'} onClick={()=>setCadastroView('repasses')}>{ownGroup==='OT'?'Recebidos':ownGroup==='VP'?'Devolvidos':'Repasses'}{counts?.waiting!==undefined&&counts.returned!==undefined&&<span className="svc-tab-count">{ownGroup==='OT'?counts.waiting:ownGroup==='VP'?counts.returned:counts.waiting+counts.returned}</span>}</button>}
   </nav>
+  {cadastroView==='todos'&&<div className="calendar-view-switch layout-switch" role="group" aria-label="Visualização dos serviços">
+    <button type="button" aria-pressed={serviceLayout==='focus'} onClick={()=>setServiceLayout('focus')}>Ordem em foco</button>
+    <button type="button" aria-pressed={serviceLayout==='table'} onClick={()=>setServiceLayout('table')}>Tabela</button>
+  </div>}
   <div className="svc-head-actions">
    {returnDraft&&canReturn&&<span className="draft-resume"><button type="button" disabled={!operatorName||busy} onClick={()=>void openReturnBulk(returnDraft.targets.map(target=>target.id),returnDraft)}><ClipboardList size={16}/> Continuar retorno ({returnDraft.targets.length})</button><button type="button" title="Descartar rascunho do retorno" aria-label="Descartar rascunho do retorno" onClick={()=>{if(window.confirm('Descartar o rascunho do retorno em massa?'))setReturnDraft(null)}}><X size={14}/></button></span>}
    {canPlan&&<button type="button" disabled={!operatorName} onClick={()=>openBulkLaunch(bulkDraft)}><ClipboardList size={16}/> Lançamento em massa{bulkDraft&&<span className="draft-tag">Rascunho</span>}</button>}
    {canPlan&&<button type="button" className="primary" disabled={!operatorName} onClick={openNew}><Plus size={16}/> Novo cadastro</button>}
    <MoreMenu>
     {ownGroup&&<label><input type="checkbox" checked={plannerScope==='all'} onChange={event=>setPlannerScope(event.target.checked?'all':'mine')}/> Ver também os do outro programador</label>}
-    {cadastroView==='todos'&&<label><input type="checkbox" checked={allColumns} onChange={event=>setAllColumns(event.target.checked)}/> Mostrar todas as colunas</label>}
+    {cadastroView==='todos'&&<label><input type="checkbox" checked={allColumns} onChange={event=>{setAllColumns(event.target.checked);setServiceLayout('table')}}/> Mostrar todas as colunas</label>}
     <label><input type="checkbox" checked={density==='compact'} onChange={event=>setDensity(event.target.checked?'compact':'comfortable')}/> Linhas mais juntas</label>
     <hr/>
     <button type="button" onClick={()=>{setSavedCadastroFilters({search,team:teamFilter,date:dateFilter,status:statusFilter,origin:originFilter});setNotice('Filtros salvos para sua conta neste navegador.')}}><Save size={16}/> Salvar filtros atuais</button>
@@ -1891,7 +1898,14 @@ setProgramConflict(false);setModalDirty(false);setEditing(p);setOs(p.execution_o
    {!ownGroup&&<select className="planner-filter" data-active={!!plannerFilter||undefined} aria-label="Programador" value={plannerFilter} onChange={event=>setPlannerFilter(event.target.value)}><option value="">Programador</option><option value="VP">{cadastroData?.planners?.VP||'Linha viva e poda'}</option><option value="OT">{cadastroData?.planners?.OT||'Linha morta e TAT'}</option></select>}
    {(!!search||!!plannerFilter||[teamFilter,dateFilter,statusFilter,originFilter].some(list=>list.length>0))&&<button type="button" className="svc-clear" onClick={()=>{setSearch('');setTeamFilter([]);setDateFilter([]);setStatusFilter([]);setOriginFilter([]);setPlannerFilter('');setReturnBulkSelectedIds([])}}><X size={15}/> Limpar filtros</button>}
   </div>
-  <SpreadsheetCopyArea key={cadastroQuery} className={'tablewrap excel-copy-area svc-table'+(allColumns?' svc-table-all':'')} loading={cadastroLoading}><table>
+  {serviceLayout==='focus'?<ServiceFocus key={cadastroQuery} rows={cadastroRows}
+    selected={selectedReturns} allSelected={matchingCadastroIds.length>0&&selectedCadastroIds.length===matchingCadastroIds.length}
+    busy={busy||!operatorName} showValues={canViewCalendarValues} ownsTeam={ownsTeam} canPlan={canPlan} canReturn={canReturn}
+    onSelect={(id,checked)=>setReturnBulkSelectedIds(old=>checked?[...old,id]:old.filter(value=>value!==id))}
+    onSelectAll={checked=>setReturnBulkSelectedIds(checked?matchingCadastroIds:[])}
+    onDetails={p=>void openEdit(p)} onHistory={setTimelineOrder} onEdit={p=>openQuickEdit([p])}
+    onReturn={p=>void openReturnForProgram(p)} onRemove={p=>void removeProgramming([p])}
+  />:<SpreadsheetCopyArea key={cadastroQuery} className={'tablewrap excel-copy-area svc-table'+(allColumns?' svc-table-all':'')} loading={cadastroLoading}><table>
    <thead><tr><th className="svc-check"><input type="checkbox" aria-label="Selecionar todos os serviços filtrados" title="Seleciona os serviços filtrados de todas as páginas" checked={matchingCadastroIds.length>0&&selectedCadastroIds.length===matchingCadastroIds.length} disabled={!matchingCadastroIds.length} onChange={e=>setReturnBulkSelectedIds(e.target.checked?matchingCadastroIds:[])}/></th>
     {['Ordem','Serviço','Equipe','Data','SI','Situação','Valor',...(allColumns?['Origem','AL','Nº Comp','GEO antigo','GEO novo','Qtd. defeito','Motivo','Observação']:[])].map(name=><th key={name}>{name}</th>)}<th data-column-label="Ações"><span className="sr-only">Ações</span></th></tr></thead>
    <tbody>{cadastroRows.map(p=>{const situation=p.status||(p.scheduled_date?'Programado':'A programar');return <tr key={p.id} data-selected={selectedReturns.has(p.id)||undefined}>
@@ -1905,8 +1919,10 @@ setProgramConflict(false);setModalDirty(false);setEditing(p);setOs(p.execution_o
     <td className="svc-price" title={p.service_price?`Preço por ${p.service_price.unit||'unidade'}`:undefined}>{p.service_price&&<>{brlPrice.format(Number(p.service_price.amount))}{/METRO/i.test(p.service_price.unit||'')&&' / m'}</>}</td>
     {allColumns&&[p.origin,p.lookup?.al,p.lookup?.comp,p.lookup?.geo_antigo,p.lookup?.geo_novo,p.lookup?.qtd_defeito,p.reason,p.observation].map((value,index)=><td key={index}>{value||''}</td>)}
     <td className="svc-actions"><select className="svc-row-menu" title="Ações" aria-label={`Ações da ordem ${p.execution_order}`} value="" onChange={e=>{const action=e.target.value;if(action==='edit')openQuickEdit([p]);if(action==='return')void openReturnForProgram(p);if(action==='unschedule')void removeProgramming([p]);if(action==='history')setTimelineOrder(p.execution_order)}}><option value="">⋯</option><option value="history">Histórico da ordem</option>{canPlan&&<option value="edit" disabled={!operatorName||busy}>Editar programação</option>}{canReturn&&<option value="return" disabled={!operatorName}>{p.has_program_return||p.program_return_history?.length||p.status?'Corrigir retorno':'Registrar retorno'}</option>}{canPlan&&p.scheduled_date&&!p.status&&<option value="unschedule" disabled={busy}>Remover programação</option>}</select></td>
-   </tr>})}</tbody></table></SpreadsheetCopyArea><RecordsPagination label="Paginação do Cadastro de serviços" page={cadastroPage} pageSize={cadastroPageSize} total={cadastroTotal}
+   </tr>})}</tbody></table></SpreadsheetCopyArea>}
+  <RecordsPagination label="Paginação do Cadastro de serviços" page={cadastroPage} pageSize={cadastroPageSize} total={cadastroTotal}
   visibleCount={cadastroRows.length} loading={cadastroLoading} onPage={setCadastroPage} onPageSize={size=>{setCadastroPageSize(size);setCadastroPage(0)}}/>
+  {cadastroLoading&&!cadastroData&&serviceLayout==='focus'&&<p role="status">Carregando serviços…</p>}
   {cadastroError&&<p role="alert">{cadastroError} <button type="button" onClick={()=>setCadastroRevision(value=>value+1)}>Tentar novamente</button></p>}
   {!cadastroLoading&&cadastroData&&!cadastroTotal&&<p>Nenhum cadastro encontrado com esses filtros.</p>}
   {selectedCadastroIds.length>0&&<div className="svc-selection" role="toolbar" aria-label="Ações dos serviços selecionados">

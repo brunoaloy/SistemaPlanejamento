@@ -15,7 +15,7 @@ const calendarGrid:LessonStep={section:'Calendário',target:'.cal-grid',title:'U
 const calendarPanel=(text:string):LessonStep=>({section:'Calendário',target:'.cal-panel',title:'Os serviços do dia',text});
 const newService:LessonStep={section:'Cadastro de serviços',target:'botao:Novo cadastro',title:'Programar uma ordem',text:'Digite o número, clique em Consultar Base de dados, escolha a equipe e a data e salve. O sistema preenche o resto.'};
 const bulk:LessonStep={section:'Cadastro de serviços',target:'botao:Lançamento em massa',title:'Programar várias de uma vez',text:'Cole a coluna de ordens do Excel, consulte e confira a coluna Resultado antes de confirmar. Se fechar no meio, o rascunho fica guardado.'};
-const serviceTable=(text:string):LessonStep=>({section:'Cadastro de serviços',target:'.svc-table',title:'Marque para agir',text});
+const serviceTable=(text:string):LessonStep=>({section:'Cadastro de serviços',target:'.svc-table, .focus-list',title:'Marque para agir',text});
 const filters:LessonStep={section:'Cadastro de serviços',target:'.svc-filters',title:'Filtre a lista',text:'Busque por ordem ou serviço e filtre por equipe, data ou situação.'};
 const warnings:LessonStep={title:'Quando aparecer “Confira antes de programar”',text:'O sistema avisa se a data já passou, se é domingo, se a equipe está de folga ou se a ordem é de outro tipo de equipe. Ele não proíbe: leia o aviso e só confirme se for isso mesmo.'};
 const extras:LessonStep={section:'Demandas Extras',target:'botao:Nova demanda extra',title:'Demandas extras',text:'São os serviços fora do plano. Ela só aparece no calendário quando tem equipe e data de programação.'};
@@ -53,7 +53,7 @@ export const lessons:Record<GuideRole,Lesson[]>={
    {section:'Pendências',target:'.pending-tabs',title:'O que está pendente',text:'Sem retorno são os serviços de dias que já passaram. Tente zerar esta lista todo dia.'},
    {section:'Pendências',target:'.pending-table',title:'Lance o resultado',text:'Informe Executado, Não executado ou Reprogramar. Quando não foi feito, o motivo é obrigatório.'},
    {title:'O motivo muda quem recebe a ordem',text:'Nas ordens de LV, PV e PO que voltam das equipes V e P, sem acesso, poste podre, fio 6 e cabo 4 sem alma vão para o Gustavo. Por clima, continua com o Vinicius. Por isso, escolha o motivo certo.'},
-   {section:'Cadastro de serviços',target:'.svc-table',title:'Vários de uma vez',text:'Marque os serviços e clique em Registrar retorno, na barra que aparece embaixo. Dá para colar do Excel, e o rascunho fica guardado.'},
+   {section:'Cadastro de serviços',target:'.svc-table, .focus-list',title:'Vários de uma vez',text:'Marque os serviços e clique em Registrar retorno, na barra que aparece embaixo. Dá para colar do Excel, e o rascunho fica guardado.'},
    {title:'Depois de fechado',text:'Quando o Financeiro fecha uma ordem, só um administrador pode mudar o retorno dela. Confira antes de confirmar.'}]},
   {title:'O calendário',steps:[calendarBar,calendarGrid,calendarOpen,calendarPanel('Veja a sequência, edite e copie a programação para o WhatsApp da equipe.')]},
   {title:'Programar, extras e folgas',steps:[newService,
