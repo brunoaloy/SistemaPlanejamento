@@ -3308,29 +3308,31 @@ def map_services(c,start,end,team,user=None):
 _network_labels={'key':None,'spots':{}}
 _network_labels_lock=threading.Lock()
 def network_labels(c):
- """Pontos fixos dos nomes: 'label' no tronco do alimentador e 'exit' na saída da subestação. Só recalcula se a rede for importada de novo."""
+ """Pontos fixos dos nomes: 'label' no tronco do alimentador e 'exit' onde ele sai da subestação. Só recalcula se a rede for importada de novo."""
  with _network_labels_lock:
   key=tuple(c.execute('SELECT COUNT(*),MAX(rowid),SUM(LENGTH(data)) FROM network_feeders').fetchone())
   if _network_labels['key']==key: return _network_labels['spots']
-  rows=[(row['feeder'],json.loads(row['data'])['lines'],json.loads(row['summary'])) for row in c.execute('SELECT feeder,data,summary FROM network_feeders ORDER BY feeder')]
+  rows=[(row['feeder'],json.loads(row['data']),json.loads(row['summary'])) for row in c.execute('SELECT feeder,data,summary FROM network_feeders ORDER BY feeder')]
   stations={name[:-1]:summary['center'] for name,_,summary in rows if name.endswith('-')}
+  yards={name[:-1]:data['equipment'] for name,data,_ in rows if name.endswith('-')}
   spots={}; used={}
   def farthest(points,taken):
    # O ponto mais longe dos nomes já colocados na mesma região, para um não cobrir o outro.
    return max(points,key=lambda point:min((route_distance(point,other) for other in taken),default=0))
-  for name,lines,_ in rows:
+  for name,data,_ in rows:
    if name.endswith('-'): continue
+   lines,equipment=data['lines'],data['equipment']
    path=next(([tuple(point) for line in lines[phase] for point in line[1]] for phase in ('tri','bi','mono') if lines.get(phase)),[])
    if not path: continue
-   region=name.split('-')[0]; labels,exits=used.setdefault(region,([],[]))
+   region=name.split('-')[0]; labels=used.setdefault(region,[])
    middle=tuple(sorted(point[axis] for point in path)[len(path)//2] for axis in (0,1))
    near=sorted(set(path),key=lambda point:(route_distance(point,middle),point)); near=near[:max(1,len(near)//4)]
    spot={'label':farthest(near[::max(1,len(near)//150)],labels) if labels else near[0]}; labels.append(spot['label'])
    station=stations.get(region)
    if station:
-    # Saída: poste do tronco entre 200 e 800 metros da subestação.
-    close=sorted(point for point in set(path) if .2<=route_distance(point,station)<=.8)
-    if close: spot['exit']=farthest(close[::max(1,len(close)//150)],exits); exits.append(spot['exit'])
+    # Saída: o religador da subestação com o nome do alimentador; linha de ligação não tem, e vale o ponto dela mais perto.
+    breaker=next(((lat,lng) for source in (equipment,yards[region]) for text,lat,lng in source.get('religador',[]) if text.strip()==name),None)
+    spot['exit']=breaker or min((tuple(point) for phase in lines.values() for line in phase for point in line[1]),key=lambda point:route_distance(point,station))
    spots[name]=spot
   _network_labels.update(key=key,spots=spots)
   return spots

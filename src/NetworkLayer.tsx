@@ -41,8 +41,9 @@ const regions:Record<string,{name:string;areas:string[]}>={
  ASA:{name:'Arroio do Sal',areas:['ARROIO DO SAL']},ATL:{name:'Atlântida',areas:['ATLANTIDA']},ATL2:{name:'Atlântida 2',areas:[]},ATS:{name:'Atlântida Sul',areas:['ATLANTIDA SUL']},
  CPN:{name:'Capão Novo',areas:['CAPAO NOVO']},MOS:{name:'Mostardas',areas:['MOSTARDAS']},OSO1:{name:'Osório 1',areas:['OSORIO 1']},OSO2:{name:'Osório 2',areas:['OSORIO 2']},PIN:{name:'Pinhal',areas:['PINHAL']},
  PMR:{name:'Palmares do Sul',areas:['PALMARES DO SUL']},SAO:{name:'Santo Antônio',areas:['SANTO ANTONIO']},TAR:{name:'Terra de Areia',areas:['TERRA DE AREIA']},TOR:{name:'Torres',areas:['TORRES 1','TORRES']},TRA:{name:'Tramandaí',areas:['TRAMANDAI']}};
+const roof=(feeder:Feeder):[number,number]=>[Math.max(feeder.bounds[0][0],feeder.bounds[1][0]),feeder.center[1]];
 const regionOf=(feeder:string)=>feeder.split('-')[0];
-const BADGES=350,NEAR=14,NAMES=16,FEW=40,ROWS=150;
+const BADGES=350,NEAR=14,NAMES=16,YARD=17,FEW=40,ROWS=150;
 const number=new Intl.NumberFormat('pt-BR',{maximumFractionDigits:1});
 const escape=(value:string)=>value.replace(/[&<>"']/g,char=>`&#${char.charCodeAt(0)};`);
 const plain=(value:string)=>value.toUpperCase().replace(/[^A-Z0-9]/g,'');
@@ -122,16 +123,34 @@ export default function NetworkLayer({map,area=''}:{map:L.Map|null;area?:string}
     taken.push([x,y,x+width,y+height]);return true;
    };
    const few=inside.length<=FEW,dots=!few&&(inside.length>BADGES||zoom<NEAR);
-   for(const feeder of feeders||[])if(isStation(feeder.name)&&(stations||chosen.has(feeder.name))&&view.contains(feeder.center)){const at=map.latLngToContainerPoint(feeder.center);taken.push([at.x-40,at.y-11,at.x+40,at.y+11])}
+   for(const feeder of feeders||[])if(isStation(feeder.name)&&(stations||chosen.has(feeder.name))&&view.contains(feeder.center)){const at=map.latLngToContainerPoint(roof(feeder));taken.push([at.x-40,at.y-22,at.x+40,at.y])}
    if(!dots)for(const item of inside){const at=map.latLngToContainerPoint([item.lat,item.lng]);taken.push([at.x-TAG/2,at.y+7,at.x+TAG/2,at.y+7+TALL])}
    // Cada nome tem ponto fixo na rede e nunca muda de lugar: sem espaço, ele só não aparece até aproximar.
    const names=(feeders||[]).filter(feeder=>chosen.has(feeder.name)&&!isStation(feeder.name));
-   for(const [spots,exit] of [[names.map(feeder=>feeder.label),false],[zoom>=NEAR?names.map(feeder=>feeder.exit):[],true]] as const)spots.forEach((spot,index)=>{
-    if(!spot||!view.contains(spot))return;
-    const text=names[index].name,width=text.length*8+16+(exit?14:0),at=map.latLngToContainerPoint(spot);
-    if(!free(at.x-width/2,at.y-11,width,22))return;
-    L.marker(spot,{interactive:false,keyboard:false,zIndexOffset:500,icon:L.divIcon({className:'network-name',html:`<span>${escape(text)}${exit?' ↗':''}</span>`,iconSize:[width,22],iconAnchor:[width/2,11]})}).addTo(target);
-   });
+   // Perto da subestação: um ponto em cada saída, no lugar exato do KML, e o nome ao lado, ligado por uma linha.
+   if(zoom>=YARD)for(const region of new Set(names.map(feeder=>regionOf(feeder.name)))){
+    const exits=names.filter(feeder=>feeder.exit&&regionOf(feeder.name)===region).map(feeder=>({name:feeder.name,spot:feeder.exit!,at:map.latLngToContainerPoint(feeder.exit!)}));
+    if(!exits.some(item=>view.contains(item.spot)))continue;
+    const xs=exits.map(item=>item.at.x),ys=exits.map(item=>item.at.y),center=(Math.min(...xs)+Math.max(...xs))/2,left=Math.min(Math.min(...xs)-34,center-46),right=Math.max(Math.max(...xs)+34,center+46);
+    // As colunas começam abaixo da placa da subestação.
+    const station=(feeders||[]).find(feeder=>feeder.name===region+'-'),plate=station?map.latLngToContainerPoint(roof(station)).y:-1e6;
+    const middle=Math.max((Math.min(...ys)+Math.max(...ys))/2,plate+14+(Math.ceil(exits.length/2)-1)/2*23);
+    // Saídas em fila de cima para baixo alternam os lados; em fila de lado, metade para cada um. Assim as linhas quase não se cruzam.
+    const tall=Math.max(...ys)-Math.min(...ys)>Math.max(...xs)-Math.min(...xs),order=[...exits].sort((a,b)=>tall?a.at.y-b.at.y:a.at.x-b.at.x),onLeft=(index:number)=>tall?index%2===0:index<Math.ceil(order.length/2);
+    for(const [side,x] of [[order.filter((_,index)=>onLeft(index)),left],[order.filter((_,index)=>!onLeft(index)),right]] as const)[...side].sort((a,b)=>a.at.y-b.at.y).forEach((item,row,list)=>{
+     const y=middle+(row-(list.length-1)/2)*23,width=item.name.length*8+16,west=x===left,end=map.containerPointToLatLng([x,y]);
+     taken.push([west?x-width:x,y-11,west?x:x+width,y+11]);
+     L.polyline([item.spot,end],{color:'#17263a',weight:1.5,interactive:false}).addTo(target);
+     L.circleMarker(item.spot,{radius:5,weight:2,color:'#fff',fillColor:'#17263a',fillOpacity:1}).bindTooltip(`<b>Saída do ${escape(item.name)}</b><br>GPS ${gps(...item.spot)}`).addTo(target);
+     L.marker(end,{interactive:false,keyboard:false,zIndexOffset:600,icon:L.divIcon({className:'network-name',html:`<span>${escape(item.name)}</span>`,iconSize:[width,22],iconAnchor:[west?width:0,11]})}).addTo(target);
+    });
+   }
+   for(const feeder of names){
+    if(!feeder.label||!view.contains(feeder.label))continue;
+    const width=feeder.name.length*8+16,at=map.latLngToContainerPoint(feeder.label);
+    if(!free(at.x-width/2,at.y-11,width,22))continue;
+    L.marker(feeder.label,{interactive:false,keyboard:false,zIndexOffset:500,icon:L.divIcon({className:'network-name',html:`<span>${escape(feeder.name)}</span>`,iconSize:[width,22],iconAnchor:[width/2,11]})}).addTo(target);
+   }
    for(const item of inside){
     const info=kinds[item.kind],{lat,lng}=item,html=balloon(item);
     // Com muitos na tela, pontos simples; aproximando, a sigla logo abaixo do poste, sem cobrir a ordem que estiver nele.
@@ -140,7 +159,7 @@ export default function NetworkLayer({map,area=''}:{map:L.Map|null;area?:string}
     L.marker([lat,lng],{keyboard:false,zIndexOffset:-1000,icon:L.divIcon({className:'network-badge',html:`<span style="background:${info.color}">${symbol(item.kind)}${info.tag}</span>${named?`<b style="border-color:${info.color}">${escape(item.code)}</b>`:''}`,iconSize:[named?full:TAG,TALL],iconAnchor:[TAG/2,-7]})}).bindTooltip(html).bindPopup(html).addTo(target);
    }
    for(const feeder of feeders||[])if(isStation(feeder.name)&&(stations||chosen.has(feeder.name)))
-    L.marker(feeder.center,{keyboard:false,icon:L.divIcon({className:'network-badge station',html:`<span>${symbol('station')}SE ${escape(feeder.name.slice(0,-1))}</span>`,iconSize:[80,22],iconAnchor:[40,11]})}).bindTooltip(`<b>${escape(label(feeder.name))}</b><br>GPS ${gps(...feeder.center)}`).addTo(target);
+    L.marker(roof(feeder),{keyboard:false,icon:L.divIcon({className:'network-badge station',html:`<span>${symbol('station')}SE ${escape(feeder.name.slice(0,-1))}</span>`,iconSize:[80,22],iconAnchor:[40,22]})}).bindTooltip(`<b>${escape(label(feeder.name))}</b><br>GPS ${gps(...feeder.center)}`).addTo(target);
   }
   draw();map.on('moveend',draw);return ()=>{map.off('moveend',draw)};
  },[host,equipment,shownKinds,except,stations,feeders,chosen]);

@@ -459,7 +459,7 @@ class GoogleImportTest(unittest.TestCase):
         mark=lambda name,kind,*points: f"<Placemark><name>{name}</name><{kind}><coordinates>{' '.join(f'{lng},{lat},0' for lat,lng in points)}</coordinates></{kind}></Placemark>"
         folder=lambda name,*items: f"<Folder><name>{name}</name>{''.join(items)}</Folder>"
         a,b,c,d=(-29.9,-50.1),(-29.901,-50.1),(-29.902,-50.1),(-29.901,-50.101)
-        pin=folder("REDE TRIFASICA",folder("4#A",mark("4#A","LineString",a,b),mark("4#A","LineString",c,b)))+folder("REDE MONOFASICA",folder("4#S",mark("4#S","LineString",b,d)))+folder("TRANSFORMADOR",mark("123456789 - 45","Point",c))+folder("POSTES",mark("111111","Point",a),mark("222222","Point",b),mark("PIN-1","Point",b))
+        pin=folder("REDE TRIFASICA",folder("4#A",mark("4#A","LineString",a,b),mark("4#A","LineString",c,b)))+folder("REDE MONOFASICA",folder("4#S",mark("4#S","LineString",b,d)))+folder("TRANSFORMADOR",mark("123456789 - 45","Point",c))+folder("RELIGADOR",mark("PIN-7","Point",d))+folder("POSTES",mark("111111","Point",a),mark("222222","Point",b),mark("PIN-1","Point",b))
         with tempfile.TemporaryDirectory() as folder_name:
             archive=Path(folder_name)/"rede.zip"
             with zipfile.ZipFile(archive,"w") as pack:
@@ -469,11 +469,11 @@ class GoogleImportTest(unittest.TestCase):
         self.assertEqual((poles,repeated,ignored),([("111111",-29.9,-50.1,"PIN-7")],1,{}))
         with closing(self.app.connect()) as db,db: db.executemany("INSERT INTO network_feeders VALUES(?,?,?)",feeders)
         listed=self.call("/map/network","usuario")[1]["feeders"]
-        self.assertIn(tuple(listed[1]["label"]),[a,b,c]); self.assertNotIn("label",listed[0])
-        self.assertEqual([row["name"] for row in listed],["PIN-","PIN-7"]); self.assertEqual((listed[1]["km"],listed[1]["equipment"]),({"tri":.2,"mono":.1},{"trafo":1}))
+        self.assertIn(tuple(listed[1]["label"]),[a,b,c]); self.assertNotIn("label",listed[0]); self.assertEqual(tuple(listed[1]["exit"]),d)  # a saída é o religador com o nome do alimentador
+        self.assertEqual([row["name"] for row in listed],["PIN-","PIN-7"]); self.assertEqual((listed[1]["km"],listed[1]["equipment"]),({"tri":.2,"mono":.1},{"trafo":1,"religador":1}))
         network=self.call("/map/network?feeder=PIN-7","usuario")[1]["network"]["PIN-7"]
         line=network["lines"]["tri"]; self.assertEqual((len(line),line[0][0],sorted(map(tuple,line[0][1]))),(1,"4#A",sorted([a,b,c])))
-        self.assertEqual(network["equipment"],{"trafo":[["123456789 - 45",*c]]})
+        self.assertEqual(network["equipment"],{"trafo":[["123456789 - 45",*c]],"religador":[["PIN-7",*d]]})
         self.assertEqual(self.call("/map/network?"+"&".join("feeder=X" for _ in range(21)),"usuario")[0],400)
 
     def test_service_type_matches_team_type(self):
