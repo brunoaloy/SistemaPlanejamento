@@ -187,7 +187,7 @@ export default function SmartPlanning({teams,submit,onAdjust,onChanged}:{teams:s
    {rain&&<p className="plan-rain"><CloudRain size={17}/> Previsão de {result!.weather!.kind==='storm'?'chuva com trovoada':'chuva'} em Osório neste dia{result!.weather!.when.length?' '+result!.weather!.when.map(name=>PERIODS[name]||name).join(' e '):''}.</p>}
   </section>
   <div className="plan-layout">
-   <div ref={element} className="services-map plan-map" data-placing={placing||undefined} role="region" aria-label="Mapa da sugestão"/><NetworkLayer map={board}/>
+   <div ref={element} className="services-map plan-map" data-placing={placing||undefined} role="region" aria-label="Mapa da sugestão"/><NetworkLayer map={board} area={area}/>
    <aside className="plan-list" aria-busy={busy==='all'}>
     {!result&&<p className="muted">{busy==='all'?'Procurando os serviços mais próximos entre si…':options?`${orders(options.counts.ready)} prontas para programar nas suas equipes. Escolha as equipes e peça a sugestão.`:'Lendo a base de dados…'}</p>}
     {result?.groups.map(group=>{const items=chosen(group),shown=open===group.team,path=dayRoute(result.base,group,items),road=routes[routeKey(path)],cents=(group.planned_cents||0)+selectedCents(group),places=[...new Set(items.map(item=>title(item.area)))];return <article key={group.team} className="plan-group" data-open={shown||undefined}>

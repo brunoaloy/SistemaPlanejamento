@@ -108,7 +108,7 @@ export default function AreaMap({canPlan,onSchedule}:{canPlan:boolean;onSchedule
   </div>
   {error&&<p role="alert" className="warning">{error}</p>}
   <div className="area-layout">
-   <div ref={element} className="services-map area-map" role="region" aria-label="Mapa das áreas"/><NetworkLayer map={board}/>
+   <div ref={element} className="services-map area-map" role="region" aria-label="Mapa das áreas"/><NetworkLayer map={board} area={area!==null&&data?data.areas[area]:''}/>
    <aside className="area-list" aria-busy={!data}>
     {!data&&!error&&<p className="muted">Calculando as áreas…</p>}
     {data&&!current&&<><h2>{number.format(visible.length)} ordens em {groups.length} áreas</h2>
