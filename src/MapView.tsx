@@ -1,6 +1,7 @@
 import {useEffect,useRef,useState} from 'react';
 import L from 'leaflet';
-import {geoText,gps,noGpsBox,orderTags} from './orderTags';
+import NetworkLayer from './NetworkLayer';
+import {geoText,gps,kmlNote,noGpsBox,orderTags} from './orderTags';
 import 'leaflet/dist/leaflet.css';
 import {MapPinned,RefreshCw,Map as MapIcon,Activity,Route,Save} from 'lucide-react';
 import {br} from './calendarDates';
@@ -41,6 +42,7 @@ export default function MapView({teams,initialDate,initialTeam,canPlan=false,sub
  const [loading,setLoading]=useState(false);
  const element=useRef<HTMLDivElement>(null);
  const map=useRef<L.Map|null>(null);
+ const [board,setBoard]=useState<L.Map|null>(null);
  const layer=useRef<L.LayerGroup|null>(null);
  const tags=useRef<ReturnType<typeof orderTags>|null>(null),lost=useRef<ReturnType<typeof noGpsBox>|null>(null);
 
@@ -54,7 +56,7 @@ export default function MapView({teams,initialDate,initialTeam,canPlan=false,sub
   });
   street.on('tileerror',()=>setTileError(true)).addTo(instance);
   instance.on('zoomend',()=>setMapZoom(instance.getZoom()));
-  layer.current=L.layerGroup().addTo(map.current);tags.current=orderTags(instance);lost.current=noGpsBox(instance);
+  layer.current=L.layerGroup().addTo(map.current);tags.current=orderTags(instance);lost.current=noGpsBox(instance);setBoard(instance);
   const container=element.current;
   const openPhoto=(event:MouseEvent)=>{
    const link=(event.target as HTMLElement).closest('.map-photos a') as HTMLAnchorElement|null;
@@ -135,7 +137,7 @@ export default function MapView({teams,initialDate,initialTeam,canPlan=false,sub
    for(const list of places.values()){
     const on=list.some(item=>picked.has(item.order));
     L.circleMarker([list[0].lat,list[0].lng],{radius:list[0].meters?7:12,weight:3,color:'#111827',fillColor:on?'#111827':'#fff',fillOpacity:1})
-     .bindTooltip(`<b>${escape(geoText(list[0].geo))}</b> · sem data<br>${list.slice(0,6).map(item=>`${escape(item.order)} · ${escape(item.description||'Sem descrição')}`).join('<br>')}${list.length>6?`<br>e mais ${list.length-6}`:''}`)
+     .bindTooltip(`<b>${escape(geoText(list[0].geo))}</b> · sem data<br>${list.slice(0,6).map(item=>`${escape(item.order)} · ${escape(item.description||'Sem descrição')}`).join('<br>')}${list.length>6?`<br>e mais ${list.length-6}`:''}${kmlNote(list[0].geo)}`)
      .on('click',()=>pick(list.map(item=>item.order))).addTo(layer.current);
    }
    if(mode==='route'&&ordered.length>1)L.polyline(ordered.map(point=>[point.lat,point.lng] as [number,number]),{color:'#25599b',weight:4,opacity:.85,dashArray:'7 5'}).addTo(layer.current);
@@ -151,7 +153,7 @@ export default function MapView({teams,initialDate,initialTeam,canPlan=false,sub
    return {tip:html+activityNote+photoCount,popup:html+activityNote+gallery};
   };
   for(const point of visible){
-   const together=spots.get(point.lat+','+point.lng)!,place=`<br>GPS ${gps(point.lat,point.lng)}`,others=together.length-1;
+   const together=spots.get(point.lat+','+point.lng)!,place=`<br>GPS ${gps(point.lat,point.lng)}${kmlNote(point.geo)}`,others=together.length-1;
    const position=mode==='route'&&route?route.ids.indexOf(point.id)+1:0;
    const marker=position?L.marker([point.lat,point.lng],{icon:L.divIcon({className:'map-route-number',html:String(position),iconSize:[26,26],iconAnchor:[13,13]})}):L.circleMarker([point.lat,point.lng],{radius:point.siga_status?8:7,weight:point.siga_status?4:2,color:sigaRing(point.siga_status),fillColor:colors[point.team]||'#475569',fillOpacity:.9});
    marker.bindTooltip(()=>details(point).tip+place+(others?`<br><b>Mais ${others} ${others===1?'ordem':'ordens'} neste ponto.</b> Clique para ver.`:''))
@@ -222,7 +224,7 @@ export default function MapView({teams,initialDate,initialTeam,canPlan=false,sub
    <div className="map-legend"><b>Status no SIGA</b><span><i style={{background:'#fff',border:'3px solid #16a34a'}}/>Concluído</span><span><i style={{background:'#fff',border:'3px solid #f59e0b'}}/>Iniciado ou em deslocamento</span><span><i style={{background:'#fff',border:'3px solid #dc2626'}}/>Cancelado ou não concluído</span><span><i style={{background:'#fff',border:'1px solid #94a3b8'}}/>Pendente ou sem dado</span></div>
    {shownTeams.length>0&&<div className="map-legend"><b>Equipes</b>{shownTeams.map(code=><span key={code}><i style={{background:colors[code]||'#475569'}}/>{code}</span>)}</div>}
   </section>
-  <section className="panel map-panel" data-map-mode={mode}><div ref={element} className="services-map" role="region" aria-label="Mapa de serviços"/></section>
+  <section className="panel map-panel" data-map-mode={mode}><div ref={element} className="services-map" role="region" aria-label="Mapa de serviços"/><NetworkLayer map={board}/></section>
   {viewer&&<div className="photo-viewer" role="dialog" aria-modal="true" aria-label="Foto do SIGA" onClick={()=>setViewer(null)}>
    <div className="photo-viewer-box" onClick={event=>event.stopPropagation()}>
     <div className="photo-viewer-head"><b>{viewer.title}</b><span>Foto {viewer.index+1} de {viewer.photos.length}</span><button type="button" onClick={()=>setViewer(null)} aria-label="Fechar">✕</button></div>

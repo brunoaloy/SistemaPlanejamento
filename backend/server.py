@@ -145,7 +145,7 @@ PROFILE_READ={
  '/api/auth/me','/api/account/tutorial','/api/feedback/mine','/api/settings','/api/teams','/api/calendar','/api/unavailabilities',
  '/api/program-services/page','/api/program-services','/api/program-services/lookup',
  '/api/program-services/bulk-preview','/api/extra-demands','/api/extra-demands/cities',
- '/api/my-day','/api/emergency-calendar','/api/services/return-history','/api/services/timeline','/api/activities','/api/map/services','/api/map/nearby','/api/operations/pending','/api/calendar/route-preview','/api/shutdowns/today','/api/map/unscheduled','/api/planner-handoffs'
+ '/api/my-day','/api/emergency-calendar','/api/services/return-history','/api/services/timeline','/api/activities','/api/map/services','/api/map/nearby','/api/map/network','/api/operations/pending','/api/calendar/route-preview','/api/shutdowns/today','/api/map/unscheduled','/api/planner-handoffs'
 }
 PROFILE_SUPERVISOR_READ={'/api/services','/api/services/schema','/api/services/filter-options','/api/services/data','/api/elisandro','/api/elisandro/changes','/api/bulk-change-audit'}
 PROFILE_FINANCE_READ={'/api/service-prices','/api/reports/reasons','/api/reports/daily','/api/reports/weekly',
@@ -318,6 +318,22 @@ def coordinates(source):
  lat=parse_coordinate(source.get('LATITUDE DEFEITO'),90); lng=parse_coordinate(source.get('LONGITUDE DEFEITO'),180)
  return (lat,lng) if lat is not None and lng is not None else None
 
+def feeder_key(value):
+ """PIN7, PIN-07 e PIN-7 são o mesmo alimentador."""
+ text=re.sub(r'\s','',str(value or '')).upper(); match=re.fullmatch(r'([A-Z]+)-?0*(\d+)',text)
+ return f'{match[1]}-{match[2]}' if match else text
+
+def kml_points(c,sources):
+ """{ordem: posição} pelos postes do KML da rede (ferramentas/importar_kml.py), para as fontes recebidas.
+ Só com GEO de número puro e no mesmo alimentador: DEL_, REV_ e VET_ seguem outra numeração e apontariam outro poste."""
+ wanted={}
+ for order,source in sources.items():
+  match=re.fullmatch(r'0*(\d{5,})(?:\.\d+)?',str(source.get('GEO NOVO') or source.get('GEO ANTIGO') or '').strip())
+  if match: wanted[order]=match[1]
+ if not wanted: return {}
+ poles={row['geo']:row for row in c.execute('SELECT geo,lat,lng,feeders FROM pole_positions WHERE geo IN (SELECT value FROM json_each(?))',(json.dumps(sorted(set(wanted.values()))),))}
+ return {order:(poles[geo]['lat'],poles[geo]['lng']) for order,geo in wanted.items() if geo in poles and feeder_key(sources[order].get('AL')) in poles[geo]['feeders'].split(',')}
+
 def activity_page(c,user,order='',category='',team='',start='',end='',limit=25,offset=0):
  # Os eventos são derivados do histórico operacional existente, com escopo de equipe.
  if limit not in (25,50,100) or not 0<=offset<=100000:
@@ -375,7 +391,8 @@ def route_preview(c,team,date):
  rows=c.execute('SELECT id,execution_order,revision FROM program_services WHERE team_code=? AND scheduled_date=? ORDER BY CASE WHEN sequence_no=0 THEN 999999 ELSE sequence_no END,id',(team,date)).fetchall()
  if len(rows)>300: raise InvalidRequest('A rota tem mais de 300 serviços. Organize-a em etapas.')
  sources=latest_service_payloads(c,(row['execution_order'] for row in rows))
- points={row['id']:coordinates(sources.get(row['execution_order']) or {}) for row in rows}
+ lost=kml_points(c,{order:source for order,source in sources.items() if not coordinates(source)})
+ points={row['id']:coordinates(sources.get(row['execution_order']) or {}) or lost.get(row['execution_order']) for row in rows}
  original=[row['id'] for row in rows]; located=[key for key in original if points[key]]
  def length(ids):
   return sum(route_distance(points[a],points[b]) for a,b in zip(ids,ids[1:]))
@@ -395,6 +412,8 @@ def init_db():
   c.execute('PRAGMA journal_mode=WAL')
   ensure_siga_tables(c)
   c.executescript('''
+  CREATE TABLE IF NOT EXISTS pole_positions(geo TEXT PRIMARY KEY,lat REAL NOT NULL,lng REAL NOT NULL,feeders TEXT NOT NULL);
+  CREATE TABLE IF NOT EXISTS network_feeders(feeder TEXT PRIMARY KEY,summary TEXT NOT NULL,data TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS security_events(id INTEGER PRIMARY KEY,event TEXT NOT NULL,ip TEXT NOT NULL,user_id INTEGER,created_at TEXT NOT NULL);
   CREATE INDEX IF NOT EXISTS idx_security_events_created ON security_events(created_at);
   CREATE TABLE IF NOT EXISTS permission_audit(id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL, account TEXT NOT NULL, actor TEXT NOT NULL, changed_at TEXT NOT NULL, before_json TEXT NOT NULL, after_json TEXT NOT NULL);
@@ -2230,10 +2249,10 @@ def planning_pace(c):
 
 def planning_team_accepts(team,kind): return team_accepts_service(team,kind) or (kind,team_letter(team)) in ROUTINE_EXCEPTIONS
 
-def pole_label(source):
- """GEO do poste como aparece nos mapas: vale o GEO NOVO; sem ele, o GEO ANTIGO."""
+def pole_label(source,kml=False):
+ """GEO do poste como aparece nos mapas: vale o GEO NOVO; sem ele, o GEO ANTIGO. Avisa quando a posição veio do KML."""
  new,old=(str(source.get(name) or '').strip() for name in ('GEO NOVO','GEO ANTIGO'))
- return f'{new} (antigo {old})' if new and old and new!=old else new or old
+ return (f'{new} (antigo {old})' if new and old and new!=old else new or old)+(' · KML' if kml else '')
 
 def map_km(point): return point[0]*111.2,point[1]*96.5  # plano em km na latitude da região; basta para comparar vizinhos
 
@@ -2290,7 +2309,7 @@ def planning_suggestions(c,user,date,teams,limit=0,radius=5,area='',package='',s
  scoped=user.get('profile') in ('planner','supervisor')
  if scoped and any(team not in user['team_codes'] for team in teams): raise PermissionError('Selecione somente equipes vinculadas à sua conta.')
  scope=teams or [team for team in PRIMARY_TEAMS if team in active and (not scoped or team in user['team_codes'])]
- pace=planning_pace(c); rows,places=unscheduled_orders(c); waiting,_=planner_handoffs(c)
+ pace=planning_pace(c); mapped=set(); rows,places=unscheduled_orders(c,mapped); waiting,_=planner_handoffs(c)
  accepted={}
  def accepts(team,kind):
   key=(team,kind)
@@ -2323,7 +2342,7 @@ def planning_suggestions(c,user,date,teams,limit=0,radius=5,area='',package='',s
   counts['ready']+=1
   if row['order'] in taken: continue
   priority=clean(source.get('PRIO DEF')).upper().strip('-')
-  items.append({'order':row['order'],'type':kind,'lat':round(row['point'][0],6),'lng':round(row['point'][1],6),'recovered':row['recovered'],'area':place,'geo':pole_label(source),'al':feeder,'priority':priority,'package':pack,
+  items.append({'order':row['order'],'type':kind,'lat':round(row['point'][0],6),'lng':round(row['point'][1],6),'recovered':row['recovered'],'area':place,'geo':pole_label(source,row['order'] in mapped),'al':feeder,'priority':priority,'package':pack,
    'description':clean(source.get('DESCRIÇÃO DA AÇÃO P/ DEF')),'kind':row['kind'],'base_km':round(route_distance(TEAM_BASE,row['point']),1),'reason':reason,'last_date':row['date'],'weight':PLANNING_WEIGHT.get(priority,1)+(.5 if row['kind'] else 0)})
  if every: return items
  ranked=lambda values:[{'name':name,'total':total} for name,total in sorted(values.items(),key=lambda item:(-item[1],item[0]))]
@@ -2339,7 +2358,7 @@ def planning_suggestions(c,user,date,teams,limit=0,radius=5,area='',package='',s
  values=scheduled_values(c,date,date,teams) if show_total else {}
  groups=[]; known=latest_service_payloads(c,[order for team in planned.values() for order in team])
  for team in dict.fromkeys(teams):
-  points=[[order,round(places[order][0],6),round(places[order][1],6),pole_label(known.get(order) or {})] for order in planned.get(team,[]) if places.get(order)]; load=day_planning_load(c,team,date); goal=limit or pace[team]
+  points=[[order,round(places[order][0],6),round(places[order][1],6),pole_label(known.get(order) or {},order in mapped)] for order in planned.get(team,[]) if places.get(order)]; load=day_planning_load(c,team,date); goal=limit or pace[team]
   groups.append({'team':team,'load':load,'limit':goal,'off':off.get(team,''),'planned':points,'items':[],'km':0})
  # Quem já tem serviço no dia escolhe primeiro, perto dele; as equipes P, que aceitam mais tipos, por último.
  for group in sorted(groups,key=lambda group:(not group['planned'],'VOTP'.find(team_letter(group['team'])),group['team'])):
@@ -2960,10 +2979,11 @@ def team_overview(c,user):
   'extras_waiting':c.execute("""SELECT COUNT(*) FROM extra_demands WHERE status IN ('Pendente','Reprogramada')
    AND (TRIM(team_code)='' OR (COALESCE(scheduled_date,'')='' AND COALESCE(completion_date,'')=''))""").fetchone()[0]}
 
-def unscheduled_orders(c):
+def unscheduled_orders(c,mapped=None):
  """Ordens da Base de Dados que ainda precisam de data, e a posição de cada ordem da base.
  Tipos: 0 nunca programada ou sem equipe/data, 1 para reprogramar, 2 não executada. Executadas e já programadas ficam fora.
- Sem GPS, vale a posição das outras ordens do mesmo poste (GEO ANTIGO), quando elas concordam entre si."""
+ Sem GPS, vale a posição das outras ordens do mesmo poste (GEO ANTIGO), quando elas concordam entre si; depois, a do KML da rede.
+ As ordens posicionadas pelo KML entram em mapped."""
  sources=[(row['order_key'],json.loads(row['source_payload'])) for row in c.execute("""SELECT latest.order_key,service.source_payload FROM
   (SELECT TRIM(execution_order) AS order_key,MAX(id) AS latest_id FROM services GROUP BY TRIM(execution_order)) AS latest JOIN services AS service ON service.id=latest.latest_id
   WHERE latest.order_key<>'' AND latest.order_key NOT IN (SELECT TRIM(execution_order) FROM service_base_exclusions)""")]
@@ -2972,12 +2992,14 @@ def unscheduled_orders(c):
   places[order]=coordinates(source)
   if places[order] and re.search(r'\d{5}',pole(source)): poles.setdefault(pole(source),[]).append(places[order])
  programmed=[row[0] for row in c.execute('SELECT DISTINCT execution_order FROM program_services')]
- returns,latest=current_program_state_maps(c,programmed); rows=[]
+ returns,latest=current_program_state_maps(c,programmed); rows=[]; borrowed=set()
  for order,source in sources:
-  recovered=False
-  if not places[order]:
-   same=poles.get(pole(source))
-   if same and all(route_distance(same[0],other)<.3 for other in same): places[order]=same[0]; recovered=True
+  same=None if places[order] else poles.get(pole(source))
+  if same and all(route_distance(same[0],other)<.3 for other in same): places[order]=same[0]; borrowed.add(order)
+ found=kml_points(c,{order:source for order,source in sources if not places[order]}); places.update(found)
+ if mapped is not None: mapped.update(found)
+ for order,source in sources:
+  recovered=order in borrowed
   program=latest.get(order); result=returns.get(order) or {}; status=result.get('status')
   if status=='Executado' or normalize_return_status(str(source.get('Executado') or '').strip())=='Executado': continue
   if not program or not program['scheduled_date'] or not program['team_code']: kind=0
@@ -2989,7 +3011,7 @@ def unscheduled_orders(c):
 
 def unscheduled_map(c,user):
  """As ordens sem data para o mapa por área (CONJUNTO)."""
- rows,_=unscheduled_orders(c)
+ mapped=set(); rows,_=unscheduled_orders(c,mapped)
  show_values=not user.get('profile') or user.get('can_view_values'); prices=service_prices(c) if show_values else {}
  names={'area':{},'type':{},'service':{}}; points=[]; cents_of={}; types=order_types(c); waiting,_=planner_handoffs(c); sides=shared_sides(c,types); owners=['VP','OT','']
  index=lambda kind,value: names[kind].setdefault(value,len(names[kind]))
@@ -2999,7 +3021,7 @@ def unscheduled_map(c,user):
   if show_values and service not in cents_of: cents_of[service]=(price_for(prices,service) or {}).get('program_cents')
   points.append([order,index('area',' '.join(str(source.get('CONJUNTO') or '').split()).upper() or 'SEM ÁREA'),index('type',str(source.get('EQUIPE PEP') or '').strip().upper().strip('-') or 'Sem tipo'),kind,
    round(lat,6) if row['point'] else None,round(lng,6) if row['point'] else None,str(source.get('AL') or '').strip(),index('service',service),
-   row['date'],cents_of.get(service),owners.index(order_group(types,waiting,order,sides)),pole_label(source)])
+   row['date'],cents_of.get(service),owners.index(order_group(types,waiting,order,sides)),pole_label(source,order in mapped)])
  return {'areas':list(names['area']),'types':list(names['type']),'services':list(names['service']),'values':bool(show_values),'planners':planner_names(c),'group':planner_group(user),'points':points}
 
 def supervisor_schedule(c,user):
@@ -3215,18 +3237,24 @@ def map_services(c,start,end,team,user=None):
   seen.add((r['aid'],r['name'],r['size']))
   photos.setdefault(r['aid'],[]).append({'id':r['file_id'],'form':'Inicial' if 'Inicial' in r['form_label'] else 'Final' if 'Final' in r['form_label'] else ''})
  sync=c.execute('SELECT synced_at FROM siga_sync WHERE id=1').fetchone()
- points=[]; lost=[]
+ points=[]; lost=[]; kml=kml_points(c,{order:source for order,source in sources.items() if not coordinates(source)})
  for row in rows:
   source=sources.get(row['execution_order']) or {}
-  lat=parse_coordinate(source.get('LATITUDE DEFEITO'),90); lng=parse_coordinate(source.get('LONGITUDE DEFEITO'),180)
-  if lat is None or lng is None: lost.append({'order':row['execution_order'],'team':row['team_code'],'date':row['scheduled_date'],'geo':pole_label(source),'al':source.get('AL') or '','description':source.get('DESCRIÇÃO DA AÇÃO P/ DEF') or ''}); continue
+  mapped=row['execution_order'] in kml; lat,lng=kml.get(row['execution_order']) or coordinates(source) or (None,None)
+  if lat is None: lost.append({'order':row['execution_order'],'team':row['team_code'],'date':row['scheduled_date'],'geo':pole_label(source),'al':source.get('AL') or '','description':source.get('DESCRIÇÃO DA AÇÃO P/ DEF') or ''}); continue
   activities=siga.get((row['execution_order'],row['scheduled_date'],row['team_code'].strip().upper()),[])
   activity=activities[0] if activities else {}
   activity_photos=[photo for item in activities for photo in photos.get(item['aid'],[])]
   points.append({'id':row['id'],'order':row['execution_order'],'team':row['team_code'],'date':row['scheduled_date'],'status':row['status'] or '',
-   'description':source.get('DESCRIÇÃO DA AÇÃO P/ DEF') or '','al':source.get('AL') or '','geo':pole_label(source),'lat':lat,'lng':lng,
+   'description':source.get('DESCRIÇÃO DA AÇÃO P/ DEF') or '','al':source.get('AL') or '','geo':pole_label(source,mapped),'lat':lat,'lng':lng,
    'siga_status':activity.get('status') or '','siga_start':activity.get('start_time') or '','siga_end':activity.get('end_time') or '','siga_team':activity.get('team_code') or '','siga_activity_count':len(activities),'photos':activity_photos})
  return {'start':start,'end':end,'points':points,'total':len(rows),'missing':len(lost),'no_gps':lost,'siga_synced_at':sync['synced_at'] if sync else None}
+
+def network_map(c,feeders):
+ """Rede dos KMLs: sem alimentador, a lista com o resumo de cada um; com alimentadores, o traçado e os equipamentos deles."""
+ if not feeders: return {'feeders':[{'name':row['feeder'],**json.loads(row['summary'])} for row in c.execute('SELECT feeder,summary FROM network_feeders ORDER BY feeder')]}
+ if len(feeders)>20: raise InvalidRequest('Peça até 20 alimentadores por vez.')
+ return {'network':{row['feeder']:json.loads(row['data']) for row in c.execute('SELECT feeder,data FROM network_feeders WHERE feeder IN (SELECT value FROM json_each(?))',(json.dumps(feeders),))}}
 
 def nearby_pending(c,user,team,date,radius):
  """Ordens prontas e sem data a até radius km (linha reta) dos serviços que a equipe já tem no dia."""
@@ -3798,6 +3826,10 @@ class Handler(BaseHTTPRequestHandler):
     with database() as c:
      c.execute('BEGIN')
      return send(self,200,map_services(c,start,end,q.get('team',[''])[0].strip(),self.user))
+   except ValueError as error: return send(self,400,{'error':str(error)})
+  if path=='/api/map/network':
+   try:
+    with database() as c: return send(self,200,network_map(c,q.get('feeder',[])))
    except ValueError as error: return send(self,400,{'error':str(error)})
   if path=='/api/map/nearby':
    try:

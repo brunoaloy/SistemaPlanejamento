@@ -7,6 +7,8 @@ export const gps=(lat:number,lng:number)=>`${lat.toFixed(6)}, ${lng.toFixed(6)}`
 const escape=(value:string)=>value.replace(/[&<>"']/g,char=>`&#${char.charCodeAt(0)};`);
 const hits=(a:Box,b:Box)=>a[0]<b[2]&&b[0]<a[2]&&a[1]<b[3]&&b[1]<a[3];
 
+/** Aviso para os balões: a posição não é da ordem, veio do KML da rede. */
+export const kmlNote=(geo:string)=>geo.endsWith('· KML')?'<br><i>Posição do KML da rede. Confira no local.</i>':'';
 export const geoText=(geo:string)=>geo?'GEO '+geo:'SEM GPS';
 
 /** Etiquetas com o GEO do poste ao lado do ponto, quando o mapa está perto.

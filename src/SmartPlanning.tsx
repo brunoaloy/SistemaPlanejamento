@@ -1,6 +1,7 @@
 import {useEffect,useMemo,useRef,useState} from 'react';
 import L from 'leaflet';
-import {geoText,gps,noGpsBox,orderTags,type OrderSpot} from './orderTags';
+import NetworkLayer from './NetworkLayer';
+import {geoText,gps,kmlNote,noGpsBox,orderTags,type OrderSpot} from './orderTags';
 import 'leaflet/dist/leaflet.css';
 import {CloudRain,Crosshair,ExternalLink,RefreshCw,Sparkles,X} from 'lucide-react';
 import {br,iso,todayISO} from './calendarDates';
@@ -63,6 +64,7 @@ export default function SmartPlanning({teams,submit,onAdjust,onChanged}:{teams:s
  const [options,setOptions]=useState<Result|null>(null),[result,setResult]=useState<Result|null>(null);
  const [off,setOff]=useState<Set<string>>(new Set()),[done,setDone]=useState<string[]>([]),[open,setOpen]=useState(''),[avoid,setAvoid]=useState<Record<string,Point[]>>({});
  const [routes,setRoutes]=useState<Record<string,Route>>({}),[busy,setBusy]=useState(''),[error,setError]=useState(''),[notice,setNotice]=useState('');
+ const [board,setBoard]=useState<L.Map|null>(null);
  const element=useRef<HTMLDivElement>(null),map=useRef<L.Map|null>(null),layer=useRef<L.LayerGroup|null>(null),tags=useRef<ReturnType<typeof orderTags>|null>(null),lost=useRef<ReturnType<typeof noGpsBox>|null>(null),place=useRef<(point:Point)=>void>(()=>{});
  const color=(team:string)=>palette[Math.max(0,teams.indexOf(team))%palette.length];
 
@@ -71,7 +73,7 @@ export default function SmartPlanning({teams,submit,onAdjust,onChanged}:{teams:s
   if(!element.current)return;
   const instance=L.map(element.current).setView([-29.8,-50.2],9);map.current=instance;
   L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,referrerPolicy:'strict-origin-when-cross-origin',attribution:'&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'}).addTo(instance);
-  layer.current=L.layerGroup().addTo(instance);tags.current=orderTags(instance);lost.current=noGpsBox(instance);
+  layer.current=L.layerGroup().addTo(instance);tags.current=orderTags(instance);lost.current=noGpsBox(instance);setBoard(instance);
   instance.on('click',event=>place.current([event.latlng.lat,event.latlng.lng]));
   return ()=>{instance.remove();map.current=null};
  },[]);
@@ -132,7 +134,7 @@ export default function SmartPlanning({teams,submit,onAdjust,onChanged}:{teams:s
   if(start)L.marker(start,{icon:L.divIcon({className:'plan-start',html:'<span></span>',iconSize:[22,22],iconAnchor:[11,11]}),title:'Ponto de partida'}).addTo(target);
   for(const group of result?.groups||[]){
    if(open&&open!==group.team)continue;
-   for(const [order,lat,lng,geo] of group.planned)L.circleMarker([lat,lng],{radius:6,weight:2,color:color(group.team),fillColor:'#fff',fillOpacity:1}).bindTooltip(`<b>${escape(geoText(geo))}</b><br>${escape(order)} · já programada para ${escape(short(group.team))}<br>GPS ${gps(lat,lng)}`).addTo(target);
+   for(const [order,lat,lng,geo] of group.planned)L.circleMarker([lat,lng],{radius:6,weight:2,color:color(group.team),fillColor:'#fff',fillOpacity:1}).bindTooltip(`<b>${escape(geoText(geo))}</b><br>${escape(order)} · já programada para ${escape(short(group.team))}<br>GPS ${gps(lat,lng)}${kmlNote(geo)}`).addTo(target);
    labels.push(...group.planned.map(([,lat,lng,geo])=>({lat,lng,color:color(group.team),lines:[geoText(geo)]})));
    const items=chosen(group),spots=new Map<string,number[]>();
    items.forEach((item,index)=>{const key=item.lat+','+item.lng;spots.set(key,[...(spots.get(key)||[]),index])});
@@ -146,7 +148,7 @@ export default function SmartPlanning({teams,submit,onAdjust,onChanged}:{teams:s
     const item=items[list[0]],geos=[...new Set(list.map(index=>geoText(items[index].geo)))];
     labels.push({lat:item.lat,lng:item.lng,color:color(group.team),lines:geos});
     L.circleMarker([item.lat,item.lng],{radius:7,weight:2,color:'#fff',fillColor:color(group.team),fillOpacity:1})
-     .bindTooltip(`<b>${escape(geos.join(' · '))}</b><br>${escape(short(group.team))} · AL ${escape(item.al||'—')} · ${number.format(item.base_km)} km da base${item.road?'':' em linha reta'}<br>${list.slice(0,6).map(index=>`${index+1}. ${escape(items[index].order)} · ${escape(items[index].description||'Sem descrição')}`).join('<br>')}${list.length>6?`<br>e mais ${list.length-6}`:''}<br>GPS ${gps(item.lat,item.lng)}`).on('click',()=>setOpen(group.team)).addTo(target);
+     .bindTooltip(`<b>${escape(geos.join(' · '))}</b><br>${escape(short(group.team))} · AL ${escape(item.al||'—')} · ${number.format(item.base_km)} km da base${item.road?'':' em linha reta'}<br>${list.slice(0,6).map(index=>`${index+1}. ${escape(items[index].order)} · ${escape(items[index].description||'Sem descrição')}`).join('<br>')}${list.length>6?`<br>e mais ${list.length-6}`:''}<br>GPS ${gps(item.lat,item.lng)}${kmlNote(item.geo)}`).on('click',()=>setOpen(group.team)).addTo(target);
    }
   }
   tags.current?.set(labels);
@@ -185,7 +187,7 @@ export default function SmartPlanning({teams,submit,onAdjust,onChanged}:{teams:s
    {rain&&<p className="plan-rain"><CloudRain size={17}/> Previsão de {result!.weather!.kind==='storm'?'chuva com trovoada':'chuva'} em Osório neste dia{result!.weather!.when.length?' '+result!.weather!.when.map(name=>PERIODS[name]||name).join(' e '):''}.</p>}
   </section>
   <div className="plan-layout">
-   <div ref={element} className="services-map plan-map" data-placing={placing||undefined} role="region" aria-label="Mapa da sugestão"/>
+   <div ref={element} className="services-map plan-map" data-placing={placing||undefined} role="region" aria-label="Mapa da sugestão"/><NetworkLayer map={board}/>
    <aside className="plan-list" aria-busy={busy==='all'}>
     {!result&&<p className="muted">{busy==='all'?'Procurando os serviços mais próximos entre si…':options?`${orders(options.counts.ready)} prontas para programar nas suas equipes. Escolha as equipes e peça a sugestão.`:'Lendo a base de dados…'}</p>}
     {result?.groups.map(group=>{const items=chosen(group),shown=open===group.team,path=dayRoute(result.base,group,items),road=routes[routeKey(path)],cents=(group.planned_cents||0)+selectedCents(group),places=[...new Set(items.map(item=>title(item.area)))];return <article key={group.team} className="plan-group" data-open={shown||undefined}>

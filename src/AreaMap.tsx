@@ -1,6 +1,7 @@
 import {useEffect,useMemo,useRef,useState} from 'react';
 import L from 'leaflet';
-import {geoText,gps,noGpsBox,orderTags,type OrderSpot} from './orderTags';
+import NetworkLayer from './NetworkLayer';
+import {geoText,gps,kmlNote,noGpsBox,orderTags,type OrderSpot} from './orderTags';
 import 'leaflet/dist/leaflet.css';
 import {ArrowLeft,ClipboardList,RefreshCw,X} from 'lucide-react';
 import {br} from './calendarDates';
@@ -26,6 +27,7 @@ function Bar({counts}:{counts:number[]}){const total=counts.reduce((sum,value)=>
 export default function AreaMap({canPlan,onSchedule}:{canPlan:boolean;onSchedule:(orders:string[])=>void}){
  const [data,setData]=useState<Data|null>(null),[error,setError]=useState(''),[revision,setRevision]=useState(0);
  const [shown,setShown]=useState([true,true,true]),[type,setType]=useState(''),[owner,setOwner]=useState(''),[area,setArea]=useState<number|null>(null),[chosen,setChosen]=useState<string[]>([]),[notice,setNotice]=useState('');
+ const [board,setBoard]=useState<L.Map|null>(null);
  const element=useRef<HTMLDivElement>(null),map=useRef<L.Map|null>(null),layer=useRef<L.LayerGroup|null>(null),tags=useRef<ReturnType<typeof orderTags>|null>(null),lost=useRef<ReturnType<typeof noGpsBox>|null>(null);
  useEffect(()=>{
   const controller=new AbortController();setError('');
@@ -37,7 +39,7 @@ export default function AreaMap({canPlan,onSchedule}:{canPlan:boolean;onSchedule
   if(!element.current)return;
   const instance=L.map(element.current,{preferCanvas:true}).setView([-29.8,-50.1],9);map.current=instance;
   L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,referrerPolicy:'strict-origin-when-cross-origin',attribution:'&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'}).addTo(instance);
-  layer.current=L.layerGroup().addTo(instance);tags.current=orderTags(instance);lost.current=noGpsBox(instance);
+  layer.current=L.layerGroup().addTo(instance);tags.current=orderTags(instance);lost.current=noGpsBox(instance);setBoard(instance);
   return ()=>{instance.remove();map.current=null};
  },[]);
  const byType=useMemo(()=>data?data.points.filter(point=>(!type||data.types[point[2]]===type)&&(!owner||point[10]===2||point[10]===(owner==='VP'?0:1))):[],[data,type,owner]);
@@ -86,7 +88,7 @@ export default function AreaMap({canPlan,onSchedule}:{canPlan:boolean;onSchedule
    labels.push({lat:point[4],lng:point[5]!,color:kinds[point[3]].color,lines:[geoText(point[11])]});
    const on=picked.has(point[0]);
    L.circleMarker([point[4],point[5]!],{radius:on?9:6,weight:on?3:1.5,color:on?'#0f2f4d':'#fff',fillColor:kinds[point[3]].color,fillOpacity:.9})
-    .bindTooltip(`<b>${escape(geoText(point[11]))}</b><br>${escape(point[0])} · ${kinds[point[3]].one}<br>${escape(data.services[point[7]]||'Sem descrição')}<br>${escape(data.types[point[2]])}${point[6]?' · AL '+escape(point[6]):''}${point[8]?'<br>Última data: '+br(point[8]):''}<br>GPS ${gps(point[4],point[5]!)}`)
+    .bindTooltip(`<b>${escape(geoText(point[11]))}</b><br>${escape(point[0])} · ${kinds[point[3]].one}<br>${escape(data.services[point[7]]||'Sem descrição')}<br>${escape(data.types[point[2]])}${point[6]?' · AL '+escape(point[6]):''}${point[8]?'<br>Última data: '+br(point[8]):''}<br>GPS ${gps(point[4],point[5]!)}${kmlNote(point[11])}`)
     .on('click',()=>{if(canPlan)toggle(point[0])}).addTo(target);
   }
   tags.current?.set(labels);
@@ -106,7 +108,7 @@ export default function AreaMap({canPlan,onSchedule}:{canPlan:boolean;onSchedule
   </div>
   {error&&<p role="alert" className="warning">{error}</p>}
   <div className="area-layout">
-   <div ref={element} className="services-map area-map" role="region" aria-label="Mapa das áreas"/>
+   <div ref={element} className="services-map area-map" role="region" aria-label="Mapa das áreas"/><NetworkLayer map={board}/>
    <aside className="area-list" aria-busy={!data}>
     {!data&&!error&&<p className="muted">Calculando as áreas…</p>}
     {data&&!current&&<><h2>{number.format(visible.length)} ordens em {groups.length} áreas</h2>

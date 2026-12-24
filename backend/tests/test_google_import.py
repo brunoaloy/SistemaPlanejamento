@@ -391,6 +391,18 @@ class GoogleImportTest(unittest.TestCase):
         self.assertLess(group["km"],.6); self.assertNotIn("cents",group["items"][0])
         self.assertEqual({key:reply[1]["counts"][key] for key in ("no_gps","blocked","no_team","ready")},{"no_gps":1,"blocked":1,"no_team":1,"ready":8})
         self.assertEqual([(item["order"],item["geo"]) for item in reply[1]["no_gps"]],[("708","708000")])
+        # posição do KML: só GEO numérico, no mesmo alimentador; DEL_, REV_ e VET_ têm outra numeração
+        with closing(self.app.connect()) as db,db:
+            db.execute("INSERT INTO pole_positions VALUES('708000',-29.9002,-50.1,'PIN-7')")
+            source=lambda geo,al="PIN-7",new="": {"GEO ANTIGO":geo,"GEO NOVO":new,"AL":al}
+            found=self.app.kml_points(db,{"a":source("708000"),"b":source("0708000.1","PIN07"),"c":source("DEL_708000"),"d":source("REV_708000"),"e":source("VET_708000"),"f":source("708000","TOR-6"),"g":source("DEL_1",new="708000"),"h":source("")})
+            self.assertEqual(found,dict.fromkeys("abg",(-29.9002,-50.1)))
+            feeder=json.loads(db.execute("SELECT source_payload FROM services WHERE execution_order='708' ORDER BY id DESC").fetchone()[0]).get("AL")
+            db.execute("UPDATE pole_positions SET feeders=?",(self.app.feeder_key(feeder),))
+        located=ask("limit=20")[1]
+        self.assertEqual((located["no_gps"],next(item["geo"] for item in located["groups"][0]["items"] if item["order"]=="708")),([],"708000 · KML"))
+        self.assertEqual({row[0]:(row[4],row[11]) for row in self.call("/map/unscheduled","admin-a")[1]["points"]}["708"],(-29.9002,"708000 · KML"))
+        with closing(self.app.connect()) as db,db: db.execute("DELETE FROM pole_positions")
         near=lambda extra,who="admin-a",code=other,day=when: self.call(f"/map/nearby?team={code}&date={day}&radius={extra}",who)
         status,found=near("1"); self.assertEqual((status,found["stops"],[item["order"] for item in found["items"]]),(200,1,["709"]))
         self.assertTrue(30<found["items"][0]["meters"]<60); self.assertEqual(near("0.02")[1]["items"],[])
@@ -439,6 +451,29 @@ class GoogleImportTest(unittest.TestCase):
         after=ask("limit=10")[1]["groups"][0]
         self.assertEqual((after["load"],len(after["planned"]),after["items"]),(7,7,[]))
         self.assertIn("333333",{row[3] for row in after["planned"]})
+
+    def test_network_from_kml(self):
+        import importlib.util,sqlite3,tempfile,zipfile
+        path=Path(__file__).resolve().parents[2]/"ferramentas"/"importar_kml.py"
+        spec=importlib.util.spec_from_file_location("importar_kml",path); tool=importlib.util.module_from_spec(spec); spec.loader.exec_module(tool)
+        mark=lambda name,kind,*points: f"<Placemark><name>{name}</name><{kind}><coordinates>{' '.join(f'{lng},{lat},0' for lat,lng in points)}</coordinates></{kind}></Placemark>"
+        folder=lambda name,*items: f"<Folder><name>{name}</name>{''.join(items)}</Folder>"
+        a,b,c,d=(-29.9,-50.1),(-29.901,-50.1),(-29.902,-50.1),(-29.901,-50.101)
+        pin=folder("REDE TRIFASICA",folder("4#A",mark("4#A","LineString",a,b),mark("4#A","LineString",c,b)))+folder("REDE MONOFASICA",folder("4#S",mark("4#S","LineString",b,d)))+folder("TRANSFORMADOR",mark("123456789 - 45","Point",c))+folder("POSTES",mark("111111","Point",a),mark("222222","Point",b),mark("PIN-1","Point",b))
+        with tempfile.TemporaryDirectory() as folder_name:
+            archive=Path(folder_name)/"rede.zip"
+            with zipfile.ZipFile(archive,"w") as pack:
+                pack.writestr("x/PIN-7.kml",f"<kml><Document>{pin}</Document></kml>")
+                pack.writestr("x/PIN-.kml",f"<kml><Document>{folder('REDE TRIFASICA',folder('TUBO#C',mark('TUBO#C','LineString',a,b)))}{folder('POSTES',mark('222222','Point',(-29.95,-50.1)))}</Document></kml>")
+            poles,repeated,feeders,ignored=tool.ler(archive)
+        self.assertEqual((poles,repeated,ignored),([("111111",-29.9,-50.1,"PIN-7")],1,{}))
+        with closing(self.app.connect()) as db,db: db.executemany("INSERT INTO network_feeders VALUES(?,?,?)",feeders)
+        listed=self.call("/map/network","usuario")[1]["feeders"]
+        self.assertEqual([row["name"] for row in listed],["PIN-","PIN-7"]); self.assertEqual((listed[1]["km"],listed[1]["equipment"]),({"tri":.2,"mono":.1},{"trafo":1}))
+        network=self.call("/map/network?feeder=PIN-7","usuario")[1]["network"]["PIN-7"]
+        line=network["lines"]["tri"]; self.assertEqual((len(line),line[0][0],sorted(map(tuple,line[0][1]))),(1,"4#A",sorted([a,b,c])))
+        self.assertEqual(network["equipment"],{"trafo":[["123456789 - 45",*c]]})
+        self.assertEqual(self.call("/map/network?"+"&".join("feeder=X" for _ in range(21)),"usuario")[0],400)
 
     def test_service_type_matches_team_type(self):
         accepts=self.app.team_accepts_service
