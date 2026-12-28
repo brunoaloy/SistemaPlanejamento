@@ -8,3 +8,12 @@
 .operations-events > div { display:flex; justify-content:space-between; gap:1rem; flex-wrap:wrap; }
 .notification-count { margin-left:auto; background:#b91c1c; color:white; border-radius:99px; min-width:1.4rem; text-align:center; padding:.1rem .3rem; font-size:.7rem; }
 
+
+.daily-health h3 { font-size:15px; margin:18px 0 6px; }
+.daily-health .operations-metric strong { font-size:16px; }
+.daily-health .health-warning { background:var(--warning-bg); color:var(--warning-text); padding:10px 14px; border-radius:8px; }
+@media print {
+ body:has(.daily-health) :is(.side,.topbar,.page-header,footer,.daily-health button,.operations-center > :not(.daily-health)) {display:none!important}
+ body:has(.daily-health) :is(.shell,main,.operations-center,.daily-health) {display:block!important; width:auto!important; height:auto!important; overflow:visible!important; margin:0!important; background:white!important}
+ body:has(.daily-health) .daily-health * { color:black!important; background:white!important; }
+}

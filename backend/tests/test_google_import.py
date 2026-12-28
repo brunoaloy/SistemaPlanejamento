@@ -116,6 +116,24 @@ class GoogleImportTest(unittest.TestCase):
         self.assertEqual(self.call(profile, "admin-a", {"role": "user"})[0], 200)
         self.assertIsNone(self.call("/auth/me", "usuario")[1]["user"]["profile"])
 
+    def test_backup_health_and_overdue(self):
+        app = self.app
+        now = datetime(2027, 1, 4, 9, 46)
+        path = app.DATA_DIR / "backup_status.json"
+        self.assertTrue(app.backup_health(now)["warning"])
+        local = app.DATA_DIR / "backups" / "planejamento_auto_20270104_073000_000000.db"
+        local.parent.mkdir(exist_ok=True)
+        local.touch()
+        path.write_text(json.dumps(dict(local=local.name, status="ok", verified=now.replace(hour=7, minute=31).timestamp())))
+        self.assertFalse(app.backup_health(now.replace(minute=43))["warning"])
+        self.assertTrue(app.backup_health(now)["warning"])
+        with closing(app.connect()) as db, db:
+            db.execute("INSERT INTO program_services(execution_order,team_code,scheduled_date,status,created_at,updated_at) VALUES('001','A','2020-01-01','Executado','x','x')")
+        dashboard = self.call("/admin/operations", "admin-a")[1]
+        self.assertEqual(dashboard["metrics"]["overdue"], 0)
+        self.assertIn("backup",dashboard["daily"])
+        self.assertNotIn("backup_warning", self.call("/my-day","usuario")[1])
+
     def test_operations_and_authentication_limits(self):
         status, dashboard = self.call("/admin/operations", "admin-a")
         self.assertEqual(status, 200)

@@ -114,7 +114,7 @@ def operational_snapshot(path):
         """, ()),
         ("programacoes_passadas_sem_retorno", """
             SELECT COUNT(*) FROM program_services AS p
-            WHERE p.scheduled_date<>'' AND p.scheduled_date<?
+            WHERE p.scheduled_date<>'' AND p.scheduled_date<? AND TRIM(COALESCE(p.status,''))=''
             AND NOT EXISTS (
                 SELECT 1 FROM service_return_history AS h WHERE h.program_service_id=p.id
             )
@@ -152,6 +152,12 @@ def operational_snapshot(path):
                 not (path.parent / "fotos_siga" / f"{file_id}.jpg").is_file()
                 for (file_id,) in db.execute("SELECT file_id FROM siga_photos")
             )
+        if "user_feedback" in tables:
+            counts["relatos_recorrentes"] = db.execute("""
+                SELECT COUNT(*) FROM (SELECT module,kind FROM user_feedback
+                WHERE created_at >= date('now','localtime','-6 days')
+                GROUP BY module,kind HAVING COUNT(*)>1)
+            """).fetchone()[0]
         return counts
 
 
@@ -191,6 +197,7 @@ def record_operational_snapshot(db, path):
 
 
 AGENT_INDICATORS = {
+    "relatos_recorrentes": ("grupos de relatos do mesmo módulo e tipo nos últimos sete dias", "agrupar as dificuldades e sugerir uma melhoria para o fluxo mais frequente"),
     "fila_sem_equipe_ou_data": ("registros aguardando equipe ou data", "revisar a fila de planejamento"),
     "desligamentos_sem_si": ("programações futuras de desligamento sem SI preenchida", "conferir a autorização com os responsáveis"),
     "demandas_extras_pendentes_vencidas": ("demandas extras pendentes com data passada", "conferir e atualizar o retorno"),
@@ -362,6 +369,7 @@ def main():
             id INTEGER PRIMARY KEY,checked_at TEXT NOT NULL,latency_ms REAL,cpu_percent REAL,working_set_bytes INTEGER,p95_ms REAL)""")
         next_resource=0.0
         next_analysis = 0.0
+        morning = None
         next_ai = 0.0
         ai_worker = None
         agent_flag = (args.base_operacional or args.banco).resolve().parent / "agent_request.flag"
@@ -391,7 +399,9 @@ def main():
                     next_notice = time.monotonic() + 3600
                 if state != "manutencao" and args.base_operacional:
                     clock = time.monotonic()
-                    automatic = clock >= next_analysis
+                    local = datetime.now()
+                    briefing = local.hour >= 7 and morning != local.date()
+                    automatic = clock >= next_analysis or (briefing and clock >= next_ai)
                     manual = agent_flag.exists() and clock >= next_ai
                     if automatic or manual:
                         counts = record_operational_snapshot(db, args.base_operacional)
@@ -401,6 +411,8 @@ def main():
                             agent_flag.unlink(missing_ok=True)
                             ai_worker = Thread(target=analyze_with_ollama, args=(args.banco, counts), daemon=True)
                             ai_worker.start()
+                            if briefing:
+                                morning = local.date()
                             next_ai = clock + 300
                 if args.uma_vez:
                     return 1 if state == "indisponivel" else 0

@@ -12,7 +12,7 @@ type WeatherDay={min:number;max:number;kind:keyof typeof SKY;when:string[];perio
 type Weather={city:string;today:WeatherDay;tomorrow:WeatherDay|null};
 type Overview={efficiency?:EfficiencyData|null;value?:{cents:number;unpriced:number}[];weather?:Weather|null;rows:Row[];goal?:{cents:number;teams:number};next_date:string;shutdowns_without_si:{date:string;teams:string[];orders:string[]}[];extras_waiting:number;received:number;given_back:number;unscheduled:number;today:string};
 type MyDayData=Overview&{
- login_ready?:boolean;sheet_check?:SheetSummary|null;
+ backup_warning?:string;login_ready?:boolean;sheet_check?:SheetSummary|null;
  plan:PlannerDayData|null;
  missing_total:number;missing_siga_done:number;missing_since:string;missing:Missing[];next_total:number;tickets:number|null;extra_today:number;
 };
@@ -87,8 +87,9 @@ export default function MyDay({canPlan,canReturn,chatUnread,editorOpen,onNavigat
  const efficiency=result.efficiency,uncovered=efficiencyAlert(efficiency),unregistered=admin&&efficiency?.totals.missing||0;
  const showEfficiency=()=>document.getElementById('meta-eficiencia')?.scrollIntoView({behavior:'smooth'});
  const todo=[
+  ...(data?.backup_warning?[{title:'Conferir backup',text:data.backup_warning,link:'Abrir central',action:()=>onNavigate('Central operacional')}]:[]),
   ...(data?.login_ready===false?[{title:'O login parou de funcionar',text:'Ninguém consegue entrar. Reinicie o servidor.',link:'Abrir central',action:()=>onNavigate('Central operacional')}]:[]),
-  ...(data?.missing_total?[{title:plural(data.missing_total,'retorno atrasado','retornos atrasados'),text:data.missing_siga_done?plural(data.missing_siga_done,'já concluído no SIGA','já concluídos no SIGA'):'Desde '+br(data.missing_since),link:'Ver retornos',action:()=>onNavigate('Pendências')}]:[]),
+  ...(data?.missing_total?[{title:plural(data.missing_total,'retorno atrasado','retornos atrasados'),text:canReturn&&data.missing[0]?'OS '+data.missing[0].execution_order+' · '+data.missing[0].team_code+' · '+br(data.missing[0].scheduled_date):data.missing_siga_done?plural(data.missing_siga_done,'já concluído no SIGA','já concluídos no SIGA'):'Desde '+br(data.missing_since),link:canReturn&&data.missing[0]?'Registrar retorno':'Ver retornos',action:()=>canReturn&&data.missing[0]?onReturn(data.missing[0].id):onNavigate('Pendências')}]:[]),
   ...(uncovered?[{title:plural(uncovered,'circuito da meta sem programação','circuitos da meta sem programação'),text:'Meta de eficiência do mês',link:canPlan?'Programar':'Ver meta',action:showEfficiency}]:[]),
   ...(unregistered?[{title:plural(unregistered,'defeito da meta a cadastrar','defeitos da meta a cadastrar'),text:'Estão na lista e não estão na Base de Dados',link:'Ver quais',action:showEfficiency}]:[]),
   ...(result.received?[{title:plural(result.received,'ordem recebida','ordens recebidas'),text:'Voltaram das equipes V e P para você resolver',link:'Ver recebidas',action:onHandoffs}]:[]),
@@ -103,6 +104,10 @@ export default function MyDay({canPlan,canReturn,chatUnread,editorOpen,onNavigat
  ];
  return <div className="day">
   {alert}
+  {todo.length>0&&<div className="day-priority" role="region" aria-label="Prioridade do dia">
+   <div><small>Primeiro, hoje</small><b>{todo[0].title}</b><span>{todo[0].text}</span></div>
+   <button type="button" className="primary" onClick={todo[0].action}>{todo[0].link}<ArrowRight size={16}/></button>
+  </div>}
   <section className="day-band" aria-label="Resumo">
    {data&&<button type="button" data-tone={data.missing_total?'warning':undefined} onClick={()=>onNavigate('Pendências')}><strong>{number.format(data.missing_total)}</strong><span>{data.missing_total===1?'retorno pendente':'retornos pendentes'}</span></button>}
    <button type="button" onClick={()=>onOpenDay(result.today)}><strong>{number.format(today)}</strong><span>{today===1?'serviço hoje':'serviços hoje'}</span></button>
@@ -125,7 +130,7 @@ export default function MyDay({canPlan,canReturn,chatUnread,editorOpen,onNavigat
     {quiet.length>0&&<p className="day-quiet"><b>Sem programação na semana:</b> {quiet.map(row=>row.team).join(', ')}.</p>}
    </section>
    <aside className="day-todo"><h2>Para resolver hoje</h2>
-    {todo.length?<ul>{todo.map(item=><li key={item.title}><i aria-hidden="true"/><div><b>{item.title}</b><small>{item.text}</small></div><button type="button" onClick={item.action}>{item.link} <ArrowRight size={15}/></button></li>)}</ul>:<p className="day-clear"><CheckCircle2 size={20}/> Nada pendente. Tudo em dia.</p>}
+    {todo.length>1?<ul>{todo.slice(1).map(item=><li key={item.title}><i aria-hidden="true"/><div><b>{item.title}</b><small>{item.text}</small></div><button type="button" onClick={item.action}>{item.link} <ArrowRight size={15}/></button></li>)}</ul>:<p className="day-clear"><CheckCircle2 size={20}/> {todo.length?'Sem outras pendências.':'Tudo em dia.'}</p>}
    </aside>
   </div>
   {data&&data.missing.length>0&&<section className="day-returns"><div className="day-title"><h2>Retornos pendentes</h2>{data.missing_total>data.missing.length&&<button type="button" className="day-link" onClick={()=>onNavigate('Pendências')}>Ver todos os {number.format(data.missing_total)} <ArrowRight size={15}/></button>}</div>

@@ -233,11 +233,46 @@ def security_overview(c):
   LEFT JOIN app_users u ON u.id=e.user_id ORDER BY e.id DESC LIMIT 50''')]
  return {'sessions':sessions,'events':events}
 
+def backup_health(now=None):
+ """Confere o recibo local sem aguardar a rede na thread da interface."""
+ now=now or datetime.datetime.now()
+ try:
+  state=json.loads((DATA_DIR/'backup_status.json').read_text(encoding='utf8'))
+  if not isinstance(state,dict): raise ValueError()
+  stamp=float(state.get('verified',0))
+  checked=datetime.datetime.fromtimestamp(stamp) if stamp else None
+  started=datetime.datetime.fromtimestamp(float(state.get('started',0)))
+  # Aguarda 15 minutos após cada horário, inclusive a primeira cópia da manhã.
+  cutoff=now-datetime.timedelta(minutes=15)
+  due=max(cutoff.replace(hour=h,minute=30,second=0,microsecond=0)-datetime.timedelta(days=(cutoff.hour,cutoff.minute)<(h,30)) for h in range(7,18,2))
+  message=''
+  if state.get('status')=='error': message='Falha no backup automático. Confira a etapa e o destino.'
+  elif state.get('status')=='running' and (now-started).total_seconds()>600: message='Backup interrompido ou em execução há mais de 10 minutos.'
+  elif not checked or checked<due: message='Backup automático atrasado. Confira o Agendador.'
+  elif not re.fullmatch(r'planejamento_auto_[0-9_]+[.]db',str(state.get('local',''))) or not (DATA_DIR/'backups'/state['local']).is_file(): message='Cópia local não encontrada.'
+  return {'verified':checked.isoformat() if checked else None,'warning':message,'same_drive':state.get('same_drive'),
+          'phase':state.get('phase'),'running':state.get('status')=='running'}
+ except (OSError,ValueError,TypeError,OverflowError):
+  return {'warning':'Sem confirmação válida do backup automático.'}
+
+def daily_health(c):
+ day=datetime.date.today()
+ since=(day-datetime.timedelta(days=6)).isoformat()
+ repeated=[dict(r) for r in c.execute("""SELECT module,kind,COUNT(*) AS total FROM user_feedback
+  WHERE created_at>=? GROUP BY module,kind HAVING COUNT(*)>1 ORDER BY total DESC,module LIMIT 6""",(since,))]
+ sync=None
+ if c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='siga_sync'").fetchone():
+  row=c.execute("SELECT synced_at,received FROM siga_sync WHERE id=1").fetchone()
+  if row: sync=dict(row)
+ return {'date':day.isoformat(),'backup':backup_health(),'recurring':repeated,'siga':sync,
+         'base':c.execute('SELECT MAX(applied_at) FROM google_import_receipts').fetchone()[0],
+         'login':login_ready()}
+
 def operational_dashboard(c):
  today=datetime.date.today().isoformat()
  metrics={}
  queries={
-  'overdue':("SELECT COUNT(*) FROM program_services p WHERE scheduled_date<>'' AND scheduled_date<? AND NOT EXISTS (SELECT 1 FROM service_return_history h WHERE h.program_service_id=p.id)",(today,)),
+  'overdue':("SELECT COUNT(*) FROM program_services p WHERE scheduled_date<>'' AND scheduled_date<? AND TRIM(COALESCE(p.status,''))='' AND NOT EXISTS (SELECT 1 FROM service_return_history h WHERE h.program_service_id=p.id)",(today,)),
   'unassigned':("SELECT COUNT(*) FROM program_services WHERE TRIM(team_code)='' OR TRIM(scheduled_date)=''",()),
   'unknown_team':("SELECT COUNT(*) FROM program_services p WHERE team_code<>'' AND NOT EXISTS (SELECT 1 FROM teams t WHERE t.code=p.team_code)",()),
   'missing_order':("SELECT COUNT(*) FROM program_services p WHERE NOT EXISTS (SELECT 1 FROM services s WHERE TRIM(s.execution_order)=+p.execution_order)",()),
@@ -246,7 +281,7 @@ def operational_dashboard(c):
   'feedback':("SELECT COUNT(*) FROM user_feedback WHERE status<>'resolved'",())
  }
  for key,(sql,params) in queries.items(): metrics[key]=c.execute(sql,params).fetchone()[0]
- pending=[dict(row) for row in c.execute("SELECT id,execution_order,team_code,scheduled_date FROM program_services p WHERE scheduled_date<>'' AND scheduled_date<? AND NOT EXISTS (SELECT 1 FROM service_return_history h WHERE h.program_service_id=p.id) ORDER BY scheduled_date DESC,id LIMIT 50",(today,))]
+ pending=[dict(row) for row in c.execute("SELECT id,execution_order,team_code,scheduled_date FROM program_services p WHERE scheduled_date<>'' AND scheduled_date<? AND TRIM(COALESCE(p.status,''))='' AND NOT EXISTS (SELECT 1 FROM service_return_history h WHERE h.program_service_id=p.id) ORDER BY scheduled_date DESC,id LIMIT 50",(today,))]
  audit=[dict(row) for row in c.execute('SELECT account,actor,changed_at,before_json,after_json FROM permission_audit ORDER BY id DESC LIMIT 20')]
  backups=sorted((DATA_DIR/'backups').glob('*.db'),key=lambda p:p.stat().st_mtime,reverse=True)
  backup=None
@@ -263,6 +298,9 @@ def operational_dashboard(c):
     if 'operational_snapshots' in tables:
      row=m.execute('SELECT checked_at,status FROM operational_snapshots ORDER BY id DESC LIMIT 1').fetchone()
      monitor['snapshot']=dict(row) if row else None
+    if 'agent_analyses' in tables:
+     row=m.execute('SELECT checked_at,status,analysis FROM agent_analyses ORDER BY id DESC LIMIT 1').fetchone()
+     if row: monitor['agent']=dict(row)
     if 'resource_samples' in tables:
      row=m.execute('SELECT checked_at,latency_ms,cpu_percent,working_set_bytes,p95_ms FROM resource_samples ORDER BY id DESC LIMIT 1').fetchone()
      if row: monitor['resource']=dict(row)
@@ -271,10 +309,10 @@ def operational_dashboard(c):
     if 'recovery_attempts' in tables:
      monitor['recovery']=[dict(r) for r in m.execute('SELECT status,checked_at FROM recovery_attempts ORDER BY id DESC LIMIT 10')]
   except sqlite3.Error: monitor['unavailable']=True
- return {'metrics':metrics,'pending':pending,'audit':audit,'backup':backup,'monitor':monitor,'database_bytes':DB.stat().st_size,'runtime':runtime_metrics(),'security':security_overview(c)}
+ return {'daily':daily_health(c),'metrics':metrics,'pending':pending,'audit':audit,'backup':backup,'monitor':monitor,'database_bytes':DB.stat().st_size,'runtime':runtime_metrics(),'security':security_overview(c)}
 
 PENDING_FILTERS={
- 'overdue':"p.scheduled_date<>'' AND p.scheduled_date<? AND NOT EXISTS (SELECT 1 FROM service_return_history h WHERE h.program_service_id=p.id)",
+ 'overdue':"p.scheduled_date<>'' AND p.scheduled_date<? AND TRIM(COALESCE(p.status,''))='' AND NOT EXISTS (SELECT 1 FROM service_return_history h WHERE h.program_service_id=p.id)",
  'unassigned':"(TRIM(p.team_code)='' OR TRIM(p.scheduled_date)='')",
  'missing_order':"NOT EXISTS (SELECT 1 FROM services s WHERE TRIM(s.execution_order)=+p.execution_order)",
  'duplicates':"p.scheduled_date<>'' AND EXISTS (SELECT 1 FROM program_services other WHERE other.execution_order=p.execution_order AND other.team_code=p.team_code AND other.scheduled_date=p.scheduled_date AND other.id<>p.id)",
@@ -2733,7 +2771,7 @@ def missing_returns(c):
  ensure_siga_tables(c)
  today=datetime.date.today()
  rows=c.execute('SELECT p.id,p.execution_order,p.team_code,p.scheduled_date FROM program_services p WHERE '
-  +PENDING_FILTERS['overdue']+" AND TRIM(COALESCE(p.status,''))='' ORDER BY p.scheduled_date DESC,p.team_code,p.sequence_no",(today.isoformat(),)).fetchall()
+  +PENDING_FILTERS['overdue']+" ORDER BY p.scheduled_date DESC,p.team_code,p.sequence_no",(today.isoformat(),)).fetchall()
  orders=json.dumps(sorted({r['execution_order'] for r in rows}))
  siga={}
  for r in c.execute('SELECT execution_order,activity_date,status FROM siga_activities WHERE execution_order IN (SELECT value FROM json_each(?)) ORDER BY activity_date,updated_at',(orders,)):
@@ -3232,7 +3270,7 @@ def my_day(c,user):
  sources=latest_service_payloads(c,(item['execution_order'] for item in missing[:7]))
  for item in missing[:7]: item['description']=(sources.get(item['execution_order']) or {}).get('DESCRIÇÃO DA AÇÃO P/ DEF') or ''
  overview=team_overview(c,user)
- return {**overview,**({'efficiency':efficiency_month(c,user)} if user.get('profile')!='finance' else {}),**({'login_ready':login_ready(),'sheet_check':sheet_check_summary(c) if sheet_check_active() else None} if user.get('role')=='admin' else {}),'missing_since':min((item['scheduled_date'] for item in missing),default=''),
+ return {**overview,**({'efficiency':efficiency_month(c,user)} if user.get('profile')!='finance' else {}),**({'login_ready':login_ready(),'backup_warning':backup_health()['warning'],'sheet_check':sheet_check_summary(c) if sheet_check_active() else None} if user.get('role')=='admin' else {}),'missing_since':min((item['scheduled_date'] for item in missing),default=''),
   'plan':supervisor_schedule(c,user) if scoped else None,'today':day,'missing_total':len(missing),'missing_siga_done':done,'missing':missing[:7],
   'teams':[{'team':team,'total':values[0],'returned':values[1]} for team,values in sorted(teams.items(),key=lambda pair:(order.get(pair[0],999),pair[0]))],
   'extra_today':extra_today,'next_date':next_day,'next_total':sum(next_teams.values()),

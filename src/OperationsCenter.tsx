@@ -4,11 +4,14 @@ import './operations.css';
 
 type Event = {checked_at:string; state?:string; status?:string};
 type Dashboard = {
+  daily?:{date:string;login:boolean;base:string|null;siga:{synced_at:string;received:number}|null;
+    recurring:{module:string;kind:string;total:number}[];
+    backup:{verified?:string;same_drive?:boolean;warning:string;running?:boolean;phase?:string}};
   metrics:Record<string,number>;
   pending:{id:number;execution_order:string;team_code:string;scheduled_date:string}[];
   audit:{account:string;actor:string;changed_at:string;before_json:string;after_json:string}[];
   backup:{name:string;modified:string;bytes:number}|null;
-  monitor:{snapshot:Event|null;events:Event[];recovery:Event[];unavailable?:boolean};
+  monitor:{agent?:Event&{analysis:string};snapshot:Event|null;events:Event[];recovery:Event[];unavailable?:boolean};
   database_bytes:number;
   runtime?:{requests:number;errors:number;uptime_seconds:number;cpu_percent:number;p95_ms:number|null;working_set_bytes:number|null};
   security?:{sessions:{id:number;display_name:string;username:string;sessions:number;last_seen:string}[];events:{event:string;ip:string;created_at:string;username:string|null}[]};
@@ -48,6 +51,35 @@ function RestartNotice(){
   </section>;
 }
 
+function DailyHealth({data}:{data:Dashboard}){
+ const day=data.daily;
+ if(!day)return null;
+ const copy=day.backup;
+ const agent=data.monitor.agent;
+ const phases:Record<string,string>={banco:'banco de dados',destino:'destino da cópia',exportacao:'exportação e restauração',retencao:'retenção'};
+ const items=[
+  ['Autenticação',day.login?'Disponível':'Verificar login'],
+  ['Contas conectadas',String(data.security?.sessions.length??'—')],
+  ['ZIP verificado',copy.verified?fmtDate(copy.verified):'Sem confirmação'],
+  ['Última importação da base',day.base?fmtDate(day.base):'Sem registro'],
+  ['Último envio SIGA',day.siga?fmtDate(day.siga.synced_at):'Sem registro'],
+  ['Relatos em aberto',String(data.metrics.feedback)]
+ ];
+ return <section className="panel daily-health">
+  <div className="panelhead"><div><h2>Saúde da operação</h2><p>{day.date.split('-').reverse().join('/')} · Indicadores do servidor e das integrações</p></div>
+   <button type="button" onClick={()=>window.print()}>Imprimir resumo</button></div>
+  {copy.warning&&<p role="alert" className="notice">{copy.warning} {copy.phase&&phases[copy.phase]&&'Etapa de '+phases[copy.phase]+'.'}</p>}
+  {copy.same_drive&&<p className="health-warning">Banco e ZIP estão na mesma unidade. Configure uma pasta em outro dispositivo para proteger as cópias.</p>}
+  {copy.running&&<p>Backup em andamento.</p>}
+  <div className="operations-grid">{items.map(([name,value])=><article key={name} className="operations-metric"><span>{name}</span><strong>{value}</strong></article>)}</div>
+  <h3>Relatos por área nos últimos 7 dias</h3>
+  {day.recurring.length?<ul>{day.recurring.map(r=><li key={r.module+r.kind}>{r.module} · {r.total} {r.kind==='problem'?'problemas':'sugestões'}</li>)}</ul>:<p>Nenhuma área com dois ou mais relatos do mesmo tipo.</p>}
+  <h3>Recomendações do agente local</h3>
+  {agent?<><small>{fmtDate(agent.checked_at)}</small><p style={{whiteSpace:'pre-line'}}>{agent.status==='ok'?agent.analysis:'Análise indisponível ou em processamento.'}</p></>:<p>Aguardando a primeira análise.</p>}
+  <p>Retornos atrasados: {data.metrics.overdue} · A programar: {data.metrics.unassigned} · Erros do servidor: {data.runtime?.errors??'—'} · P95: {data.runtime?.p95_ms??'—'} ms</p>
+ </section>
+}
+
 export default function OperationsCenter({onOpenOrder}:{onOpenOrder:(id:number)=>void}){
   const [data,setData]=useState<Dashboard|null>(null);
   const [error,setError]=useState('');
@@ -76,6 +108,7 @@ export default function OperationsCenter({onOpenOrder}:{onOpenOrder:(id:number)=
   }
   return <div className="operations-center">
     <RestartNotice/>
+    {data&&<DailyHealth data={data}/>}
     <section className="panel">
       <div className="panelhead"><div><h2>Pendências operacionais</h2><p>Indicadores atualizados na consulta.</p></div>
         <button onClick={()=>void load()} disabled={loading}><RefreshCw size={15}/> Atualizar</button></div>
