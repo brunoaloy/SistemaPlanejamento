@@ -809,7 +809,7 @@ setProgramConflict(false);setModalDirty(false);setEditing(p);setOs(p.execution_o
 
  const [pinnedTeams,setPinnedTeams]=useAccountPreference<string[]>('planejamento.calendar-pinned',[],isStringArray,accountId);
  const [weekView,setWeekView]=useAppearancePreference<WeekView>(
-  mobile?'planejamento.week-view-mobile':'planejamento.week-view', mobile?'classic':'lines', ['lines','heat','classic'], accountId
+  mobile?'planejamento.week-layout-mobile':'planejamento.week-layout', 'coast', ['coast','lines','heat','classic'], accountId
  );
  const weekBoard=calendarPeriod==='week'&&weekView!=='classic';
  const [calendarSize,setCalendarSize]=useAppearancePreference('planejamento.calendar-size','comfortable',['compact','comfortable'] as const,accountId);

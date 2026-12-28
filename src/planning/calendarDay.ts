@@ -39,12 +39,12 @@ export function calendarDay(data: DayData) {
     !total.excluded &&
     total.cents * 100 < target * goalFloor;
   const goalNote = belowGoal ? Math.floor((total.cents * 100) / target!) + '% da meta' : '';
-  const alerts = [
+  const operationalAlerts = [
     conflict && 'Conflito de disponibilidade',
     overdue && 'Falta retorno',
     overCapacity && 'Acima de ' + limit + ' serviços',
-    belowGoal && 'Programado: ' + goalNote,
   ].filter(Boolean) as string[];
+  const alerts = belowGoal ? [...operationalAlerts, 'Programado: ' + goalNote] : operationalAlerts;
   return {
     ...data,
     total,
@@ -53,6 +53,7 @@ export function calendarDay(data: DayData) {
     overCapacity,
     belowGoal,
     goalNote,
+    operationalAlerts,
     alerts,
     filled: !!(programs.length || extras.length || unavailable.length || shutdowns.length),
     off: [...new Set(unavailable.map(item => item.type))].join(', '),

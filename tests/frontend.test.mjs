@@ -157,18 +157,44 @@ test('aviso de meta só vale de hoje em diante, com preços completos e sem desl
   assert.equal(fixture({ programs: low.programs }).belowGoal, false);
 });
 
-test('sem acesso financeiro, as duas grades omitem preços e metas inclusive nos rótulos', () => {
+test('sem acesso financeiro, as grades semanais omitem preços e metas inclusive nos rótulos', () => {
   for (const metric of ['planned', 'produced', 'ratio']) assert.equal(allowedLoadMetric(metric, false), 'services');
   assert.equal(allowedLoadMetric('executed', false), 'executed');
   const dates = ['2026-12-28','2026-12-29','2026-12-30','2026-12-31','2027-01-01','2027-01-02','2027-01-03'];
-  for (const view of ['lines', 'heat']) {
+  for (const view of ['coast', 'lines', 'heat']) {
     const html = renderToStaticMarkup(createElement(WeekBoard, {
       view, dates, today: dates[0], teams: ['TESTE'], pinned: [], matches: new Set([1]),
       search: '', selected: null, compact: false, canViewValues: false,
-      readDay: (team, day) => fixture({ team, day, programs: day === dates[0] ? [order(1, 97537)] : [] }),
+      readDay: (team, day) => fixture({ team, day, goalFloor: 80, target: 200000, programs: day === dates[0] ? [order(1, 97537)] : [] }),
     }));
-    assert.doesNotMatch(html, /R\$|97537|meta diária|Programado \/ meta|Produzido/i);
+    assert.doesNotMatch(html, /R\$|97537|% da meta|meta diária|Programado \/ meta|Produzido/i);
     assert.match(html, /03\/01\/2027/);
     assert.equal((html.match(/class="wb-cell"/g) || []).length, 7);
   }
+});
+
+test('Faixas do Litoral une dias de serviço e distingue folga e apoio na virada de ano', () => {
+  const dates = ['2026-12-28','2026-12-29','2026-12-30','2026-12-31','2027-01-01','2027-01-02','2027-01-03'];
+  const team = 'RS-OSO-P001M';
+  const html = renderToStaticMarkup(createElement(WeekBoard, {
+    view: 'coast', dates, today: dates[0], teams: [team], pinned: [team], matches: new Set([1]),
+    search: '', selected: null, compact: false, canViewValues: true,
+    readDay: (team, day) => fixture({
+      team, day, programs: day <= dates[1] ? [order(1, 11000, 'Executado')] : [],
+      goalFloor: 80, unavailable: day === dates[2] ? [{ type: 'Folga' }] : [],
+      shutdowns: day === dates[4] ? [{ teams: [team, 'APOIO'] }] : [],
+    }),
+  }));
+  assert.match(html, /Semana 53/);
+  assert.match(html, /Equipes de poda/);
+  assert.match(html, /Desafixar RS-OSO-P001M/);
+  assert.match(html, /2 serviços na semana/);
+  assert.match(html, /data-band="work" data-left="false" data-right="true"/);
+  assert.match(html, /data-band="work" data-left="true" data-right="false"/);
+  assert.match(html, /data-band="off" data-left="false" data-right="false"/);
+  assert.match(html, /data-band="event"/);
+  assert.match(html, /Desligamento · 2 equipes/);
+  assert.match(html, /55% da meta/);
+  assert.match(html, /R\$\s*110/);
+  assert.match(html, /Meta diária/);
 });

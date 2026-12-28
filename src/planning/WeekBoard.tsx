@@ -9,6 +9,7 @@ import {
   Pin,
   Route,
   Rows3,
+  Waves,
   Zap,
 } from 'lucide-react';
 import { DAYS, br } from '../calendarDates';
@@ -24,8 +25,9 @@ import {
   type CalendarDay,
   type LoadMetric,
 } from './calendarDay';
+import CoastalWeek, { CoastLabel, coastBand } from './CoastalWeek';
 
-export type WeekView = 'lines' | 'heat' | 'classic';
+export type WeekView = 'coast' | 'lines' | 'heat' | 'classic';
 
 export function WeekSwitch({
   view,
@@ -38,6 +40,15 @@ export function WeekSwitch({
 }) {
   return (
     <div className="week-switch" role="group" aria-label="Visualização semanal">
+      <button
+        type="button"
+        aria-pressed={view === 'coast'}
+        onClick={() => change('coast')}
+        title="Faixas do Litoral"
+      >
+        <Waves size={15} />
+        {mobile ? 'Faixas' : 'Faixas do Litoral'}
+      </button>
       <button type="button" aria-pressed={view === 'lines'} onClick={() => change('lines')}>
         <Route size={15} />
         {mobile ? 'Linhas' : 'Linhas da semana'}
@@ -55,7 +66,7 @@ export function WeekSwitch({
 }
 
 type BoardProps = {
-  view: 'lines' | 'heat';
+  view: Exclude<WeekView, 'classic'>;
   dates: string[];
   today: string;
   teams: string[];
@@ -101,7 +112,17 @@ function marker(cell: CalendarDay) {
   return null;
 }
 
-function Preview({ cell, matches, finance }: { cell: CalendarDay; matches: Set<number>; finance: boolean }) {
+function Preview({
+  cell,
+  matches,
+  finance,
+  coast,
+}: {
+  coast?: boolean;
+  cell: CalendarDay;
+  matches: Set<number>;
+  finance: boolean;
+}) {
   const { team, day, programs, total, today } = cell;
   const first = programs
     .filter(p => matches.has(p.id))
@@ -112,10 +133,15 @@ function Preview({ cell, matches, finance }: { cell: CalendarDay; matches: Set<n
     <div className="wb-preview">
       <div className="wb-context">
         <b>
-          {team || 'Sem equipe'} · {br(day)}
+          {coast ? short(team) : team || 'Sem equipe'} · {br(day)}
         </b>
         {cell.alerts.length > 0 && <span className="wb-alert">{cell.alerts.join(' · ')}</span>}
-        {details && <span className="wb-status">{details}</span>}
+        {details && (
+          <span className="wb-status">
+            {coast && cell.shutdowns.length > 0 && <Zap size={12} aria-hidden="true" />}
+            {details}
+          </span>
+        )}
         {first && (
           <span className="wb-description">
             <strong>OS {first.execution_order}</strong> · {first.lookup?.descricao || 'Serviço cadastrado'}
@@ -129,7 +155,7 @@ function Preview({ cell, matches, finance }: { cell: CalendarDay; matches: Set<n
           <b>{loadLabel(cell, 'planned')}</b>
         </div>
       )}
-      <div>
+      <div className="wb-execution">
         <small>{showExecution ? 'Executados' : 'Serviços'}</small>
         <b>
           {showExecution ? total.executed + ' de ' : ''}
@@ -148,25 +174,28 @@ function Preview({ cell, matches, finance }: { cell: CalendarDay; matches: Set<n
           </b>
         </div>
       )}
+      {coast && finance && showExecution && cell.target !== undefined && (
+        <div>
+          <small>Meta diária</small>
+          <b>{brlRound.format(cell.target / 100)}</b>
+        </div>
+      )}
     </div>
   );
 }
 
 export default function WeekBoard(props: BoardProps) {
-  const {
-    view,
-    dates,
-    teams,
-    readDay,
-    selected,
-    canViewValues: finance,
-    today,
-    search,
-    matches,
-    compact,
-    mobile,
-  } = props;
+  const { view, dates, teams, readDay, selected, canViewValues, today, search, matches, compact, mobile } =
+    props;
   const heat = view === 'heat';
+  const coast = view === 'coast';
+  const [coastMode, setCoastMode] = useAppearancePreference(
+    'planejamento.week-coast-content',
+    'values',
+    ['services', 'values'] as const,
+    props.accountId
+  );
+  const finance = canViewValues && (!coast || coastMode === 'values');
   const [storedMetric, setMetric] = useAppearancePreference<LoadMetric>(
     'planejamento.week-load',
     'services',
@@ -176,8 +205,14 @@ export default function WeekBoard(props: BoardProps) {
   const metric = allowedLoadMetric(storedMetric, finance);
   const [hover, setHover] = useState('');
   const rows = useMemo(
-    () => teams.map(team => dates.map(day => readDay(team, day))),
-    [teams, dates, readDay]
+    () =>
+      teams.map(team =>
+        dates.map(day => {
+          const cell = readDay(team, day);
+          return !finance && cell.belowGoal ? { ...cell, alerts: cell.operationalAlerts } : cell;
+        })
+      ),
+    [teams, dates, readDay, finance]
   );
   const all = rows.flat();
   const maximum = heat ? all.reduce((max, cell) => Math.max(max, loadValue(cell, metric) ?? 0), 0) : 0;
@@ -236,7 +271,7 @@ export default function WeekBoard(props: BoardProps) {
     );
   }
 
-  function tile(cell: CalendarDay) {
+  function tile(cell: CalendarDay, index: number, row: CalendarDay[]) {
     const { team, day, off, alerts, shutdowns, extras, total, filled } = cell;
     const key = dayKey(team, day),
       cut = shutdowns.length > 0;
@@ -272,6 +307,7 @@ export default function WeekBoard(props: BoardProps) {
         type="button"
         key={key}
         className="wb-cell"
+        {...(coast ? coastBand(row, index) : {})}
         data-state={state}
         data-cut={cut || undefined}
         data-first={day === dates[0] || undefined}
@@ -299,7 +335,9 @@ export default function WeekBoard(props: BoardProps) {
           props.onDropOrder?.(team, day);
         }}
       >
-        {heat ? (
+        {coast ? (
+          <CoastLabel cell={cell} value={value} />
+        ) : heat ? (
           <span className="wb-number">
             {total.programmed
               ? value
@@ -343,7 +381,7 @@ export default function WeekBoard(props: BoardProps) {
       className="week-board"
       data-view={view}
       data-compact={compact}
-      aria-label={heat ? 'Mapa de carga' : 'Linhas da semana'}
+      aria-label={coast ? 'Faixas do Litoral' : heat ? 'Mapa de carga' : 'Linhas da semana'}
     >
       {mobile && (
         <div className="wb-phone">
@@ -377,6 +415,23 @@ export default function WeekBoard(props: BoardProps) {
       )}
       {!teams.length ? (
         <p>Nenhuma equipe disponível para esta seleção.</p>
+      ) : coast ? (
+        <CoastalWeek
+          rows={rows}
+          active={selected ?? { team: preview.team, date: preview.day }}
+          onInspect={({ team, day }) => {
+            setHover(dayKey(team, day));
+            if (selected) props.onOpen(team, day);
+          }}
+          renderCell={tile}
+          pinned={props.pinned}
+          togglePin={props.togglePin}
+          canViewValues={canViewValues}
+          showValues={finance}
+          setShowValues={show => setCoastMode(show ? 'values' : 'services')}
+        >
+          {!selected && <Preview cell={preview} matches={matches} finance={finance} coast />}
+        </CoastalWeek>
       ) : (
         <>
           <div className="wb-scroll" role="region" aria-label="Programação da semana" tabIndex={0}>
