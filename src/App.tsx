@@ -1,3 +1,4 @@
+import {Pin,Rows3} from 'lucide-react';
 import ServiceFocus from './ServiceFocus';
 import NetworkLogin from './NetworkLogin';
 import {ArrowRight, LockKeyhole, Zap, CirclePlus, Menu} from 'lucide-react';
@@ -1575,6 +1576,8 @@ setProgramConflict(false);setModalDirty(false);setEditing(p);setOs(p.execution_o
   return ()=>document.removeEventListener('fullscreenchange',onFullscreenChange);
  },[]);
 
+ const [pinnedTeams,setPinnedTeams]=useAccountPreference<string[]>('planejamento.calendar-pinned',[],isStringArray,accountId);
+ const [calendarSize,setCalendarSize]=useAppearancePreference('planejamento.calendar-size','comfortable',['compact','comfortable'] as const,accountId);
  const [calendarMenu,setCalendarMenu]=useState(false);
  const [calendarMetric,setCalendarMetric]=useAppearancePreference('planejamento.calendar-metric','services',['services','values'] as const,accountId);
  const showMoney=canViewCalendarValues&&calendarMetric==='values';
@@ -1807,16 +1810,19 @@ setProgramConflict(false);setModalDirty(false);setEditing(p);setOs(p.execution_o
    <button type="button" aria-pressed={!showMoney&&calendarDisplay==='summary'} onClick={()=>{setCalendarMetric('services');setCalendarDisplay('summary')}}>Serviços</button>
    {canViewCalendarValues&&<button type="button" aria-pressed={showMoney&&calendarDisplay==='summary'} onClick={()=>{setCalendarMetric('values');setCalendarDisplay('summary')}}>Valores</button>}
    <button type="button" aria-pressed={calendarDisplay==='detail'} onClick={()=>setCalendarDisplay('detail')}>Detalhado</button>
-  </div>{(search||calendarTeamFilter.length>0)&&<button type="button" className="svc-clear" onClick={()=>{setSearch('');setCalendarTeamFilter([])}}><X size={15}/> Limpar filtros</button>}<MoreMenu><label className="calendar-capacity-control"><input type="checkbox" checked={showCapacity} onChange={e=>setShowCapacity(e.target.checked)}/> Avisar acima de <input type="number" min="1" max="100" aria-label="Limite diário de serviços por equipe" value={capacityLimit} onChange={e=>{const value=Number(e.target.value);if(Number.isInteger(value)&&value>=1&&value<=100)setCapacityLimit(value)}}/> serviços/dia</label></MoreMenu></div>
+  </div>
+  <button className="calendar-size" type="button" aria-pressed={calendarSize==='compact'} title="Alternar entre altura confortável e compacta" onClick={()=>setCalendarSize(calendarSize==='compact'?'comfortable':'compact')}><Rows3 size={15}/> Compacto</button>
+  {(search||calendarTeamFilter.length>0)&&<button type="button" className="svc-clear" onClick={()=>{setSearch('');setCalendarTeamFilter([])}}><X size={15}/> Limpar filtros</button>}<MoreMenu><label className="calendar-capacity-control"><input type="checkbox" checked={showCapacity} onChange={e=>setShowCapacity(e.target.checked)}/> Avisar acima de <input type="number" min="1" max="100" aria-label="Limite diário de serviços por equipe" value={capacityLimit} onChange={e=>{const value=Number(e.target.value);if(Number.isInteger(value)&&value>=1&&value<=100)setCapacityLimit(value)}}/> serviços/dia</label></MoreMenu></div>
  <div className="week-key">
   <span data-color="planned">Programado</span><span data-color="done">Executado</span>
   <span data-color="alert">Atenção</span><span data-color="off">Indisponível</span>
   <span><Zap size={14}/> Desligamento</span><span><CirclePlus size={14}/> Extra</span>
   {canViewCalendarValues&&(showMoney||calendarDisplay==='detail')&&<small>Valores em reais, arredondados · * Soma parcial</small>}
  </div>
- <div className="calendar-workspace" data-detail-open={!!calendarCell}><div ref={calendarScroll} className="cal-scroll" tabIndex={0} role="region" aria-label="Grade de programação por equipe"><div className="cal-grid" data-period={calendarPeriod} data-display={calendarDisplay} style={{'--calendar-days':calendarDates.length} as React.CSSProperties}>
+ <div className="calendar-workspace" data-detail-open={!!calendarCell}><div ref={calendarScroll} className="cal-scroll" tabIndex={0} role="region" aria-label="Grade de programação por equipe"><div className="cal-grid" data-size={calendarSize} data-period={calendarPeriod} data-display={calendarDisplay} style={{'--calendar-days':calendarDates.length} as React.CSSProperties}>
    <div className="cal-corner">Equipe</div>{calendarDates.map(d=><div className="cal-day" key={iso(d)} aria-current={iso(d)===currentDay?'date':undefined}>{DAYS[(d.getDay()+6)%7].slice(0,3)}<b>{String(d.getDate()).padStart(2,'0')}</b></div>)}
-   {calendarTeams.filter(t=>!calendarTeamFilter.length||calendarTeamFilter.includes(t)).map(t=><Fragment key={t}><div className="cal-team"><b>{t||'Sem equipe'}</b><small>{teamKind(t)}</small>{canViewCalendarValues&&calendarGoals[t]!==undefined&&<small title={goalWorkdays?`Referência do mês em ${goalWorkdays} dias trabalhados: ${brlPrice.format(calendarGoals[t]*goalWorkdays/100)}`:undefined}>Meta {brlRound.format(calendarGoals[t]/100)}</small>}</div>
+   {calendarTeams.filter(t=>!calendarTeamFilter.length||calendarTeamFilter.includes(t)).sort((a,b)=>Number(pinnedTeams.includes(b))-Number(pinnedTeams.includes(a))).map(t=><Fragment key={t}><div className="cal-team">
+    <button className="calendar-pin" type="button" aria-pressed={pinnedTeams.includes(t)} aria-label={'Fixar equipe '+(t||'Sem equipe')} title={pinnedTeams.includes(t)?'Desafixar equipe':'Fixar no início da lista'} onClick={()=>setPinnedTeams(old=>old.includes(t)?old.filter(item=>item!==t):[...old,t])}><b>{t||'Sem equipe'}</b><Pin size={13}/></button><small>{teamKind(t)}</small>{canViewCalendarValues&&calendarGoals[t]!==undefined&&<small title={goalWorkdays?`Referência do mês em ${goalWorkdays} dias trabalhados: ${brlPrice.format(calendarGoals[t]*goalWorkdays/100)}`:undefined}>Meta {brlRound.format(calendarGoals[t]/100)}</small>}</div>
     {calendarDates.map(d=>{const day=iso(d),dayPrograms=programsByCell.get(t+'|'+day)??EMPTY_PROGRAMS,items=dayPrograms.filter(p=>visibleIds.has(p.id)).sort((a,b)=>(a.sequence_no||999999)-(b.sequence_no||999999));
      const overdue=day<currentDay&&dayPrograms.some(p=>!p.status?.trim()&&!p.program_return_history?.length),unavailable=unavailabilities.filter(u=>u.team_code===t&&u.start_date<=day&&u.end_date>=day),extras=extraCalendarDays.get(t)?.get(day)??[];
      const total=calendarServiceTotal(dayPrograms),share=dayPrograms.length?Math.round(total.executed/dayPrograms.length*100):0,overCapacity=showCapacity&&dayPrograms.length>capacityLimit;
@@ -1833,6 +1839,7 @@ setProgramConflict(false);setModalDirty(false);setEditing(p);setOs(p.execution_o
        {canViewCalendarValues&&(showMoney||calendarDisplay==='detail')&&dayPrograms.length>0&&<div className="cal-financial">
         <span title={total.excluded?`${total.label} · ${total.excluded} sem valor ou por metro, fora da soma`:total.label}><small>Prog.</small><b>{total.excluded===dayPrograms.length?'—':brlRound.format(total.cents/100)}{total.excluded>0&&total.excluded<dayPrograms.length&&'*'}</b></span>
         {day<=currentDay&&<><span title={total.executedLabel}><small>Prod.</small><b>{total.executedPriced?brlRound.format(total.executedCents/100):'—'}{total.executedPriced&&total.executedExcluded>0&&'*'}</b></span>
+         {total.cents>0&&total.executedPriced&&<span title="Valor produzido dividido pelo programado, considerando apenas ordens com valor"><small>Prod./prog.</small><b>{Math.round(total.executedCents*100/total.cents)}%{total.excluded>0&&'*'}</b></span>}
          {target!==undefined&&<span className="cal-goal" data-tone={goal.tone} title={`Meta diária ${brlPrice.format(target/100)} · ${goal.label}${total.executedExcluded?' · Há ordens sem valor':''}`}><small>Meta</small><b>{total.executedPriced?goalPercent(total.executedCents,target):'—'}{total.executedExcluded>0&&total.executedPriced&&'*'}</b></span>}</>}
        </div>}
        {dayPrograms.length>0&&day<=currentDay&&calendarDisplay==='detail'&&<span className="cal-progress" title={`${total.executed} de ${dayPrograms.length} serviços executados`}><i><b style={{width:share+'%'}}/></i>{share}% dos serviços</span>}

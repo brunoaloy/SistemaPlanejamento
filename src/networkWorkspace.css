@@ -247,3 +247,17 @@
 .day-priority div { display:grid; gap:4px; }
 .day-priority small { color:var(--accent-text); font-weight:600; }
 .day-priority span { color:var(--muted); font-size:13px; }
+
+.shell .cal-team .calendar-pin { display:flex; gap:4px; align-items:center; justify-content:space-between; background:none; padding:2px 0; border:0; color:inherit; width:100%; text-align:left; min-height:24px; }
+.calendar-pin svg {flex:none; opacity:.55}
+.shell .cal-team .calendar-pin[aria-pressed=true] {color:var(--accent-text)}
+.calendar-pin[aria-pressed=true] svg {opacity:1; fill:currentColor}
+.shell .cal-tools .calendar-size {display:flex; align-items:center; gap:6px; padding:8px 10px; background:var(--surface); color:var(--muted); border:1px solid var(--border); border-radius:8px; font-size:13px}
+.shell .cal-tools .calendar-size[aria-pressed=true] {color:var(--accent-text); border-color:currentColor; background:var(--info-bg)}
+.shell .cal-grid[data-size=compact] .cal-team {padding:3px 7px; gap:1px}
+.shell .cal-grid[data-size=compact] .cal-cell {min-height:46px; padding:2px}
+.shell .cal-grid[data-size=compact] .cal-card {min-height:42px; padding:4px 6px; gap:2px; border-radius:6px}
+.shell .cal-grid[data-size=compact] .cal-day,.shell .cal-grid[data-size=compact] .cal-corner {min-height:34px; padding-block:6px}
+.shell .cal-grid[data-size=compact] .cal-service-count {display:flex; flex-wrap:wrap; gap:3px 7px; align-items:baseline}
+.shell .cal-grid[data-size=compact] .cal-financial {gap:1px}
+.shell .cal-grid[data-size=compact] .cal-team .calendar-pin {min-height:18px}
