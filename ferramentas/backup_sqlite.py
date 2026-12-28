@@ -5,6 +5,9 @@ from pathlib import Path
 import sqlite3
 import zipfile
 import sys
+import json
+import os
+import re
 from tempfile import NamedTemporaryFile, TemporaryDirectory
 import time
 
@@ -71,9 +74,20 @@ def verify_export(archive_path: Path) -> None:
             if archive.testzip():
                 raise RuntimeError("A cópia externa não passou na verificação.")
             archive.extract("planejamento.db", folder)
+            photos = {}
+            if "fotos_siga.zip" in archive.namelist():
+                archive.extract("fotos_siga.zip", folder)
+                with zipfile.ZipFile(Path(folder) / "fotos_siga.zip") as inner:
+                    if inner.testzip():
+                        raise RuntimeError("Falha ao recuperar as fotos.")
+                    photos = {item.filename: item.file_size for item in inner.infolist()}
         with closing(sqlite3.connect(Path(folder) / "planejamento.db")) as restored:
             if restored.execute("PRAGMA integrity_check").fetchall() != [("ok",)]:
                 raise RuntimeError("O banco da cópia externa não passou na verificação.")
+            if restored.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='siga_photos'").fetchone():
+                for file_id, size in restored.execute("SELECT file_id,size FROM siga_photos"):
+                    if photos.get(f"{file_id}.jpg") != size:
+                        raise RuntimeError("Foto ausente ou incompleta no arquivo recuperado.")
 
 
 def export_backup(backup: Path, folder: Path, keep: int = EXTERNAL_KEEP) -> Path:
@@ -81,6 +95,8 @@ def export_backup(backup: Path, folder: Path, keep: int = EXTERNAL_KEEP) -> Path
     if not folder.is_dir():
         raise RuntimeError(f"A pasta da cópia externa não está disponível: {folder}")
     final = folder / f"planejamento_{datetime.now():%Y-%m-%d_%H%M%S}.zip"
+    if final.exists():
+        raise RuntimeError("Já existe uma exportação neste segundo.")
     temporary = final.with_suffix(".incompleto")
     photos = backup.with_suffix(".fotos.zip")
     try:
@@ -95,17 +111,86 @@ def export_backup(backup: Path, folder: Path, keep: int = EXTERNAL_KEEP) -> Path
         temporary.replace(final)
     finally:
         temporary.unlink(missing_ok=True)
-    for old in sorted(folder.glob("planejamento_????-??-??_??????.zip"))[:-keep]:
-        old.unlink()
+    if keep > 0:
+        for old in sorted(folder.glob("planejamento_????-??-??_??????.zip"))[:-keep]:
+            old.unlink()
     return final
+
+
+def rotate_automatic(folder: Path, days=30):
+    """Só conjuntos automáticos completos desta rotina. Não toca em backups manuais."""
+    cutoff = time.time() - days * 86400
+    copies = sorted(p for p in folder.glob("planejamento_auto_*.db")
+                    if re.fullmatch(r"planejamento_auto_\d{8}_\d{6}_\d{6}\.db", p.name))
+    for old in copies[:-7]:
+        if not old.is_symlink() and old.stat().st_mtime < cutoff:
+            old.unlink()
+            old.with_suffix(".fotos.zip").unlink(missing_ok=True)
+
+
+def scheduled(source: Path):
+    status = source.parent / "backup_status.json"
+    config = source.parent / "backup_externo.txt"
+    try:
+        previous = json.loads(status.read_text(encoding="utf8"))
+        if not isinstance(previous, dict):
+            previous = {}
+    except (OSError, ValueError):
+        previous = {}
+    state = {k: previous[k] for k in ("verified", "archive", "local", "destination_id", "managed", "completed") if k in previous}
+    state.update(started=time.time(), phase="banco", status="running")
+
+    def save():
+        temp = status.with_suffix(f".{os.getpid()}.tmp")
+        temp.write_text(json.dumps(state), encoding="utf8")
+        temp.replace(status)
+
+    save()
+    try:
+        local = create_backup(source, "auto")
+        state.update(local=local.name, phase="destino")
+        save()
+        folder = (Path(config.read_text(encoding="utf-8-sig").strip()) if config.is_file()
+                  else source.parent / "backups")
+        if not folder.is_absolute() or not folder.is_dir():
+            raise RuntimeError("Destino de backup indisponível.")
+        state.update(same_drive=folder.resolve().drive.casefold() == source.resolve().drive.casefold(),
+                     phase="exportacao")
+        save()
+        # O ZIP é publicado só após reabrir banco e fotos em diretório temporário.
+        archive = export_backup(local, folder, keep=0)
+        state.update(archive=archive.name, verified=time.time(), phase="retencao")
+        # Apenas ZIPs registrados pela rotina neste destino. Preserva os anteriores.
+        import hashlib
+        destination_id = hashlib.sha256(str(folder.resolve()).encode()).hexdigest()
+        managed = previous.get("managed", []) if previous.get("destination_id") == destination_id else []
+        managed = [name for name in managed if isinstance(name, str)
+                   and re.fullmatch(r"planejamento_\d{4}-\d\d-\d\d_\d{6}\.zip", name)]
+        managed.append(archive.name)
+        state.update(destination_id=destination_id, managed=managed)
+        save()
+        rotate_automatic(local.parent)
+        for name in managed[:-EXTERNAL_KEEP]:
+            old = folder / name
+            if not old.is_symlink() and old.is_file() and old.stat().st_mtime < time.time() - 30 * 86400:
+                old.unlink()
+            if not old.exists():
+                managed.remove(name)
+        state.update(status="ok", phase="concluido", completed=time.time())
+        save()
+        return local
+    except Exception as exc:
+        state.update(status="error", error=type(exc).__name__)
+        save()
+        raise
 
 
 if __name__ == "__main__":
     try:
-        backup = create_backup(DB)
-        print(f"Backup validado: {backup}")
-        if EXTERNAL_CONFIG.is_file():
-            print(f"Cópia externa verificada: {export_backup(backup, Path(EXTERNAL_CONFIG.read_text(encoding='utf-8-sig').strip()))}")
-    except (OSError, sqlite3.Error, RuntimeError, zipfile.BadZipFile) as error:
-        print(f"Falha ao criar backup: {error}", file=sys.stderr)
+        result = scheduled(DB)
+        if sys.stdout:
+            print(f"Backup automático validado: {result.name}")
+    except Exception as exc:
+        if sys.stderr:
+            print(f"Falha ao criar backup: {type(exc).__name__}", file=sys.stderr)
         raise SystemExit(1) from None

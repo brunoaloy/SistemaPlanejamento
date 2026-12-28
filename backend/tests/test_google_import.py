@@ -1090,6 +1090,33 @@ class GoogleImportTest(unittest.TestCase):
         self.preview("base", orders=("7001",))
         self.assertEqual(self.commit("base")[0], 200)
 
+    def test_automatic_backup_and_failed_export(self):
+        import os
+        spec = importlib.util.spec_from_file_location("backup_test", Path(__file__).resolve().parents[2] / "ferramentas" / "backup_sqlite.py")
+        tool = importlib.util.module_from_spec(spec); spec.loader.exec_module(tool)
+        source = self.app.DB
+        parent = source.parent
+        local = tool.scheduled(source)
+        state = lambda: json.loads((parent / "backup_status.json").read_text())
+        self.assertEqual(state()["status"], "ok")
+        self.assertTrue((local.parent / state()["archive"]).is_file())
+        verified = state()["verified"]
+        (parent / "backup_externo.txt").write_text(str(parent / "missing"), encoding="utf8")
+        with self.assertRaises(RuntimeError):
+            tool.scheduled(source)
+        self.assertEqual(state()["status"], "error")
+        self.assertEqual(state()["verified"], verified)
+        manual = local.parent / "planejamento_manual_20200101_000000_000000.db"
+        manual.touch()
+        for i in range(10):
+            old = local.parent / f"planejamento_auto_20200101_000000_00000{i}.db"
+            old.touch()
+            os.utime(old, (1, 1))
+        os.utime(manual, (1, 1))
+        tool.rotate_automatic(local.parent)
+        self.assertTrue(manual.exists())
+        self.assertEqual(len(list(local.parent.glob("planejamento_auto_*.db"))), 7)
+
     def test_external_backup_is_verified_and_rotated(self):
         spec = importlib.util.spec_from_file_location("backup_test", Path(__file__).resolve().parents[2] / "ferramentas" / "backup_sqlite.py")
         tool = importlib.util.module_from_spec(spec); spec.loader.exec_module(tool)
