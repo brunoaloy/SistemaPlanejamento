@@ -1,6 +1,6 @@
 """Robô de ensaio: simula a semana do lançamento em uma cópia descartável do sistema.
 
-O banco real é aberto somente para leitura. A cópia fica em uma pasta temporária,
+Por padrão usa apenas contas e ordens fictícias. A cópia fica em uma pasta temporária,
 atende só neste computador, tem o relógio adiantado e é apagada no final.
 Resultado: dados/ensaio/relatorio.html (acumula os achados de todas as rodadas).
 """
@@ -150,17 +150,50 @@ class Robot:
         self.used = set()
         self.suggested = 0
         self.actions = 0
-        self._copy_system(source or ROOT / "dados" / "planejamento.db")
+        self._copy_system(source)
+
+    def _fixture(self):
+        """Gera no diretório descartável o volume aproximado da base do lançamento."""
+        teams = list(self.app.PRIMARY_TEAMS)
+        people = [("admin", teams), ("supervisor", teams), ("finance", [])]
+        people.extend(("planner", [t for t in teams if t.split("-")[-1][0] in letters]) for letters in ("VP", "OT"))
+        with closing(self.app.connect()) as db, db:
+            for i, (role, codes) in enumerate(people):
+                name = f"ensaio{i}"
+                db.execute("""INSERT INTO app_users(display_name,username,password_hash,role,profile,profile_teams,
+                    can_view_values,can_export,status,created_at,is_primary) VALUES(?,?,'unused',?,?,?,?,?,'active','2026-01-01',?)""",
+                    (name, name, "admin" if i == 0 else "user", None if i == 0 else role, json.dumps(codes),
+                     int(role != "planner"), int(role in ("finance", "admin")), int(i == 0)))
+            batch = db.execute("INSERT INTO import_batches(file_name,sheet_name,total_rows,created_at,imported_by) VALUES('Ensaio','Base',16500,'2026-12-01','ensaio')").lastrowid
+            name = "Substituir para-raio"
+            db.execute("INSERT INTO service_price_catalog(description_key,description,amount,unit,status,confidence,codes) VALUES(?,?,'100.50','UN','VALIDADO','ALTA','')", (self.app.service_price_key(name),name))
+            types = list(self.app.SERVICE_TYPE_TEAMS)
+            def services():
+                for i in range(16500):
+                    order = str(6000000000+i)
+                    data = {"ORDEM DE EXECUÇÃO":order,"EQUIPE PEP":types[i%len(types)],"PRIO DEF":"P2",
+                            "DESCRIÇÃO DA AÇÃO P/ DEF":name if i%6 else "Serviço de teste","QTD UPS":"2,5",
+                            "GEO ANTIGO":str(i+100000),"CONJUNTO":"TESTE","MUNICÍPIO":"Osório",
+                            "LATITUDE DEFEITO":str(-29.9 + (i%50)*0.0001),
+                            "LONGITUDE DEFEITO":str(-50.1 + (i%100)*0.0001)}
+                    yield batch, i+1, json.dumps(data),order
+            db.executemany("INSERT INTO services(batch_id,source_row,source_payload,execution_order,imported_at) VALUES(?,?,?,?,'2026-12-01')",services())
+            db.executemany("""INSERT INTO program_services(execution_order,team_code,scheduled_date,status,created_at,updated_at)
+                VALUES(?,?,'2026-11-30','Executado','2026-11-30','2026-11-30')""",
+                ((str(6000000000+i),teams[i%len(teams)]) for i in range(10800)))
 
     def _copy_system(self, source):
         (self.folder / "backend").mkdir()
         (self.folder / "dados").mkdir()
         shutil.copy2(ROOT / "backend" / "server.py", self.folder / "backend" / "server.py")
-        source = Path(source).resolve(strict=True)
-        with closing(sqlite3.connect(source.as_uri() + "?mode=ro", uri=True, timeout=10)) as live, closing(sqlite3.connect(self.folder / "dados" / "planejamento.db")) as copy:
-            live.backup(copy, pages=512, sleep=0.05)
-            if copy.execute("PRAGMA integrity_check").fetchall() != [("ok",)]:
-                raise RuntimeError("O banco restaurado para o ensaio não passou na verificação de integridade.")
+        if source is not None:
+            if Path(source).resolve() == (ROOT / "dados" / "planejamento.db").resolve():
+                raise ValueError("Use somente um banco de homologação.")
+            source = Path(source).resolve(strict=True)
+            with closing(sqlite3.connect(source.as_uri() + "?mode=ro", uri=True, timeout=10)) as live, closing(sqlite3.connect(self.folder / "dados" / "planejamento.db")) as copy:
+                live.backup(copy, pages=512, sleep=0.05)
+                if copy.execute("PRAGMA integrity_check").fetchall() != [("ok",)]:
+                    raise RuntimeError("O banco restaurado para o ensaio não passou na verificação de integridade.")
         spec = importlib.util.spec_from_file_location("sistema_ensaio", self.folder / "backend" / "server.py")
         self.app = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(self.app)
@@ -172,6 +205,8 @@ class Robot:
         self.app.LOGGER.propagate = False
         self.clock.set(FIRST_DAY)
         self.app.init_db()
+        if source is None:
+            self._fixture()
         self._simulate_sheet()
         password = secrets.token_urlsafe(18)
         with closing(self.app.connect()) as db, db:
@@ -574,7 +609,7 @@ def save_report(robot, seed, seconds, failure):
         history = json.loads(history_file.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         history = {"runs": [], "items": {}}
-    now = real.datetime.now().strftime("%d/%m/%Y %H:%M")
+    now = real.datetime.now().strftime("%d/%m/%Y %H:%M:%S")
     if failure:
         robot_items = {"problema:robô parou": {"kind": "problema", "title": "O robô parou antes do fim", "detail": failure, "who": "", "count": 1}}
     else:
@@ -617,7 +652,7 @@ O robô usa uma cópia do sistema. Nada disto foi gravado nos dados reais.</p>
 def main():
     options = argparse.ArgumentParser(description="Simula a semana do lançamento em uma cópia do sistema.")
     options.add_argument("--semente", type=int, default=None, help="repete exatamente uma rodada anterior")
-    options.add_argument("--banco", type=Path, help="usa um backup validado como origem, em vez do banco ativo")
+    options.add_argument("--banco", type=Path, help="usa uma base de homologação em vez das ordens fictícias")
     args = options.parse_args()
     seed = args.semente
     seed = secrets.randbelow(10**6) if seed is None else seed
@@ -635,7 +670,7 @@ def main():
         last = save_report(robot, seed, time.monotonic() - started, failure)
     if sys.stdout:
         print(f"Rodada {seed}: {last['actions']} ações, {last['orders']} ordens, {last['problems']} problema(s), {last['seconds']} s.")
-    return 1 if failure else 0
+    return 1 if failure or last["problems"] else 0
 
 
 if __name__ == "__main__":
