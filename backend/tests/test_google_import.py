@@ -194,6 +194,25 @@ class GoogleImportTest(unittest.TestCase):
             self.assertEqual(db.execute("SELECT COUNT(*) FROM services WHERE execution_order='501'").fetchone()[0],1)
             self.assertEqual(db.execute("SELECT COUNT(*) FROM schedule_history WHERE program_service_id=? AND change_type='Desprogramação'",(ids[0],)).fetchone()[0],1)
 
+    def test_revert_edit_respects_revision(self):
+        team=self.app.PRIMARY_TEAMS[0]
+        with closing(self.app.connect()) as db,db:
+            sid=db.execute("INSERT INTO program_services(execution_order,team_code,scheduled_date,authorization,created_at,updated_at) VALUES('TEST01',?,'2027-01-04','SI-0','x','x')",(team,)).lastrowid
+        def current():
+            with closing(self.app.connect()) as db:
+                return db.execute("SELECT revision,authorization FROM program_services WHERE id=?",(sid,)).fetchone()
+        def edit(actor,si):
+            return self.call("/program-services/bulk-edit", actor, {"items":[{"id":sid,"revision":current()[0]}],"authorization":si})[1]["undo"]
+        restore=edit("admin-a","SI-1")
+        self.assertEqual(self.call("/program-services/bulk-edit","admin-a",restore)[0],200)
+        self.assertEqual(current()[1],"SI-0")
+        restore=edit("admin-a","SI-2")
+        edit("admin-b","SI-3")
+        self.assertEqual(self.call("/program-services/bulk-edit","admin-a",restore)[0],409)
+        self.assertEqual(current()[1],"SI-3")
+        events=self.call("/services/timeline?os=TEST01","admin-a")[1]["items"]
+        self.assertTrue(any(e["event_id"].startswith("batch-") for e in events))
+
     def test_quick_edit_and_bulk_removal(self):
         team,other,third=self.app.PRIMARY_TEAMS[:3]
         self.assertEqual(self.call(f"/admin/users/{self.user_ids['usuario']}/role","admin-a",{"role":"planner","team_codes":[team,other],"write_modules":["planning"]})[0],200)

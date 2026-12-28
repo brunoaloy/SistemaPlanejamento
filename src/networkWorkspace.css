@@ -261,3 +261,11 @@
 .shell .cal-grid[data-size=compact] .cal-service-count {display:flex; flex-wrap:wrap; gap:3px 7px; align-items:baseline}
 .shell .cal-grid[data-size=compact] .cal-financial {gap:1px}
 .shell .cal-grid[data-size=compact] .cal-team .calendar-pin {min-height:18px}
+
+.svc-saved,.svc-saved form,.svc-saved span {display:flex; align-items:center; gap:6px; flex-wrap:wrap;}
+.svc-saved {margin:5px 0 12px; color:var(--muted); font-size:13px}
+.svc-saved span {gap:0; border-radius:7px; background:var(--surface-muted)}
+.svc-saved small {margin-left:auto; font-size:12px}
+.shell .svc-saved button {color:var(--accent-text); display:inline-flex; align-items:center; gap:5px; background:none; border:0; padding:6px; font:inherit; overflow-wrap:anywhere}
+.shell .svc-saved button:hover {background:var(--surface-hover)}
+.svc-saved input {max-width:100%; width:175px}

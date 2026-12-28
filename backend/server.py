@@ -413,6 +413,15 @@ def activity_page(c,user,order='',category='',team='',start='',end='',limit=25,o
    'Demanda extra',e.status,NULL FROM extra_demands e""",
   """SELECT 'unavailable-'||u.id,'unavailability',u.created_at,'',u.team_code,u.start_date,u.created_by,
    'Indisponibilidade',u.type,NULL FROM unavailabilities u"""]
+ if order:
+  # Não mostra alterações anteriores de outra equipe a perfis com escopo limitado.
+  if not scoped and user.get('role')=='admin':
+   sources.append("""SELECT 'batch-'||a.id,'planning',a.changed_at,a.execution_order,a.team_after,'',a.actor,
+     a.operation, CASE WHEN a.team_before<>a.team_after THEN a.team_before||' → '||a.team_after
+     ELSE 'Edição registrada' END,NULL FROM bulk_change_audit a""")
+  if c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='siga_activities'").fetchone():
+   sources.append("""SELECT 'siga-'||aid,'planning',updated_at,execution_order,team_code,activity_date,
+     'SIGA','Atividade de campo',status,NULL FROM siga_activities""")
  if not scoped and user.get('role')=='admin':
   sources.append("""SELECT 'base-'||e.id,'base',e.changed_at,e.execution_order,'','',e.changed_by,
    'Alteração na base',e.change_type,NULL FROM service_edit_history e""")
@@ -5408,7 +5417,16 @@ class Handler(BaseHTTPRequestHandler):
       c.execute('UPDATE program_services SET team_code=?,scheduled_date=?,authorization=?,sequence_no=?,shutdown_mode=?,support_teams=?,updated_at=? WHERE id=?',(team,date,diff.get('authorization',row['authorization']),sequence,diff.get('shutdown_mode',row['shutdown_mode']),diff.get('support_teams',row['support_teams']),now,row['id']))
       record_bulk_change(c,batch,'Edição de serviços',actor,now,row,diff)
      for order in dict.fromkeys(row['execution_order'] for row,_ in moved): refresh_current_return(c,order)
-    return send(self,200,{'ok':True,'updated':len(changed)})
+     undo=None
+     if len(revisions)==1 and len(changed)==1:
+      old,diff=changed[0]
+      # Desfazer é uma nova edição, sujeita a versão, escopo, conflitos e auditoria.
+      if all(old[key] for key in ('team_code','scheduled_date') if key in diff):
+       revision=c.execute('SELECT revision FROM program_services WHERE id=?',(old['id'],)).fetchone()[0]
+       fields={key:old[key] or '' for key in diff}
+       if 'support_teams' in fields: fields['support_teams']=team_list(fields['support_teams'])
+       undo={'items':[{'id':old['id'],'revision':revision}],**fields}
+    return send(self,200,{'ok':True,'updated':len(changed),'undo':undo})
    if path=='/api/program-services/change-dates':
     revisions,date=programming_batch(p)
     with database() as c:

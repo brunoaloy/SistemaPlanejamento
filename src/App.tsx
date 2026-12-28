@@ -1,3 +1,4 @@
+import ServiceFilters from './ServiceFilters';
 import {Pin,Rows3} from 'lucide-react';
 import ServiceFocus from './ServiceFocus';
 import NetworkLogin from './NetworkLogin';
@@ -1319,6 +1320,26 @@ setProgramConflict(false);setModalDirty(false);setEditing(p);setOs(p.execution_o
 
  const [programConflict,setProgramConflict]=useState(false);
  // Edição rápida de data, equipe e SI. Em vários serviços, campo vazio mantém o valor de cada um.
+ const [undoEdit,setUndoEdit]=useState<{payload:Record<string,unknown>;order:string;owner:number;expires:number}|null>(null);
+ useEffect(()=>{setUndoEdit(null)},[accountId]);
+ useEffect(()=>{
+  if(!undoEdit)return;
+  const timer=window.setTimeout(()=>setUndoEdit(null),Math.max(0,undoEdit.expires-Date.now()));
+  return ()=>window.clearTimeout(timer);
+ },[undoEdit]);
+ async function revertQuickEdit(){
+  if(!undoEdit||undoEdit.owner!==accountId||busy||Date.now()>=undoEdit.expires)return;
+  if(!window.confirm('Restaurar os campos alterados da OS '+undoEdit.order+'? Se a equipe ou data mudar, a ordem volta ao fim da rota.'))return;
+  setBusy(true);
+  try{
+   const result=await submitProgramming(API+'/api/program-services/bulk-edit','POST',undoEdit.payload);
+   if(!result)return;
+   setUndoEdit(null);
+   setNotice(result.code==='program_version_conflict'?'A ordem mudou desde a edição. Nada foi desfeito.':'Edição desfeita e registrada no histórico.');
+   await refresh();
+  }catch(error){setNotice(error instanceof Error?error.message:'Falha ao desfazer a edição.')}
+  finally{setBusy(false)}
+ }
  const [quickEdit,setQuickEdit]=useState<BulkProgramTarget[]|null>(null);
  const [quickDraft,setQuickDraft]=useState({scheduled_date:'',team_code:'',authorization:''});
  const [quickError,setQuickError]=useState('');
@@ -1347,6 +1368,7 @@ setProgramConflict(false);setModalDirty(false);setEditing(p);setOs(p.execution_o
    const updated=await submitProgramming(`${API}/api/program-services/bulk-edit`,'POST',{...quickChanges,items:quickEdit.map(({id,revision})=>({id,revision}))});
    if(!updated)return;
    if(updated.code==='program_version_conflict'){setQuickError('Alguém alterou este cadastro agora há pouco. Feche esta janela e abra a edição novamente.');await refresh();return}
+   setUndoEdit(updated.undo&&accountId?{payload:updated.undo,order:quickEdit[0].execution_order,owner:accountId,expires:Date.now()+60000}:null);
    setNotice(quickEdit.length===1?`Ordem ${quickEdit[0].execution_order} atualizada.`:`${updated.updated} serviço(s) atualizado(s).`);
    setQuickEdit(null);setReturnBulkSelectedIds([]);
    await refresh();
@@ -1642,6 +1664,17 @@ setProgramConflict(false);setModalDirty(false);setEditing(p);setOs(p.execution_o
  const cadastroCriteria=new URLSearchParams({q:search,filters:JSON.stringify({
   team_code:teamFilter,scheduled_date:dateFilter,status:statusFilter,origin:originFilter,planner:ownGroup?(plannerScope==='mine'?'mine':''):plannerFilter,
  })}).toString();
+ const orderSearch=useRef<HTMLInputElement>(null);
+ useEffect(()=>{
+  if(section!=='Cadastro de serviços'||cadastroView!=='todos'||!accountId)return;
+  function shortcut(event:KeyboardEvent){
+   if(!event.altKey||event.ctrlKey||event.metaKey||event.repeat||document.querySelector('dialog[open],.overlay,[aria-modal=true]'))return;
+   if(event.code==='KeyB'){event.preventDefault();orderSearch.current?.focus();orderSearch.current?.select()}
+   if(event.code==='KeyV'){event.preventDefault();setServiceLayout(serviceLayout==='focus'?'table':'focus')}
+  }
+  document.addEventListener('keydown',shortcut);
+  return ()=>document.removeEventListener('keydown',shortcut);
+ },[section,cadastroView,accountId,serviceLayout,setServiceLayout]);
  const cadastroQuery=cadastroCriteria+'&limit='+cadastroPageSize+'&offset='+cadastroPage*cadastroPageSize;
  const cadastroActive=authMode==='app'&&section==='Cadastro de serviços'&&cadastroView==='todos';
  const cadastroData=cadastroResult?.key===cadastroQuery?cadastroResult.data:null;
@@ -1896,8 +1929,9 @@ setProgramConflict(false);setModalDirty(false);setEditing(p);setOs(p.execution_o
   <PendingSchedule rows={pendingPrograms} teams={teams} canSchedule={Boolean(operatorName)}
    onOpen={openEdit} onRefresh={refresh} onScheduled={async count=>{setNotice(`${count} ordem(ns) programada(s). Veja os serviços no calendário.`);await refresh();}}/>}
  {section==='Cadastro de serviços'&&cadastroView==='todos'?<section className="panel svc-panel" data-density={density}>{!operatorName&&<p className="cadastro-account-note">Configure o responsável em Configurações para liberar novos cadastros e alterações.</p>}
+  {undoEdit&&undoEdit.owner===accountId&&canPlan&&<div className="svc-saved" role="status"><b>OS {undoEdit.order} atualizada</b><button disabled={busy} type="button" onClick={()=>void revertQuickEdit()}>Desfazer edição</button><small>Disponível por 1 minuto</small></div>}
   <div className="svc-filters filterbar">
-   <label className="search"><Search size={16}/><input value={search} onChange={e=>setSearch(e.target.value)} placeholder="Buscar ordem ou equipe" aria-label="Buscar ordem ou equipe"/></label>
+   <label className="search"><Search size={16}/><input ref={orderSearch} value={search} onChange={e=>setSearch(e.target.value)} placeholder="Buscar ordem ou equipe" aria-label="Buscar ordem ou equipe"/></label>
    <SearchableMultiFilter compact label="Equipe" value={teamFilter} options={uniqueTeams} onChange={setTeamFilter}/>
    <SearchableMultiFilter compact label="Data" value={dateFilter} options={['__blank__',...uniqueDates]} onChange={setDateFilter}/>
    <SearchableMultiFilter compact label="Situação" value={statusFilter} options={['__blank__','Executado','Não executado','Reprogramar']} onChange={setStatusFilter}/>
@@ -1905,6 +1939,10 @@ setProgramConflict(false);setModalDirty(false);setEditing(p);setOs(p.execution_o
    {!ownGroup&&<select className="planner-filter" data-active={!!plannerFilter||undefined} aria-label="Programador" value={plannerFilter} onChange={event=>setPlannerFilter(event.target.value)}><option value="">Programador</option><option value="VP">{cadastroData?.planners?.VP||'Linha viva e poda'}</option><option value="OT">{cadastroData?.planners?.OT||'Linha morta e TAT'}</option></select>}
    {(!!search||!!plannerFilter||[teamFilter,dateFilter,statusFilter,originFilter].some(list=>list.length>0))&&<button type="button" className="svc-clear" onClick={()=>{setSearch('');setTeamFilter([]);setDateFilter([]);setStatusFilter([]);setOriginFilter([]);setPlannerFilter('');setReturnBulkSelectedIds([])}}><X size={15}/> Limpar filtros</button>}
   </div>
+  <ServiceFilters current={{search,teams:teamFilter,dates:dateFilter,statuses:statusFilter,origins:originFilter,planner:plannerFilter,mine:plannerScope==='mine'}} onApply={v=>{
+    setSearch(v.search);setTeamFilter(v.teams);setDateFilter(v.dates);setStatusFilter(v.statuses);setOriginFilter(v.origins);
+    setPlannerFilter(ownGroup?'':v.planner);setPlannerScope(v.mine?'mine':'all');setReturnBulkSelectedIds([]);setCadastroPage(0);
+  }}/>
   {serviceLayout==='focus'?<ServiceFocus key={cadastroQuery} rows={cadastroRows}
     selected={selectedReturns} allSelected={matchingCadastroIds.length>0&&selectedCadastroIds.length===matchingCadastroIds.length}
     busy={busy||!operatorName} showValues={canViewCalendarValues} ownsTeam={ownsTeam} canPlan={canPlan} canReturn={canReturn}
