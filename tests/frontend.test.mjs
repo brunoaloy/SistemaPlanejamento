@@ -17,6 +17,8 @@ const { calendarServiceTotal, calendarExecutionGoal } = await vite.ssrLoadModule
 const { programNeedsShutdown, needsSchedule } = await vite.ssrLoadModule('/src/planning/intervention.ts');
 const { bulkReady } = await vite.ssrLoadModule('/src/planning/models.ts');
 const { baseVisibleHeaders } = await vite.ssrLoadModule('/src/database/columns.ts');
+const { calendarDay, allowedLoadMetric, loadValue, loadLabel } = await vite.ssrLoadModule('/src/planning/calendarDay.ts');
+const { default: WeekBoard } = await vite.ssrLoadModule('/src/planning/WeekBoard.tsx');
 const { RecordsPagination } = await vite.ssrLoadModule('/src/shared/Pagination.tsx');
 
 test('menu distingue administração, supervisão e visualização financeira', () => {
@@ -88,4 +90,74 @@ test('última página indica o intervalo de registros visíveis', () => {
   }));
   assert.match(html, /26–28 de 28/);
   for (const size of [10, 25, 50, 100]) assert.ok(html.includes('value="' + size + '"'));
+});
+
+const fixture = (overrides = {}) => calendarDay({
+  team: 'TESTE', day: '2026-12-28', today: '2026-12-28', target: 20000,
+  programs: [], extras: [], unavailable: [], shutdowns: [], ...overrides,
+});
+const order = (id, cents, status = '') => ({
+  id, execution_order: String(id), status, service_price: { program_cents: cents },
+});
+
+test('mapa distingue a carga programada da execução e da produção', () => {
+  const cell = fixture({ programs: [order(1, 12000, 'Executado'), order(2, 15000, 'Não executado')] });
+  assert.equal(loadValue(cell, 'services'), 2);
+  assert.equal(loadValue(cell, 'executed'), 1);
+  assert.equal(loadValue(cell, 'planned'), 27000);
+  assert.equal(loadValue(cell, 'produced'), 12000);
+  assert.equal(loadLabel(cell, 'ratio'), '135%');
+});
+
+test('valores parciais ficam sinalizados e ausência de meta não vira zero', () => {
+  const cell = fixture({ programs: [order(1, 12000), order(2, null, 'Executado')] });
+  assert.match(loadLabel(cell, 'planned'), /120\*$/);
+  assert.equal(loadLabel(cell, 'ratio'), '60%*');
+  assert.equal(loadValue(cell, 'produced'), null);
+  assert.equal(loadValue({ ...cell, target: undefined }, 'ratio'), null);
+  assert.equal(loadValue({ ...cell, target: 0 }, 'ratio'), null);
+  assert.equal(loadValue(fixture({ programs: [order(1, 0)] }), 'planned'), 0);
+  assert.equal(loadValue(fixture({ programs: [order(1, null)] }), 'planned'), null);
+});
+
+test('dia futuro sem retorno não informa produção zero', () => {
+  const cell = fixture({ programs: [order(1, 300)], day: '2027-01-01' });
+  assert.equal(loadValue(cell, 'executed'), null);
+  assert.equal(loadValue(cell, 'produced'), null);
+  assert.equal(loadValue({ ...cell, today: cell.day }, 'produced'), 0);
+});
+
+test('apoio e demanda extra aparecem sem criar serviço ou faturamento', () => {
+  const cell = fixture({
+    extras: [{ id: 1 }], shutdowns: [{ teams: ['TESTE', 'APOIO'] }], unavailable: [{ type: 'Folga' }],
+  });
+  assert.equal(cell.filled, true);
+  assert.equal(cell.conflict, true);
+  assert.equal(cell.shutdownTeams, 2);
+  assert.equal(cell.total.programmed, 0);
+  assert.equal(loadValue(cell, 'planned'), null);
+  assert.equal(fixture().filled, false);
+});
+
+test('alertas de capacidade e retorno podem coexistir', () => {
+  const cell = fixture({ programs: [order(1, 100), order(2, 200)], today: '2026-12-29', limit: 1 });
+  assert.equal(cell.overCapacity, true);
+  assert.equal(cell.overdue, true);
+  assert.equal(cell.alerts.length, 2);
+});
+
+test('sem acesso financeiro, as duas grades omitem preços e metas inclusive nos rótulos', () => {
+  for (const metric of ['planned', 'produced', 'ratio']) assert.equal(allowedLoadMetric(metric, false), 'services');
+  assert.equal(allowedLoadMetric('executed', false), 'executed');
+  const dates = ['2026-12-28','2026-12-29','2026-12-30','2026-12-31','2027-01-01','2027-01-02','2027-01-03'];
+  for (const view of ['lines', 'heat']) {
+    const html = renderToStaticMarkup(createElement(WeekBoard, {
+      view, dates, today: dates[0], teams: ['TESTE'], pinned: [], matches: new Set([1]),
+      search: '', selected: null, compact: false, canViewValues: false,
+      readDay: (team, day) => fixture({ team, day, programs: day === dates[0] ? [order(1, 97537)] : [] }),
+    }));
+    assert.doesNotMatch(html, /R\$|97537|meta diária|Programado \/ meta|Produzido/i);
+    assert.match(html, /03\/01\/2027/);
+    assert.equal((html.match(/class="wb-cell"/g) || []).length, 7);
+  }
 });

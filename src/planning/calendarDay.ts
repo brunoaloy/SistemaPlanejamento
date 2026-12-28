@@ -1,0 +1,87 @@
+import type { Program, Unavailability, ExtraDemand } from './models';
+import type { Shutdown } from '../Shutdowns';
+import { brlRound, calendarServiceTotal } from './calendarSummary';
+import { goalPercent } from '../teamGoals';
+
+type DayData = {
+  team: string;
+  day: string;
+  today: string;
+  programs: Program[];
+  extras: ExtraDemand[];
+  unavailable: Unavailability[];
+  shutdowns: Shutdown[];
+  limit?: number;
+  target?: number;
+};
+
+// Cada programação é contada na sua equipe. Uma demanda extra ou um apoio
+// isolado aparece no calendário, mas não gera serviço nem receita adicional.
+export function calendarDay(data: DayData) {
+  const { programs, extras, unavailable, shutdowns, limit, day, today } = data;
+  const total = calendarServiceTotal(programs);
+  const conflict =
+    (programs.length > 0 || extras.length > 0) &&
+    unavailable.some(
+      item => item.description === 'Turno Inteiro' || item.type.toLocaleLowerCase('pt-BR') === 'folga'
+    );
+  const overdue = day < today && programs.some(p => !p.status?.trim() && !p.program_return_history?.length);
+  const overCapacity = limit !== undefined && programs.length > limit;
+  const alerts = [
+    conflict && 'Conflito de disponibilidade',
+    overdue && 'Falta retorno',
+    overCapacity && 'Acima de ' + limit + ' serviços',
+  ].filter(Boolean) as string[];
+  return {
+    ...data,
+    total,
+    conflict,
+    overdue,
+    overCapacity,
+    alerts,
+    filled: !!(programs.length || extras.length || unavailable.length || shutdowns.length),
+    off: [...new Set(unavailable.map(item => item.type))].join(', '),
+    shutdownTeams: new Set(shutdowns.flatMap(item => item.teams)).size,
+  };
+}
+
+export type CalendarDay = ReturnType<typeof calendarDay>;
+export const loadMetrics = {
+  services: 'Serviços',
+  executed: 'Executados',
+  planned: 'Programado',
+  produced: 'Produzido',
+  ratio: 'Programado / meta',
+};
+export type LoadMetric = keyof typeof loadMetrics;
+export function allowedLoadMetric(metric: LoadMetric, canViewValues: boolean): LoadMetric {
+  return canViewValues || metric === 'executed' ? metric : 'services';
+}
+
+// null é desconhecido ou não aplicável, diferente de uma produção conhecida de R$ 0.
+export function loadValue(cell: CalendarDay, metric: LoadMetric): number | null {
+  const { total, target, day, today } = cell;
+  if (!total.programmed) return null;
+  switch (metric) {
+    case 'services':
+      return total.programmed;
+    case 'executed':
+      return day <= today || total.executed ? total.executed : null;
+    case 'planned':
+      return total.excluded < total.programmed ? total.cents : null;
+    case 'produced':
+      return total.executedPriced && (day <= today || total.executed > 0) ? total.executedCents : null;
+    case 'ratio':
+      return target && target > 0 && total.excluded < total.programmed ? total.cents / target : null;
+  }
+}
+
+export function loadLabel(cell: CalendarDay, metric: LoadMetric) {
+  const value = loadValue(cell, metric);
+  if (value === null) return '—';
+  if (metric === 'services' || metric === 'executed') return String(value);
+  const partial = metric === 'produced' ? cell.total.executedExcluded : cell.total.excluded;
+  const label =
+    metric === 'ratio' ? goalPercent(cell.total.cents, cell.target!) : brlRound.format(value / 100);
+  return label + (partial ? '*' : '');
+}
