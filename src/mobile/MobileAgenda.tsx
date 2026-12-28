@@ -1,14 +1,14 @@
-import {useEffect,useMemo,useState} from 'react';
+import {useEffect,useMemo,useState,type ReactNode} from 'react';
 import {ChevronLeft,ChevronRight,CirclePlus,MapPinned,Search,Zap} from 'lucide-react';
 import {DAYS,br} from '../calendarDates';
 import {teamKind} from '../teamKinds';
 
 export type AgendaCell={services:number;done:number;cents:string;shutdown:boolean;extras:number;off:string;alert:string};
-type Props={dates:string[];today:string;teams:string[];pinned:string[];loading:boolean;cell:(team:string,day:string)=>AgendaCell;onMove:(direction:number)=>void;onToday:()=>void;onOpen:(team:string,day:string)=>void;onMap:(day:string)=>void};
+type Props={scope?:ReactNode;dates:string[];today:string;teams:string[];pinned:string[];loading:boolean;cell:(team:string,day:string)=>AgendaCell;onMove:(direction:number)=>void;onToday:()=>void;onOpen:(team:string,day:string)=>void;onMap:(day:string)=>void};
 const short=(team:string)=>team.replace('RS-OSO-','')||'Sem equipe';
 
 /** Calendário do celular: um dia por vez, com as equipes em lista. */
-export default function MobileAgenda({dates,today,teams,pinned,loading,cell,onMove,onToday,onOpen,onMap}:Props){
+export default function MobileAgenda({scope,dates,today,teams,pinned,loading,cell,onMove,onToday,onOpen,onMap}:Props){
  const [picked,setPicked]=useState('');
  const [term,setTerm]=useState('');
  const day=dates.includes(picked)?picked:dates.includes(today)?today:dates[0];
@@ -22,6 +22,7 @@ export default function MobileAgenda({dates,today,teams,pinned,loading,cell,onMo
    <div className="agenda-days" role="group" aria-label="Escolher o dia">{dates.map(date=><button key={date} type="button" aria-pressed={date===day} aria-label={br(date)} data-today={date===today||undefined} onClick={()=>setPicked(date)}>{DAYS[(new Date(date+'T12:00:00').getDay()+6)%7].slice(0,3)}<b>{date.slice(8)}</b></button>)}</div>
    <button type="button" aria-label="Próximos dias" onClick={()=>onMove(1)}><ChevronRight size={20}/></button></div>
   <div className="agenda-sum"><b>{br(day)}</b><span>{total===1?'1 serviço':total+' serviços'}{day<=today&&total>0&&`, ${done} executados`}</span>{!dates.includes(today)&&<button type="button" onClick={()=>{setPicked('');onToday()}}>Hoje</button>}<button type="button" onClick={()=>onMap(day)}><MapPinned size={16}/> Mapa</button></div>
+  {scope}
   <label className="agenda-search"><Search size={17}/><input type="search" value={term} onChange={event=>setTerm(event.target.value)} placeholder="Buscar equipe" aria-label="Buscar equipe"/></label>
   {loading&&<p role="status" className="muted">Carregando…</p>}
   <ul>{busy.map(row=><li key={row.team}><button type="button" data-alert={!!row.alert||undefined} onClick={()=>onOpen(row.team,day)}>
