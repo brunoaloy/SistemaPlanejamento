@@ -1,49 +1,51 @@
 import ServiceFilters from './ServiceFilters';
 import {
-  Sun,
-  CalendarDays,
-  ClipboardList,
+  Activity,
   AlertCircle,
-  MapPinned,
-  MessageSquare,
-  Layers,
-  FileSpreadsheet,
+  BarChart3,
   Bell,
-  CalendarX,
-  LayoutDashboard,
-  FileText,
-  Wallet,
-  CheckCircle2,
-  Calculator,
-  FolderOpen,
-  Database,
-  Users,
-  Clock3,
-  Settings,
-  RefreshCw,
   Bot,
-  PanelLeftClose,
-  PanelLeftOpen,
-  ChevronDown,
-  UserRound,
-  Menu,
-  Plus,
-  X,
+  Calculator,
+  CalendarDays,
+  CalendarX,
+  CheckCircle2,
   ChevronLeft,
   ChevronRight,
-  Search,
-  Rows3,
-  Zap,
   CirclePlus,
-  Pin,
-  Save,
-  Pencil,
-  Trash2,
-  Download,
+  ClipboardList,
+  Clock3,
   Copy,
+  Database,
+  Download,
+  FileSpreadsheet,
+  FileText,
+  FolderOpen,
   HardDrive,
+  Layers,
+  LayoutDashboard,
+  type LucideIcon,
+  MapPinned,
+  MessageSquare,
+  Pencil,
+  Pin,
+  Plus,
+  Presentation,
+  RefreshCw,
+  Rows3,
+  Save,
+  Search,
+  Settings,
+  Sparkles,
+  Sun,
+  Trash2,
+  TrendingUp,
+  Users,
+  Wallet,
+  X,
+  Zap,
 } from 'lucide-react';
 import ServiceFocus from './ServiceFocus';
+import NavRail from './NavRail';
 import NetworkLogin from './NetworkLogin';
 import SyncCenter from './SyncCenter';
 import { useAccountPreference, isStringArray, AccountPreferenceContext } from './accountPreferences';
@@ -151,7 +153,6 @@ export default function App(){
  const [timelineOrder,setTimelineOrder]=useState('');
  const [programSheetSyncOpen,setProgramSheetSyncOpen]=useState(false);
  const [density,setDensity]=useAppearancePreference<TableDensity>('planejamento.table-density','comfortable',['comfortable','compact'],accountId);
- const [sidebar,setSidebar]=useAppearancePreference('planejamento.sidebar','expanded',['expanded','collapsed'] as const,accountId);
  const [theme,setTheme]=useAppearancePreference<ThemePreference>('planejamento.theme','system',['system','light','dark'],accountId);
  useEffect(()=>{
   const system=window.matchMedia('(prefers-color-scheme: dark)');
@@ -759,15 +760,14 @@ setProgramConflict(false);setModalDirty(false);setEditing(p);setOs(p.execution_o
  const [favorites,setFavorites]=useState<string[]>([]);
  useEffect(()=>{try{const stored=JSON.parse(localStorage.getItem('planejamento.favorites.'+(currentUser?.id||0))||'[]');setFavorites(Array.isArray(stored)?stored.filter(value=>typeof value==='string'):[])}catch{setFavorites([])}},[currentUser?.id]);
  function toggleFavorite(name:string){setFavorites(previous=>{const next=previous.includes(name)?previous.filter(item=>item!==name):[...previous,name];try{localStorage.setItem('planejamento.favorites.'+(currentUser?.id||0),JSON.stringify(next))}catch{}return next})}
- const [openNavigationGroup,setOpenNavigationGroup]=useState<string|null>(null);
  // O que se usa todo dia fica sempre à vista; o resto, em grupos por assunto.
  const dailyItems=[['Meu dia',Sun],['Calendário',CalendarDays],['Cadastro de serviços',ClipboardList],['Pendências',AlertCircle],['Mapa',MapPinned],...(currentUser?.role==='admin'?[['Chat dos admins',MessageSquare] as const]:[])] as const;
  const navigationGroups=[
-  {id:'planejar',label:'Planejar',icon:Layers,items:[['Planejamento inteligente',ClipboardList],['Demandas Extras',FileSpreadsheet],['Agenda de emergências',Bell],['Indisponibilidades',CalendarX],['Elisandro',FileSpreadsheet]]},
-  {id:'resultados',label:'Resultados',icon:LayoutDashboard,items:[['Visão Geral',LayoutDashboard],['Relatórios',FileText],['Inteligência operacional',LayoutDashboard],['Apresentação',LayoutDashboard]]},
-  {id:'financeiro',label:'Financeiro',icon:Wallet,items:[['Fechamento',CheckCircle2],['Orçamento',ClipboardList],['Valores',Calculator],['Produção',Calculator]]},
+  {id:'planejar',label:'Planejar',icon:Layers,items:[['Planejamento inteligente',Sparkles],['Demandas Extras',FileSpreadsheet],['Agenda de emergências',Bell],['Indisponibilidades',CalendarX],['Elisandro',FileSpreadsheet]]},
+  {id:'resultados',label:'Resultados',icon:LayoutDashboard,items:[['Visão Geral',LayoutDashboard],['Relatórios',FileText],['Inteligência operacional',TrendingUp],['Apresentação',Presentation]]},
+  {id:'financeiro',label:'Financeiro',icon:Wallet,items:[['Fechamento',CheckCircle2],['Orçamento',ClipboardList],['Valores',Calculator],['Produção',BarChart3]]},
   {id:'consultas',label:'Consultas',icon:FolderOpen,items:[['Base de dados',Database],['Equipes',Users],['Atividades',Clock3]]},
-  ...(currentUser?.role==='admin'?[{id:'administracao',label:'Administração',icon:Settings,items:[['Usuários',Users],['Relatos',ClipboardList],['Atualizar sistema',RefreshCw],['Central operacional',LayoutDashboard],['Agente moderador',Settings],...(currentUser.is_primary?[['Assistente de IA',Bot] as const]:[])]} as const]:[]),
+  ...(currentUser?.role==='admin'?[{id:'administracao',label:'Administração',icon:Settings,items:[['Usuários',Users],['Relatos',ClipboardList],['Atualizar sistema',RefreshCw],['Central operacional',Activity],['Agente moderador',Settings],...(currentUser.is_primary?[['Assistente de IA',Bot] as const]:[])]} as const]:[]),
  ] as const;
  useEffect(()=>{
   if(currentUser&&!profileSectionAllowed(currentUser,section)){setCalendarCell(null);setRouteDirty(false);setSectionState('Calendário');}
@@ -790,7 +790,6 @@ setProgramConflict(false);setModalDirty(false);setEditing(p);setOs(p.execution_o
 
  const [pinnedTeams,setPinnedTeams]=useAccountPreference<string[]>('planejamento.calendar-pinned',[],isStringArray,accountId);
  const [calendarSize,setCalendarSize]=useAppearancePreference('planejamento.calendar-size','comfortable',['compact','comfortable'] as const,accountId);
- const [calendarMenu,setCalendarMenu]=useState(false);
  const [calendarMetric,setCalendarMetric]=useAppearancePreference('planejamento.calendar-metric','services',['services','values'] as const,accountId);
  const showMoney=canViewCalendarValues&&calendarMetric==='values';
  const [calendarDisplay,setCalendarDisplay]=useAppearancePreference<'summary'|'detail'>('planejamento.calendar-first-order','summary',['summary','detail'],accountId);
@@ -835,16 +834,6 @@ setProgramConflict(false);setModalDirty(false);setEditing(p);setOs(p.execution_o
   return ()=>{controller.abort();window.clearInterval(timer)};
  },[currentUser?.id,currentUser?.role,section]);
  const activeNavigationSection=['Serviços Executados','Ordens excluídas'].includes(section)?'Base de dados':section;
- const activeNavigationGroup=navigationGroups.find(group=>group.items.some(([name])=>name===activeNavigationSection))?.id??null;
- useEffect(()=>setOpenNavigationGroup(activeNavigationGroup),[activeNavigationGroup,section]);
- function navigationButton([name,Icon]:readonly [string,typeof LayoutDashboard]){
-  const active=activeNavigationSection===name;
-  const label=sectionLabel(name);
-  return <button type="button" className={active?'selected':''} aria-current={active?'page':undefined}
-   title={label} onClick={()=>setSection(name)} key={name}>
-   <Icon size={18} aria-hidden="true"/><span className="nav-label">{label}</span>{name==='Relatos'&&openReportsCount>0&&<span className="notification-count" aria-label={openReportsCount+' relatos pendentes'}>{openReportsCount}</span>}{name==='Chat dos admins'&&chatUnread>0&&<span className="notification-count" aria-label={chatUnread+' mensagens não lidas'}>{chatUnread>99?'99+':chatUnread}</span>}
-  </button>;
- }
  const currentDay=todayISO();
  const visible=useMemo(()=>{
   const term=search.toLowerCase();
@@ -944,50 +933,13 @@ setProgramConflict(false);setModalDirty(false);setEditing(p);setOs(p.execution_o
  }
  const updateWatcher=<UpdateWatcher section={section} busy={busy||modalDirty||routeDirty||orderSaving||returnBulkOpen||!!importData} onBack={()=>{if(currentUser)void refresh()}}/>;
  if(authMode!=='app'||!currentUser)return <>{updateWatcher}<NetworkLogin themeControl={themeControl}><AuthScreen mode={authMode} setMode={setAuthMode} onAuthenticated={handleAuthenticated}/></NetworkLogin></>;
- return <AccountPreferenceContext.Provider value={accountId}>{updateWatcher}<div className="shell" data-screen={section} data-calendar-menu={calendarMenu} data-sidebar={sidebar} data-density={density} data-expanded={workspaceExpanded} data-presentation={section==='Apresentação'}>
- <aside className="side" aria-label="Sistema de Planejamento">
-  <div className="brand"><img className="brand-icon" src="/planejamento.ico" alt="" width={38} height={38}/><strong>Sistema de<br/>Planejamento</strong></div>
-  <button className="sidebar-toggle" type="button" aria-expanded={sidebar==='expanded'} aria-controls="planning-nav"
-   title={sidebar==='expanded'?'Recolher menu':'Expandir menu'} aria-label={sidebar==='expanded'?'Recolher menu':'Expandir menu'}
-   onClick={()=>setSidebar(sidebar==='expanded'?'collapsed':'expanded')}>
-   {sidebar==='expanded'?<PanelLeftClose size={18}/>:<PanelLeftOpen size={18}/>}
-   <span className="nav-label">Recolher menu</span>
-  </button>
-  <nav id="planning-nav" className="primary-nav" aria-label="Navegação principal">
-   {dailyItems.filter(([name])=>profileSectionAllowed(currentUser,name)).map(navigationButton)}
-   {favorites.length>0&&<div className="favorite-nav"><small>Favoritos</small>{navigationGroups.flatMap<readonly [string,typeof LayoutDashboard]>(group=>group.items).filter(([name])=>favorites.includes(name)&&profileSectionAllowed(currentUser,name)).map(navigationButton)}</div>}
-
-   <p className="nav-section">Mais opções</p>
-   {navigationGroups.map(({id,label,icon:Icon,items:allItems})=>{
-    const items=allItems.filter(([name])=>profileSectionAllowed(currentUser,name));
-    if(!items.length)return null;
-    const expanded=openNavigationGroup===id;
-    const controls='nav-group-'+id;
-    return <div key={id} className="nav-group">
-     <button type="button" className="nav-group-toggle" title={label}
-      aria-expanded={expanded} aria-controls={controls} data-active={activeNavigationGroup===id||undefined}
-      onClick={()=>setOpenNavigationGroup(current=>current===id?null:id)}>
-      <Icon size={18} aria-hidden="true"/><span className="nav-label">{label}</span>{id==='administracao'&&!expanded&&openReportsCount>0&&<span className="notification-count" aria-label={openReportsCount+' relatos pendentes'}>{openReportsCount}</span>}
-      <ChevronDown size={14} className="nav-group-chevron" aria-hidden="true"/>
-     </button>
-     <div id={controls} className="nav-group-items" role="group" aria-label={label} hidden={!expanded}>
-      {items.map(navigationButton)}
-     </div>
-    </div>;
-   })}
-  </nav>
-  <div className="bottom">
-   <button type="button" className="side-account" title="Minha conta" aria-current={section==='Configurações'?'page':undefined} onClick={()=>setSection('Configurações')}><UserRound size={18} aria-hidden="true"/><span className="nav-label">Minha conta</span></button>
-  </div>
- </aside>
+ return <AccountPreferenceContext.Provider value={accountId}>{updateWatcher}<div className="shell" data-screen={section} data-density={density} data-expanded={workspaceExpanded} data-presentation={section==='Apresentação'}>
+ <NavRail section={section} active={activeNavigationSection} onNavigate={setSection}
+  daily={dailyItems.filter(([name])=>profileSectionAllowed(currentUser,name))}
+  favorites={navigationGroups.flatMap<readonly [string,LucideIcon]>(group=>group.items).filter(([name])=>favorites.includes(name)&&profileSectionAllowed(currentUser,name))}
+  groups={navigationGroups.map(group=>({...group,items:(group.items as readonly (readonly [string,LucideIcon])[]).filter(([name])=>profileSectionAllowed(currentUser,name))})).filter(group=>group.items.length>0)}
+  badges={{'Relatos':{count:openReportsCount,label:'relatos pendentes'},'Chat dos admins':{count:chatUnread,label:'mensagens não lidas'}}}/>
  <main>
- {section==='Calendário'&&!workspaceExpanded&&<nav className="week-shortcuts" aria-label="Atalhos da programação">
-  <button type="button" onClick={()=>setCalendarMenu(open=>!open)} aria-controls="planning-nav" aria-expanded={calendarMenu}><Menu size={17}/> {calendarMenu?'Ver atalhos':'Menu'}</button>
-  {!calendarMenu&&<>
-    {profileSectionAllowed(currentUser,'Visão Geral')&&navigationButton(['Visão Geral',LayoutDashboard])}
-    {dailyItems.filter(([name])=>profileSectionAllowed(currentUser,name)).map(navigationButton)}
-  </>}
- </nav>}
  <div className="topbar"><WorkspaceTools destinations={[...dailyItems.map(([name])=>name as string),...navigationGroups.flatMap(group=>group.items.map(([name])=>name as string)),'Meus relatos','Versões','Configurações'].filter(name=>profileSectionAllowed(currentUser,name)).map(name=>({section:name,label:sectionLabel(name)}))} onNavigate={setSection} onOpenOrder={openProgramById} admin={currentUser.role==='admin'} feedbackCount={openReportsCount} chatUnread={chatUnread} expanded={workspaceExpanded} onExpand={()=>void toggleWorkspace()}/><Guide key={currentUser.id} role={currentUser.role==='admin'?'admin':currentUser.profile||'viewer'} canPlan={canPlan} canReturn={canReturn} quiet={section==='Apresentação'||showAdd||bulkOpen||!!returning||!!calendarCell||!!quickEdit} isAllowed={name=>profileSectionAllowed(currentUser,name)} onNavigate={setSection}/><div className="connection-controls">
     {!online&&<span className="connection-status" role="status" data-online={false}><i aria-hidden="true"/>Sem conexão com o servidor</span>}
     <button className="connection-refresh" type="button" title="Atualizar dados" aria-label="Atualizar dados" onClick={refresh}><RefreshCw size={16}/></button>

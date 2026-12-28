@@ -92,28 +92,14 @@
 }
 
 /* Semana aberta */
-.week-shortcuts { display:none; }
-@media(min-width:1000px){
-  .shell[data-screen="Calendário"][data-calendar-menu=false] > .side { display:none; }
-  .week-shortcuts {
-    display:flex; align-items:center; gap:6px; flex-wrap:wrap; padding:8px 12px;
-    border-radius:14px; background:#0e2140; margin-bottom:12px;
-  }
-  .week-shortcuts button {
-    display:inline-flex; align-items:center; gap:7px; color:#d6e6fa; padding:9px 12px;
-    background:none; border:0; border-radius:8px; font:540 13px var(--app-font); cursor:pointer;
-  }
-  .week-shortcuts button:hover,.week-shortcuts button[aria-current=page] { background:#254574; color:white; }
-  .week-shortcuts button[aria-current=page] { box-shadow:inset 0 -2px #98d4ff; }
-  .week-shortcuts button:focus-visible { outline-color:#abd2ff; }
-  .shell[data-calendar-menu=true] .week-shortcuts { position:absolute; margin:0; padding:0; z-index:2; }
-  .shell[data-calendar-menu=true][data-screen="Calendário"]:not([data-expanded=true]) .topbar { margin-left:155px; }
-}
-.shell .page-header[data-section="Calendário"] { min-height:84px; padding-block:14px; }
-.shell .page-header[data-section="Calendário"] h1 { font-size:25px; }
-.shell .page-header[data-section="Calendário"] .skyline { width:min(65%,580px); height:155%; top:63%; }
+.shell .page-header[data-section="Calendário"]:has(.skyline-frame) { min-height:52px; padding-block:9px; margin-bottom:12px; }
+.shell .page-header[data-section="Calendário"] .page-heading { display:flex; flex-wrap:wrap; align-items:baseline; gap:2px 14px; }
+.shell .page-header[data-section="Calendário"] h1 { font-size:20px; }
+.shell .page-header[data-section="Calendário"] .page-date { margin:0; }
+.shell .page-header[data-section="Calendário"] .skyline-motion { top:9px; }
+.shell .page-header[data-section="Calendário"] .skyline { width:min(50%,420px); height:230%; top:70%; }
 .shell .page-header[data-section="Calendário"] .skyline-frame::after {
-  background:linear-gradient(90deg,#102545 0 36%,transparent 82%),linear-gradient(90deg,#102545 calc(100% - 578px),transparent calc(100% - 300px));
+  background:linear-gradient(90deg,#102545 0 36%,transparent 82%),linear-gradient(90deg,#102545 calc(100% - 418px),transparent calc(100% - 220px));
 }
 .shell .cal-head { gap:10px 18px; }
 .shell .cal-nav h2 { font-size:19px; }
@@ -208,8 +194,8 @@
 :root[data-theme=dark] .focus-shutdown { background:#392957; color:#e3c4ff; }
 .focus-order { overflow:hidden; position:sticky; top:12px; }
 .focus-title {
-  position:relative; isolation:isolate; display:grid; align-content:center; min-height:126px;
-  gap:8px; color:#d1e5ff; font-size:12.5px; background:#102545; padding:20px 55px 20px 20px;
+  position:relative; isolation:isolate; display:grid; align-content:center; min-height:78px;
+  gap:8px; color:#d1e5ff; font-size:12.5px; background:#102545; padding:12px 55px 12px 20px;
 }
 .shell .focus-title h2 { color:white; font-size:19px; font-weight:660; line-height:1.3; overflow-wrap:anywhere; margin:0; }
 .focus-title .skyline { width:100%; height:100%; }
@@ -245,6 +231,7 @@
 
 .day-priority { display:flex; gap:12px; flex-wrap:wrap; justify-content:space-between; align-items:center; border-left:3px solid var(--accent-text); padding:12px 16px; background:var(--surface); border-radius:8px; }
 .day-priority div { display:grid; gap:4px; }
+.shell .day-priority button { display:inline-flex; align-items:center; gap:7px; min-height:38px; padding:0 16px; font-size:14px; }
 .day-priority small { color:var(--accent-text); font-weight:600; }
 .day-priority span { color:var(--muted); font-size:13px; }
 

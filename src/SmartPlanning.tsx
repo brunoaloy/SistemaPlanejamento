@@ -174,6 +174,7 @@ export default function SmartPlanning({teams,submit,onAdjust,onChanged}:{teams:s
     <label>Região<select value={area} onChange={event=>{setArea(event.target.value);clear()}}><option value="">Todas</option>{options?.areas.map(item=><option key={item.name} value={item.name}>{title(item.name)} ({number.format(item.total)})</option>)}</select></label>
     <label>Plano<select value={pack} onChange={event=>{setPack(event.target.value);clear()}}><option value="">Todos</option>{options?.packages.map(item=><option key={item.name} value={item.name}>{plan(item.name)} ({number.format(item.total)})</option>)}</select></label>
    </div>
+   <div className="plan-row">
    <div className="plan-teams" role="group" aria-label="Equipes">{teams.map(team=><button key={team} type="button" aria-pressed={picked.includes(team)} disabled={!!busy} onClick={()=>{setPicked(list=>list.includes(team)?list.filter(item=>item!==team):[...list,team]);clear()}}><i style={{background:color(team)}}/>{short(team)}</button>)}
     {teams.length>1&&<button type="button" className="plan-link" disabled={!!busy} onClick={()=>{setPicked(picked.length===teams.length?[]:teams);clear()}}>{picked.length===teams.length?'Limpar':'Todas'}</button>}</div>
    {!teams.length&&<p className="warning">Nenhuma equipe está vinculada à sua conta.</p>}
@@ -181,6 +182,7 @@ export default function SmartPlanning({teams,submit,onAdjust,onChanged}:{teams:s
     <button type="button" className="primary" disabled={!!busy||!picked.length||Number(limit||1)<1||Number(limit||1)>100} onClick={()=>void suggest()}><Sparkles size={16}/> {busy==='all'?'Calculando…':'Sugerir programação'}</button>
     {start?<button type="button" onClick={()=>{setStart(null);clear()}}><X size={15}/> Tirar ponto de partida</button>:<button type="button" aria-pressed={placing} onClick={()=>setPlacing(value=>!value)}><Crosshair size={16}/> {placing?'Clique no mapa':'Escolher ponto de partida'}</button>}
     <label className="plan-check"><input type="checkbox" checked={blocked} onChange={event=>{setBlocked(event.target.checked);clear()}}/> Incluir as que voltaram com impedimento</label>
+   </div>
    </div>
    {error&&<p role="alert" className="warning">{error}</p>}{notice&&<p role="status" className="notice">{notice}</p>}
    {straight&&<p role="status" className="notice">O trajeto pelas ruas está indisponível agora. As distâncias aparecem em linha reta.</p>}

@@ -162,7 +162,7 @@ export default function MapView({teams,initialDate,initialTeam,canPlan=false,sub
   }}
   tags.current?.set(mode==='heat'?[]:[...visible.map(point=>({lat:point.lat,lng:point.lng,color:colors[point.team]||'#475569',lines:[geoText(point.geo)]})),...(near?.items||[]).map(item=>({lat:item.lat,lng:item.lng,color:'#111827',lines:[geoText(item.geo)]}))]);
   if(fitNext.current&&visible.length){fitNext.current=false;map.current.fitBounds(L.latLngBounds(visible.map(point=>[point.lat,point.lng] as [number,number])),{padding:[30,30],maxZoom:search.trim()?18:14});}
- },[data,sigaFilter,onlyPhotos,search,mode,route,mapZoom,near,picked]);
+ },[data,sigaFilter,onlyPhotos,search,mode,route,mapZoom,near,picked,teams.join()]);
  // Sem coordenada não há ponto: seguem a pesquisa, mas não os filtros do SIGA.
  useEffect(()=>{lost.current?.set((data?.no_gps||[]).filter(item=>item.order.includes(search.trim())).map(item=>({order:item.order,geo:item.geo,detail:[item.team,item.description,item.al&&'AL '+item.al].filter(Boolean).join(' · ')})))},[data,search]);
  const upcoming=range.start>=dateKey(new Date()),nearReady=nearOn&&!!team&&upcoming&&mode!=='heat';
@@ -194,23 +194,35 @@ export default function MapView({teams,initialDate,initialTeam,canPlan=false,sub
   }catch(failure){setNearError(failure instanceof Error?failure.message:'Não foi possível programar.')}finally{setNearBusy(false)}
  }
  const shownTeams=[...new Set(data?.points.map(point=>point.team)||[])].sort();
+ const photoTotal=data?.points.filter(point=>point.photos?.length).length||0,divergentTotal=data?.points.filter(divergent).length||0;
+ const siga=data?.siga_synced_at?new Date(data.siga_synced_at):null,sigaOld=!!siga&&siga.toDateString()!==new Date().toDateString();
+ const sigaTime=siga?.toLocaleString('pt-BR',sigaOld?{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'}:{hour:'2-digit',minute:'2-digit'});
  return <div className="intelligence-page">
   <section className="panel">
-   <div className="panelhead map-heading"><div><p>Selecione um ponto para ver os detalhes do serviço.</p></div><div className="calendar-view-switch map-style-switch" aria-label="Camadas de serviços"><button type="button" aria-pressed={mode==='points'} onClick={()=>setMode('points')}><MapIcon size={15}/> Pontos</button><button type="button" aria-pressed={mode==='heat'} onClick={()=>setMode('heat')}><Activity size={15}/> Mapa de calor</button><button type="button" aria-pressed={mode==='route'} disabled={!team||routeBusy} onClick={()=>void suggestRoute()}><Route size={15}/> {routeBusy?'Calculando…':'Sugerir rota'}</button></div></div>
    <div className="intelligence-controls">
     <label>Data<input type="date" value={range.start} onChange={event=>setRange({start:event.target.value,end:event.target.value})}/></label>
     <label>Pesquisar ordem<input type="search" inputMode="numeric" placeholder="Ex.: 6001310442" value={search} onChange={event=>{fitNext.current=true;setMode(previous=>previous==='route'?'points':previous);setSearch(event.target.value.replace(/\D/g,''))}}/></label>
     <label>Equipe<select value={team} onChange={event=>setTeam(event.target.value)}><option value="">Todas</option>{teams.map(code=><option key={code} value={code}>{code}</option>)}</select></label>
     <label>Status no SIGA<select value={sigaFilter} onChange={event=>{fitNext.current=true;setMode(previous=>previous==='route'?'points':previous);setSigaFilter(event.target.value)}}><option value="">Todos</option><option value="concluido">Somente concluídas</option><option value="divergente">Concluídas sem retorno Executado</option><option value="sem-foto">Concluídas sem foto</option><option value="andamento">Iniciadas ou em deslocamento</option><option value="pendente">Pendentes</option><option value="problema">Canceladas ou não concluídas</option><option value="sem">Sem dado do SIGA</option></select></label>
-    <label className="map-check"><input type="checkbox" checked={onlyPhotos} onChange={event=>{fitNext.current=true;setMode(previous=>previous==='route'?'points':previous);setOnlyPhotos(event.target.checked)}}/> Somente com fotos</label>
-    <label className="map-check" title={!team?'Escolha uma equipe':!upcoming?'Escolha hoje ou uma data futura':undefined}><input type="checkbox" checked={nearOn&&!!team&&upcoming} disabled={!team||!upcoming} onChange={event=>setNearOn(event.target.checked)}/> Pendências perto da equipe</label>
+    <div className="map-checks">
+      <label className="map-check"><input type="checkbox" checked={onlyPhotos} onChange={event=>{fitNext.current=true;setMode(previous=>previous==='route'?'points':previous);setOnlyPhotos(event.target.checked)}}/> Somente com fotos</label>
+      <label className="map-check" title={!team?'Escolha uma equipe':!upcoming?'Escolha hoje ou uma data futura':undefined}><input type="checkbox" checked={nearOn&&!!team&&upcoming} disabled={!team||!upcoming} onChange={event=>setNearOn(event.target.checked)}/> Pendências perto da equipe</label>
+    </div>
     {nearReady&&<label>Até<select value={radius} onChange={event=>setRadius(event.target.value)}><option value="0.5">500 m</option><option value="1">1 km</option><option value="2">2 km</option><option value="5">5 km</option></select></label>}
-    <button className="primary" disabled={loading||!range.start} onClick={()=>void load()}><RefreshCw size={15}/> {loading?'Carregando…':'Atualizar mapa'}</button>
+    <button className="primary" disabled={loading||!range.start} onClick={()=>void load()}><RefreshCw size={15}/> {loading?'Carregando…':'Atualizar'}</button>
    </div>
    {error&&<p role="alert" className="warning">{error}</p>}
    {tileError&&<p role="status" className="map-tile-notice">Alguns trechos do mapa de ruas não carregaram.</p>}
    {data&&search.trim()&&!data.points.some(matches)&&!data.no_gps.some(item=>item.order.includes(search.trim()))&&<p role="status" className="warning">Nenhuma ordem com "{search.trim()}" programada em {br(range.start)}{sigaFilter||onlyPhotos?' com os filtros escolhidos':''}. Confira a data.</p>}
-   {data&&<div className="map-summary"><b>{sigaFilter||onlyPhotos||search.trim()?data.points.filter(matches).length+' de ':''}{data.points.length} serviço(s) no mapa</b>{data.missing?<span>{data.missing} SEM GPS</span>:null}<span>{data.points.filter(point=>point.photos?.length).length} com fotos do SIGA</span><span>{data.points.filter(divergent).length} divergências de retorno</span><span>SIGA: {data.siga_synced_at?'sincronizado às '+new Date(data.siga_synced_at).toLocaleTimeString('pt-BR'):'ainda não sincronizado'} · atualiza a cada 1 minuto</span></div>}
+   <div className="map-summary">
+    {data&&<><b>{sigaFilter||onlyPhotos||search.trim()?data.points.filter(matches).length+' de ':''}{data.points.length} {data.points.length===1?'serviço':'serviços'} no mapa</b>{data.missing?<span>{data.missing} SEM GPS</span>:null}{photoTotal>0&&<span>{photoTotal} com fotos do SIGA</span>}{divergentTotal>0&&<span>{divergentTotal} {divergentTotal===1?'divergência':'divergências'} de retorno</span>}
+    <span className={sigaOld?'map-siga-old':undefined}>{!data.siga_synced_at?'O SIGA ainda não enviou dados':sigaOld?'SIGA sem atualizar desde '+sigaTime:'SIGA atualizado hoje às '+sigaTime}</span></>}
+    <details className="map-legends"><summary>Legenda</summary>
+     <div className="map-legend"><b>Status no SIGA</b><span><i style={{background:'#fff',border:'3px solid #16a34a'}}/>Concluído</span><span><i style={{background:'#fff',border:'3px solid #f59e0b'}}/>Iniciado ou em deslocamento</span><span><i style={{background:'#fff',border:'3px solid #dc2626'}}/>Cancelado ou não concluído</span><span><i style={{background:'#fff',border:'1px solid #94a3b8'}}/>Pendente ou sem dado</span></div>
+     {shownTeams.length>0&&<div className="map-legend"><b>Equipes</b>{shownTeams.map(code=><span key={code}><i style={{background:colors[code]||'#475569'}}/>{code}</span>)}</div>}
+    </details>
+    <div className="calendar-view-switch map-style-switch" aria-label="Camadas de serviços"><button type="button" aria-pressed={mode==='points'} onClick={()=>setMode('points')}><MapIcon size={15}/> Pontos</button><button type="button" aria-pressed={mode==='heat'} onClick={()=>setMode('heat')}><Activity size={15}/> Mapa de calor</button><button type="button" aria-pressed={mode==='route'} disabled={!team||routeBusy} onClick={()=>void suggestRoute()}><Route size={15}/> {routeBusy?'Calculando…':'Sugerir rota'}</button></div>
+   </div>
    {routeMessage&&<p role="status" className="notice">{routeMessage}</p>}
    {nearError&&<p role="alert" className="warning">{nearError}</p>}
    {nearReady&&!near&&nearBusy&&<p role="status" className="muted">Procurando pendências perto da equipe…</p>}
@@ -221,8 +233,6 @@ export default function MapView({teams,initialDate,initialTeam,canPlan=false,sub
    </div>}
    {mode==='heat'&&<div className="map-legend"><b>Serviços por região</b><span><i style={{background:'#16a34a'}}/>1–2</span><span><i style={{background:'#f59e0b'}}/>3–5</span><span><i style={{background:'#dc2626'}}/>6 ou mais</span><span>A escala acompanha o zoom.</span></div>}
    {mode==='route'&&route&&<div className="map-route-summary"><b>Sequência sugerida</b><span>{route.located} com localização · {route.missing} sem coordenadas</span><span>{route.before_km} km → {route.after_km} km (linha reta)</span>{canPlan&&<button type="button" className="primary" disabled={routeBusy||route.located<2} onClick={()=>void saveRoute()}><Save size={14}/> Salvar sequência</button>}</div>}
-   <div className="map-legend"><b>Status no SIGA</b><span><i style={{background:'#fff',border:'3px solid #16a34a'}}/>Concluído</span><span><i style={{background:'#fff',border:'3px solid #f59e0b'}}/>Iniciado ou em deslocamento</span><span><i style={{background:'#fff',border:'3px solid #dc2626'}}/>Cancelado ou não concluído</span><span><i style={{background:'#fff',border:'1px solid #94a3b8'}}/>Pendente ou sem dado</span></div>
-   {shownTeams.length>0&&<div className="map-legend"><b>Equipes</b>{shownTeams.map(code=><span key={code}><i style={{background:colors[code]||'#475569'}}/>{code}</span>)}</div>}
   </section>
   <section className="panel map-panel" data-map-mode={mode}><div ref={element} className="services-map" role="region" aria-label="Mapa de serviços"/><NetworkLayer map={board}/></section>
   {viewer&&<div className="photo-viewer" role="dialog" aria-modal="true" aria-label="Foto do SIGA" onClick={()=>setViewer(null)}>
