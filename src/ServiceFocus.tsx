@@ -1,6 +1,6 @@
 import {useState} from 'react';
 import {ArrowLeft, ClipboardCheck, History, Pencil, Trash2, Zap} from 'lucide-react';
-import type {Program} from './App';
+import type {Program} from './planning/models';
 import Landscape from './Landscape';
 import {br} from './calendarDates';
 

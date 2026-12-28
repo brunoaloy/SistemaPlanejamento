@@ -1,40 +1,82 @@
 import ServiceFilters from './ServiceFilters';
-import {Pin,Rows3} from 'lucide-react';
+import {
+  Sun,
+  CalendarDays,
+  ClipboardList,
+  AlertCircle,
+  MapPinned,
+  MessageSquare,
+  Layers,
+  FileSpreadsheet,
+  Bell,
+  CalendarX,
+  LayoutDashboard,
+  FileText,
+  Wallet,
+  CheckCircle2,
+  Calculator,
+  FolderOpen,
+  Database,
+  Users,
+  Clock3,
+  Settings,
+  RefreshCw,
+  Bot,
+  PanelLeftClose,
+  PanelLeftOpen,
+  ChevronDown,
+  UserRound,
+  Menu,
+  Plus,
+  X,
+  ChevronLeft,
+  ChevronRight,
+  Search,
+  Rows3,
+  Zap,
+  CirclePlus,
+  Pin,
+  Save,
+  Pencil,
+  Trash2,
+  Download,
+  Copy,
+  HardDrive,
+} from 'lucide-react';
 import ServiceFocus from './ServiceFocus';
 import NetworkLogin from './NetworkLogin';
-import {ArrowRight, LockKeyhole, Zap, CirclePlus, Menu} from 'lucide-react';
 import SyncCenter from './SyncCenter';
-import {AccountPreferenceContext,useAccountPreference,isStringArray} from './accountPreferences';
+import { useAccountPreference, isStringArray, AccountPreferenceContext } from './accountPreferences';
 import PendingCenter from './PendingCenter';
-import {OperationalIntelligence,AgentPanel} from './Intelligence';
+import { OperationalIntelligence, AgentPanel } from './Intelligence';
 import SmartPlanning from './SmartPlanning';
-
-import TablePreferences, {ConfigurableTable} from './TablePreferences';
-import {WorkspaceTools, AccountMenu} from './WorkspaceTools';
+import { ConfigurableTable } from './TablePreferences';
+import { WorkspaceTools, AccountMenu } from './WorkspaceTools';
 import OperationsCenter from './OperationsCenter';
-import {ActivityCenter,OrderTimeline} from './ActivityCenter';
+import { ActivityCenter, OrderTimeline } from './ActivityCenter';
 import AdminChat from './AdminChat';
-import UpdateWatcher,{isUpdating,savedScreen,saveScreen} from './UpdateWatcher';
-import {programSheetActive} from './launch';
-import MyDay,{greeting,todayLabel} from './MyDay';
-import BaseGrid from './BaseGrid';
+import UpdateWatcher, { savedScreen, saveScreen, isUpdating } from './UpdateWatcher';
+import { programSheetActive } from './launch';
+import MyDay, { greeting, todayLabel } from './MyDay';
 import Guide from './Guide';
 import MoreMenu from './MoreMenu';
 import Landscape from './Landscape';
 import MapSection from './MapSection';
 import Handoffs from './Handoffs';
-import {plannerGroup,RETURN_REASONS} from './teamKinds';
-import {teamKind} from './teamKinds';
-import ShutdownNotice,{ShutdownTeams,siLabel,type Shutdown} from './Shutdowns';
-import {draftTime,isBulkDraft,isReturnDraft,type BulkDraft,type ReturnDraft} from './drafts';
+import { plannerGroup, teamKind, RETURN_REASONS } from './teamKinds';
+import ShutdownNotice, { type Shutdown, siLabel, ShutdownTeams } from './Shutdowns';
+import { type BulkDraft, isBulkDraft, type ReturnDraft, isReturnDraft, draftTime } from './drafts';
 import ChatNotifier from './ChatNotifier';
-import {FeedbackButton, FeedbackAdmin, MyFeedback} from './Feedback';
-import {Fragment,useEffect,useMemo,useRef,useState} from 'react';
-import {createPortal} from 'react-dom';
-import {normalizeReturnBulkStatus, parseReturnBulkGrid, RETURN_BULK_STATUSES, serializeReturnBulkGrid} from './returnBulkGrid';
-import {Bot,Pencil,UserRound,MapPinned,LayoutDashboard,CalendarDays,CalendarX,Database,Calculator,ClipboardList,Users,FileText,Settings,ChevronLeft,ChevronRight,ChevronDown,Layers,Bell,FolderOpen,Plus,Upload,Search,Download,CheckCircle2,AlertCircle,X,FileSpreadsheet,HardDrive,RefreshCw,Save,Trash2,Copy,Eye,EyeOff,Clock3,PanelLeftClose,PanelLeftOpen,MessageSquare,Sun,Wallet} from 'lucide-react';
-import {readWorkbook,ImportedRow} from './importWorkbook';
-import { goalPercent, goalStatus } from './teamGoals';
+import { FeedbackButton, FeedbackAdmin, MyFeedback } from './Feedback';
+import { useState, useEffect, useRef, useMemo, Fragment } from 'react';
+import {
+  parseReturnBulkGrid,
+  serializeReturnBulkGrid,
+  normalizeReturnBulkStatus,
+  RETURN_BULK_STATUSES,
+} from './returnBulkGrid';
+import { ImportedRow, readWorkbook } from './importWorkbook';
+import { goalPercent } from './teamGoals';
 import WeeklyReports from './WeeklyReports';
 import Assistant from './Assistant';
 import Overview, { TransitionCountdown } from './Overview';
@@ -44,914 +86,62 @@ import ServiceValues from './ServiceValues';
 import ProductionSheet from './ProductionSheet';
 import ServiceBudget from './ServiceBudget';
 import FinanceClosing from './FinanceClosing';
-import { DAYS, br, iso, isoWeekInfo, monday, todayISO } from './calendarDates';
-const API='';
-type ThemePreference='system'|'light'|'dark';
-type TableDensity='comfortable'|'compact';
+import { monday, iso, isoWeekInfo, br, todayISO, DAYS } from './calendarDates';
+import {
+  type AuthMode,
+  type AuthUser,
+  profileSectionAllowed,
+  sectionLabel,
+  profileNames,
+} from './accounts/permissions';
+import {
+  useAppearancePreference,
+  type TableDensity,
+  type ThemePreference,
+  ThemeSelect,
+} from './shared/appearance';
+import {
+  type Program,
+  type Team,
+  type Unavailability,
+  type ExtraDemand,
+  type CadastroPageData,
+  type BulkProgramTarget,
+  type BulkLaunchItem,
+  type ShutdownMode,
+  bulkReady,
+  shutdownLabels,
+} from './planning/models';
+import {
+  PRIMARY,
+  EMPTY_PROGRAMS,
+  calendarServiceTotal,
+  calendarExecutionGoal,
+  monthTitle,
+  dayTitle,
+  atNoon,
+  rangeTitle,
+  brlRound,
+} from './planning/calendarSummary';
+import { API } from './shared/api';
+import { copyTextCompat, CopyIcon, SpreadsheetCopyArea } from './shared/clipboard';
+import { splitTeams, needsSchedule, extraNeedsShutdown, programNeedsShutdown } from './planning/intervention';
+import { submitProgramming } from './planning/submitProgramming';
+import { useTableWindow } from './shared/useTableWindow';
+import { AuthScreen } from './accounts/AuthScreen';
+import { SearchableMultiFilter, SearchableSelect, HeaderColumnFilter } from './shared/Filters';
+import { brlPrice, ServicePriceCell } from './shared/ServicePriceCell';
+import { shareText } from './planning/shareText';
+import { PendingSchedule } from './planning/PendingSchedule';
+import { RecordsPagination } from './shared/Pagination';
+import { DatabaseView } from './database/DatabaseView';
+import { SiprogExportChanges } from './planning/SiprogExportChanges';
+import { UserAdminPanel } from './accounts/UserAdminPanel';
+import { AccountSettings } from './accounts/AccountSettings';
+import { ShutdownSelect, OpenPastAll, GpsCell, ShutdownOptions, OpenPastCell } from './planning/LaunchFields';
+import { ProgramSheetSync } from './planning/ProgramSheetSync';
+import { BulkAuditDialog } from './planning/BulkAuditDialog';
 
-function useAppearancePreference<T extends string>(key:string,fallback:T,allowed:readonly T[],accountId?:number|null){
- return useAccountPreference(key,fallback,(value):value is T=>typeof value==='string'&&allowed.includes(value as T),accountId);
-}
-
-function ThemeSelect({value,onChange}:{value:ThemePreference;onChange:(value:ThemePreference)=>void}){
- return <label className="appearance-control">Tema
-  <select value={value} onChange={event=>onChange(event.target.value as ThemePreference)}>
-   <option value="system">Seguir o sistema</option>
-   <option value="light">Claro</option>
-   <option value="dark">Escuro</option>
-  </select>
- </label>;
-}
-
-type PaginationProps={
- label:string; page:number; pageSize:number; total:number; visibleCount:number; loading?:boolean;
- onPage:(page:number)=>void; onPageSize:(size:number)=>void;
-};
-function RecordsPagination({label,page,pageSize,total,visibleCount,loading=false,onPage,onPageSize}:PaginationProps){
- const pageCount=Math.max(1,Math.ceil(total/pageSize));
- const first=page*pageSize+1;
- return <nav className="db-pagination" aria-label={label}>
-  <span role="status">{loading?'Carregando registros…':total?`${first.toLocaleString('pt-BR')}–${(first+visibleCount-1).toLocaleString('pt-BR')} de ${total.toLocaleString('pt-BR')}`:'0 registros'}</span>
-  <label>Itens por página
-   <select value={pageSize} disabled={loading} onChange={e=>onPageSize(Number(e.target.value))}>
-    {[10,25,50,100].map(size=><option key={size} value={size}>{size}</option>)}
-   </select>
-  </label>
-  <button type="button" aria-label="Primeira página" disabled={loading||page===0} onClick={()=>onPage(0)}>«</button>
-  <button type="button" disabled={loading||page===0} onClick={()=>onPage(page-1)}>Anterior</button>
-  <strong>Página {page+1} de {pageCount.toLocaleString('pt-BR')}</strong>
-  <button type="button" disabled={loading||page+1>=pageCount} onClick={()=>onPage(page+1)}>Próxima</button>
-  <button type="button" aria-label="Última página" disabled={loading||page+1>=pageCount} onClick={()=>onPage(pageCount-1)}>»</button>
- </nav>;
-}
-
-type ServicePrice={amount:string;unit:string;status:string;confidence:string;codes:string;program_cents:number|null};
-const brlRound=new Intl.NumberFormat('pt-BR',{style:'currency',currency:'BRL',maximumFractionDigits:0});
-const atNoon=(day:string)=>new Date(day+'T12:00:00');
-const capitalize=(text:string)=>text[0].toUpperCase()+text.slice(1);
-const monthTitle=(day:string)=>capitalize(atNoon(day).toLocaleDateString('pt-BR',{month:'long'}))+', '+day.slice(0,4);
-const dayTitle=(day:string)=>capitalize(atNoon(day).toLocaleDateString('pt-BR',{weekday:'long'}).replace('-feira',''))+', '+day.slice(8)+'/'+day.slice(5,7);
-const rangeTitle=(start:string,end:string)=>{const month=(day:string)=>atNoon(day).toLocaleDateString('pt-BR',{month:'long'});return `${Number(start.slice(8))}${month(start)===month(end)?'':' de '+month(start)} – ${Number(end.slice(8))} de ${month(end)}`};
-const brlPrice=new Intl.NumberFormat('pt-BR',{style:'currency',currency:'BRL'});
-function ServicePriceCell({price}:{price?:ServicePrice|null}){
- if(!price)return <>—</>;
- return <span className="service-price" title={`Confiança: ${price.confidence} · Código: ${price.codes}`}>
-  <strong>{brlPrice.format(Number(price.amount))}</strong>
-  <small>{[price.unit,price.status==='PRECIFICADO'?'Precificado':''].filter(Boolean).join(' · ')}</small>
- </span>;
-}
-function calendarServiceTotal(programs:Program[]){
- let cents=0, priced=0, executed=0, executedCents=0, executedExcluded=0;
- for(const program of programs){
-  const value=program.service_price?.program_cents;
-  if(program.status?.trim()==='Executado'){
-   executed++;
-   if(value==null)executedExcluded++;
-   else executedCents+=value;
-  }
-  if(value==null)continue;
-  cents+=value;
-  priced++;
- }
- const executedPriced=executed===0||executed>executedExcluded;
- return {
-  cents,label:priced?brlPrice.format(cents/100):'Sem valor total', excluded:programs.length-priced,
-  executed, executedCents, executedExcluded, executedPriced, programmed:programs.length,
-  executedLabel:executedPriced?brlPrice.format(executedCents/100):'Sem valor',
- };
-}
-
-function calendarExecutionGoal(target:number|undefined,total:ReturnType<typeof calendarServiceTotal>){
- return goalStatus(target,{cents:total.executedCents,programmed:total.programmed,excluded:total.executedExcluded});
-}
-const isServiceDescription=(name:string)=>name.toUpperCase()==='DESCRIÇÃO DA AÇÃO P/ DEF';
-
-function databaseColumnClass(header:string){
- const name=header.toUpperCase();
- if(name==='ORDEM DE EXECUÇÃO')return 'db-order-column';
- if(name==='DESCRIÇÃO DA AÇÃO P/ DEF')return 'db-description-column';
- return undefined;
-}
-const EMPTY_PROGRAMS:Program[]=[];
-const PRIMARY=['RS-OSO-P001M','RS-OSO-P002M','RS-OSO-P005M','RS-OSO-P006M','RS-OSO-V002M','RS-OSO-V003M','RS-OSO-T001M','RS-OSO-T002M','RS-OSO-T003M','RS-OSO-O001M','RS-OSO-O002M','RS-OSO-O003M','RS-OSO-O004M'];
-const HIDDEN_BASE_COLUMNS=['Executado','STATUS EXECUÇÃO','TIPO ACESSO','LOCALIZAÇÃO'];
-const HIDDEN_BASE_FILTERS=['NOTA DA ORDEM','PRIO DEF','CLASSE DO ALVO','qtd_def','ROTA','CONJUNTO','DATA INSPEÇÃO','ORDEM DE INSPEÇÃO','STATUS EXECUÇÃO','TIPO ACESSO','OBSERVAÇÕES','LATITUDE DEFEITO','LONGITUDE DEFEITO','Executado'];
-function filterTitle(h:string){return h==='_status'?'Status':h==='Pacote_Mês'?'PACOTE/MÊS':h==='qtd_def'?'QTD_DEF':h}
-function baseVisibleHeaders(headers:string[]){const visible=headers.filter(h=>!HIDDEN_BASE_COLUMNS.includes(h));return ['ORIGEM',...visible.filter(h=>h.toUpperCase()==='ORIGEM' ? false : true)].filter((h,i,a)=>a.indexOf(h)===i && visible.includes(h));}
-type ShutdownMode = '' | 'with_shutdown' | 'without_shutdown';
-const shutdownLabels:Record<ShutdownMode,string>={
- '':'Não informado',with_shutdown:'Com desligamento',without_shutdown:'Sem desligamento',
-};
-type BulkLaunchItem={
- execution_order:string;
- found:boolean;
- eligible:boolean;
- already_registered:boolean;
- data?:{descricao?:string;geo_antigo?:string|number;geo_novo?:string|number;coordinates?:[number,number]|null}|null;
- service_price?:ServicePrice|null;
- issue?:string;
- authorization?:string;
- shutdownModeOverride?:ShutdownMode;
- open_past?:OpenPast|null;
- previousStatus?:string;
- previousReason?:string;
-};
-// Programação de um dia que já passou, ainda sem retorno: trava a ordem até alguém dizer o que houve.
-type OpenPast={id:number;team_code:string;scheduled_date:string;can_return:boolean};
-const bulkReady=(item:BulkLaunchItem)=>item.found&&(item.eligible||!!item.open_past?.can_return&&!!item.previousReason);
-
-// Situação da ordem que ficou aberta num dia que já passou, com o retorno preenchido ali mesmo.
-function OpenPastCell({item,busy,onChange}:{item:BulkLaunchItem;busy:boolean;onChange:(change:Partial<BulkLaunchItem>)=>void}){
- const past=item.open_past!;
- return <div className="open-past"><b>Aberta em {br(past.scheduled_date)} · {past.team_code}</b>
-  {past.can_return?<><select aria-label={`O que houve com a ordem ${item.execution_order} na data anterior`} value={item.previousStatus||'Reprogramar'} disabled={busy} onChange={event=>onChange({previousStatus:event.target.value})}><option>Reprogramar</option><option>Não executado</option></select>
-   <select aria-label={`Motivo da ordem ${item.execution_order} na data anterior`} value={item.previousReason||''} disabled={busy} onChange={event=>onChange({previousReason:event.target.value})}><option value="">Escolha o motivo</option>{RETURN_REASONS.map(reason=><option key={reason}>{reason}</option>)}</select></>
-  :<small>Falta o retorno desse dia. Peça ao supervisor para lançar.</small>}</div>;
-}
-function OpenPastAll({total,busy,onApply}:{total:number;busy:boolean;onApply:(status:string,reason:string)=>void}){
- const [status,setStatus]=useState('Reprogramar'),[reason,setReason]=useState('');
- return <div className="open-past-all"><span><b>{total} ordens ficaram abertas em data antiga.</b> Mesmo motivo para todas?</span>
-  <select aria-label="O que houve com todas" value={status} disabled={busy} onChange={event=>setStatus(event.target.value)}><option>Reprogramar</option><option>Não executado</option></select>
-  <select aria-label="Motivo de todas" value={reason} disabled={busy} onChange={event=>setReason(event.target.value)}><option value="">Escolha o motivo</option>{RETURN_REASONS.map(item=><option key={item}>{item}</option>)}</select>
-  <button type="button" disabled={busy||!reason} onClick={()=>onApply(status,reason)}>Aplicar a todas</button></div>;
-}
-
-// GPS é o código do ponto (coluna GPS da planilha, gravada como GEO ANTIGO); a coordenada abre o mapa.
-function GpsCell({order,data}:{order:string;data:BulkLaunchItem['data']}){
- const code=data?.geo_novo||data?.geo_antigo,point=data?.coordinates;
- if(!code&&!point)return <>—</>;
- return <div className="gps-cell">{code&&<span>{code}</span>}{point&&<a href={`https://www.google.com/maps?q=${point[0]},${point[1]}`} target="_blank" rel="noopener noreferrer" title="Abrir no Google Maps" aria-label={`Abrir a localização da ordem ${order} no Google Maps`}><MapPinned size={13}/> {point[0].toFixed(5)}, {point[1].toFixed(5)}</a>}</div>;
-}
-
-function ShutdownOptions(){
- return <>
-  <option value="">{shutdownLabels['']}</option>
-  <option value="with_shutdown">{shutdownLabels.with_shutdown}</option>
-  <option value="without_shutdown">{shutdownLabels.without_shutdown}</option>
- </>;
-}
-
-function ShutdownSelect({value,onChange,label='Tipo de intervenção'}: {value:ShutdownMode;onChange:(value:ShutdownMode)=>void;label?:string}) {
- return <label>{label}<select value={value} onChange={event=>onChange(event.target.value as ShutdownMode)}>
-  <ShutdownOptions/>
- </select></label>;
-}
-
-async function submitProgramming(url:string,method:string,payload:Record<string,unknown>) {
- let acknowledgment: string | undefined;
- while(true){
-  const response=await fetch(url,{method,headers:{'Content-Type':'application/json'},body:JSON.stringify({...payload,unavailability_ack:acknowledgment})});
-  const data=await response.json();
-  if(data.code==='program_version_conflict') return data;
-  if(data.code==='schedule_unavailability'){
-   const details=data.conflicts.map((conflict:{team_code?:string;type:string;description:string;observation:string}) =>
-    [conflict.team_code,conflict.type,conflict.description,conflict.observation].filter(Boolean).join(' · ')).join('\n');
-   if(!window.confirm(`${data.error}\n\n${details}\n\n${data.question||'Deseja manter a programação mesmo assim?'}`)) return null;
-   acknowledgment=data.acknowledgment;
-   continue;
-  }
-  if(!response.ok) throw Error(data.error||'Erro ao salvar a programação.');
-  return data;
- }
-}
-
-const splitTeams=(value?:string|null)=>(value||'').split(',').map(code=>code.trim()).filter(Boolean);
-function mentionsShutdown(...values: (string | null | undefined)[]) {
- return values.some(value => typeof value === 'string' && /\bdeslig(?:amentos?|ar|ad[oa]s?)\b/i.test(value));
-}
-function programNeedsShutdown(program: Program) {
- if(program.shutdown_mode) return program.shutdown_mode === 'with_shutdown';
- const source = program.lookup;
- return mentionsShutdown(program.authorization, program.observation, program.reason, source?.observacoes, source?.descricao, source?.texto_adicional_defeito);
-}
-// Pendente ou reprogramada que ainda não tem equipe ou data para entrar no calendário.
-function needsSchedule(demand:ExtraDemand){return ['Pendente','Reprogramada'].includes(demand.status)&&(!demand.team_code||!demand.scheduled_date&&!demand.completion_date)}
-function extraNeedsShutdown(demand: ExtraDemand) {
- return mentionsShutdown(demand.si, demand.anomaly_description, demand.reason_observation);
-}
-
-type ExtraDemand={id:number;service_price?:ServicePrice|null;locality:string;occurrence:string;nds:string;team_code:string;scheduled_date:string;completion_date:string;execution_order:string;al:string;component_no:string;busbar:string;anomaly_description:string;defect_qty:string;si:string;reason_observation:string;status:string;month:string;created_by:string;created_at:string;updated_at:string}; type Team={code:string;category:string}; type Unavailability={id:number;group_id:string;start_date:string;end_date:string;team_code:string;type:string;description:string;observation:string;created_by:string;created_at:string;updated_by?:string;updated_at?:string};
-export type Program={id:number;service_price?:ServicePrice|null;revision:number;summary?:boolean;has_program_return?:boolean;shutdown_mode?:ShutdownMode;support_teams?:string;sequence_no?:number;execution_order:string;origin:string;team_code:string;scheduled_date:string;authorization:string;status:string;reason:string;observation:string;lookup:any;return_history?:any[];program_return_history?:any[]};
-
-function shareText(p:Program){return [`Equipe: ${p.team_code||''}`,`Ordem de serviço: ${p.execution_order||''}`,`Descrição do serviço: ${p.lookup?.descricao??''}`,`AL: ${p.lookup?.al??''}`,`N° de comp: ${p.lookup?.comp??''}`,`GEO NOVO: ${p.lookup?.geo_novo??''}`,`GEO ANTIGO: ${p.lookup?.geo_antigo??''}`,`SI: ${p.authorization??''}`,`Origem: ${p.origin??''}`,...(p.shutdown_mode==='with_shutdown'?[`Desligamento: ${[p.team_code,...splitTeams(p.support_teams)].filter(Boolean).join(', ')}`]:[])].join('\n')}
-async function copyTextCompat(text:string):Promise<boolean>{
- if(!text)return false;
- if(typeof navigator!=='undefined'&&navigator.clipboard?.writeText&&window.isSecureContext){
-  try{await navigator.clipboard.writeText(text);return true}catch{/* tenta o método compatível com HTTP na rede local */}
- }
- const area=document.createElement('textarea');
- area.value=text;area.setAttribute('readonly','');area.setAttribute('aria-hidden','true');
- area.style.position='fixed';area.style.left='-10000px';area.style.top='0';area.style.opacity='0';
- const focused=document.activeElement;
- const container=focused?.closest('dialog[open]')||document.querySelector('dialog:modal')||document.body;
- container.appendChild(area);
- try{
-  area.focus({preventScroll:true});
-  area.select();
-  area.setSelectionRange(0,area.value.length);
-  return document.execCommand('copy');
- }catch{return false;}
- finally{
-  area.remove();
-  if(focused instanceof HTMLElement&&focused.isConnected)focused.focus({preventScroll:true});
- }
-}
-function CopyIcon(){return <span aria-hidden="true">▣</span>}
-
-function SpreadsheetCopyArea({className,children,onScroll,loading=false}:{className:string;children:any;onScroll?:(e:any)=>void;loading?:boolean}){
- const root=useRef<HTMLDivElement>(null),anchor=useRef<{r:number;c:number}|null>(null),dragging=useRef(false),suppressClick=useRef(false),lastCell=useRef<{r:number;c:number}|null>(null),downPoint=useRef<{x:number;y:number}|null>(null);
- const paint=(r1:number,c1:number,r2:number,c2:number,additive=false)=>{
-  const el=root.current;if(!el)return;
-  const minR=Math.min(r1,r2),maxR=Math.max(r1,r2),minC=Math.min(c1,c2),maxC=Math.max(c1,c2);
-  el.querySelectorAll('tbody tr').forEach((tr,ri)=>tr.querySelectorAll('td').forEach((td,ci)=>{
-   const inside=ri>=minR&&ri<=maxR&&ci>=minC&&ci<=maxC;
-   if(!additive)(td as HTMLElement).classList.remove('excel-cell-selected');
-   if(inside)(td as HTMLElement).classList.add('excel-cell-selected');
-  }));
- };
- const cellFrom=(target:EventTarget|null)=>{
-  const td=(target as HTMLElement|null)?.closest?.('td');const tr=td?.closest('tbody tr');
-  if(!td||!tr||!root.current?.contains(td))return null;
-  return {r:Array.from(tr.parentElement?.children||[]).indexOf(tr),c:Array.from(tr.children).indexOf(td)};
- };
- const down=(e:any)=>{if((e.target as HTMLElement).closest('button,input,select,textarea,a'))return;const p=cellFrom(e.target);if(!p)return;lastCell.current=p;downPoint.current={x:e.clientX,y:e.clientY};suppressClick.current=!!(e.ctrlKey||e.metaKey||e.shiftKey);e.preventDefault();if(e.shiftKey&&anchor.current){paint(anchor.current.r,anchor.current.c,p.r,p.c);dragging.current=false}else if(e.ctrlKey||e.metaKey){const td=(e.target as HTMLElement).closest('td') as HTMLElement;td.classList.toggle('excel-cell-selected');anchor.current=p;dragging.current=false}else{anchor.current=p;dragging.current=true;paint(p.r,p.c,p.r,p.c)}root.current?.focus();};
- const over=(e:any)=>{const p=cellFrom(e.target);if(p&&lastCell.current&&(p.r!==lastCell.current.r||p.c!==lastCell.current.c)&&dragging.current)suppressClick.current=true;if(!dragging.current||!anchor.current)return;if(p)paint(anchor.current.r,anchor.current.c,p.r,p.c);};
- const move=(e:any)=>{if(downPoint.current&&dragging.current&&Math.hypot(e.clientX-downPoint.current.x,e.clientY-downPoint.current.y)>4)suppressClick.current=true;};
- const clickCapture=(e:any)=>{if(suppressClick.current){e.preventDefault();e.stopPropagation();suppressClick.current=false;}downPoint.current=null;};
- const copy=(e:any)=>{const el=root.current;if(!el)return;const cells=Array.from(el.querySelectorAll('td.excel-cell-selected:not(.table-pref-hidden)')) as HTMLTableCellElement[];if(!cells.length)return;
-  const rows=new Map<number,Map<number,string>>();
-  cells.forEach(td=>{const tr=td.closest('tr');const r=Array.from(tr?.parentElement?.children||[]).indexOf(tr as Element);const c=Array.from(tr?.children||[]).indexOf(td);if(!rows.has(r))rows.set(r,new Map());rows.get(r)!.set(c,(td.innerText||td.textContent||'').trim());});
-  const rkeys=Array.from(rows.keys()).sort((a,b)=>a-b),ckeys=Array.from(new Set(cells.map(td=>Array.from(td.closest('tr')?.children||[]).indexOf(td)))).sort((a,b)=>a-b);
-  const text=rkeys.map(r=>ckeys.map(c=>rows.get(r)?.get(c)??'').join('\t')).join('\n');e.preventDefault();e.clipboardData.setData('text/plain',text);
- };
- return <><TablePreferences root={root} storageKey={'planejamento.columns.'+className} loading={loading}/><div ref={root} className={className} tabIndex={0} aria-busy={loading} onScroll={onScroll} onMouseDown={down} onMouseOver={over} onMouseMove={move} onMouseUp={()=>{dragging.current=false}} onClickCapture={clickCapture} onCopy={copy}>{children}</div></>;
-}
-
-
-function SearchableSelect({value,options,onChange,placeholder='Todas as opções'}:{value:string;options:string[];onChange:(v:string)=>void;placeholder?:string}){
- const [open,setOpen]=useState(false),[query,setQuery]=useState(''); const ref=useRef<HTMLDivElement>(null);
- useEffect(()=>{if(!open)return;const fn=(e:MouseEvent)=>{if(ref.current&&!ref.current.contains(e.target as Node))setOpen(false)};document.addEventListener('mousedown',fn);return()=>document.removeEventListener('mousedown',fn)},[open]);
- const shown=options.filter(x=>x.toLocaleLowerCase('pt-BR').includes(query.toLocaleLowerCase('pt-BR')));
- return <div className="searchable-select" ref={ref}><button type="button" className="searchable-select-trigger" onClick={()=>{setOpen(v=>!v);setQuery('')}}>{value||placeholder}<span>▾</span></button>{open&&<div className="searchable-select-menu"><input autoFocus value={query} onChange={e=>setQuery(e.target.value)} placeholder="Digitar para pesquisar..."/><div className="searchable-select-options"><button type="button" onClick={()=>{onChange('');setOpen(false)}}>{placeholder}</button>{shown.map(x=><button type="button" key={x} className={value===x?'active':''} onClick={()=>{onChange(x);setOpen(false)}}>{x}</button>)}{!shown.length&&<small>Nenhuma opção encontrada.</small>}</div></div>}</div>
-}
-function SearchableMultiFilter({label,value,options,onChange,compact=false}:{compact?:boolean;label:string;value:string[];options:string[];onChange:(v:string[])=>void}){
- const [open,setOpen]=useState(false),[query,setQuery]=useState('');const ref=useRef<HTMLDivElement>(null);
- useEffect(()=>{if(!open)return;const fn=(e:MouseEvent)=>{if(ref.current&&!ref.current.contains(e.target as Node))setOpen(false)};document.addEventListener('mousedown',fn);return()=>document.removeEventListener('mousedown',fn)},[open]);
- const shown=options.filter(x=>x.toLocaleLowerCase('pt-BR').includes(query.toLocaleLowerCase('pt-BR')));
- return <div className="searchable-multi" ref={ref}>{!compact&&<span>{label}</span>}<button type="button" className="searchable-select-trigger" aria-expanded={open} data-active={value.length>0||undefined} onClick={()=>{setOpen(v=>!v);setQuery('')}}>{compact?label+(value.length?` (${value.length})`:''):value.length?`${value.length} selecionado(s)`:'Todas as opções'}<span>▾</span></button>{open&&<div className="searchable-select-menu multi"><input autoFocus value={query} onChange={e=>setQuery(e.target.value)} placeholder="Digitar para pesquisar..."/><div className="searchable-multi-actions"><button type="button" onClick={()=>onChange(Array.from(new Set([...value,...shown])))}>Selecionar todos</button><button type="button" onClick={()=>onChange([])}>Limpar</button></div><div className="searchable-select-options">{shown.map(x=><label key={x}><input type="checkbox" checked={value.includes(x)} onChange={e=>onChange(e.target.checked?[...value,x]:value.filter(v=>v!==x))}/>{x==='__blank__'?'Sem data / sem status':x}</label>)}{!shown.length&&<small>Nenhuma opção encontrada.</small>}</div><button className="searchable-multi-ok" type="button" onClick={()=>setOpen(false)}>OK</button></div>}</div>
-}
-
-function HeaderColumnFilter({label,values,selected,onChange,onOpen,loading=false}:{
- label:string; values:string[]; selected:string[]; onChange:(v:string[])=>void; onOpen?:()=>void; loading?:boolean;
-}){
- const [open,setOpen]=useState(false),[query,setQuery]=useState('');const [pos,setPos]=useState({left:0,top:0,width:270,maxHeight:320});const ref=useRef<HTMLDivElement>(null),menuRef=useRef<HTMLDivElement>(null);
- useEffect(()=>{if(!open)return;const y=window.scrollY,body=document.body,html=document.documentElement;const old={position:body.style.position,top:body.style.top,left:body.style.left,right:body.style.right,width:body.style.width,overflow:body.style.overflow,htmlOverflow:html.style.overflow};body.style.position='fixed';body.style.top=`-${y}px`;body.style.left='0';body.style.right='0';body.style.width='100%';body.style.overflow='hidden';html.style.overflow='hidden';const outside=(e:MouseEvent)=>{const t=e.target as Node;if(!ref.current?.contains(t)&&!menuRef.current?.contains(t))setOpen(false)};const esc=(e:KeyboardEvent)=>{if(e.key==='Escape')setOpen(false)};document.addEventListener('mousedown',outside);document.addEventListener('keydown',esc);return()=>{body.style.position=old.position;body.style.top=old.top;body.style.left=old.left;body.style.right=old.right;body.style.width=old.width;body.style.overflow=old.overflow;html.style.overflow=old.htmlOverflow;window.scrollTo(0,y);document.removeEventListener('mousedown',outside);document.removeEventListener('keydown',esc)}},[open]);
- const shown=values.filter(v=>v.toLocaleLowerCase('pt-BR').includes(query.toLocaleLowerCase('pt-BR')));
- const [visibleCount,setVisibleCount]=useState(100);
- const menu=open?createPortal(<><div className="header-filter-backdrop" onClick={()=>setOpen(false)} onWheel={e=>{e.preventDefault();e.stopPropagation()}}/><div ref={menuRef} className="header-filter-menu" style={{left:pos.left,top:pos.top,width:pos.width,maxHeight:pos.maxHeight}} onWheel={e=>{const el=(e.target as HTMLElement).closest('.header-filter-options') as HTMLElement|null;if(!el){e.preventDefault();return}if((el.scrollTop<=0&&e.deltaY<0)||(el.scrollTop+el.clientHeight>=el.scrollHeight-1&&e.deltaY>0))e.preventDefault();e.stopPropagation()}}><input autoFocus value={query} onChange={e=>{setQuery(e.target.value);setVisibleCount(100)}} placeholder="Pesquisar opções..."/><div className="header-filter-actions"><button type="button" disabled={loading||!shown.length} onClick={()=>onChange(Array.from(new Set([...selected,...shown])))}>Selecionar todos</button><button type="button" onClick={()=>onChange([])}>Limpar</button></div><div className="header-filter-options">{shown.slice(0,visibleCount).map(v=><label key={v}><input type="checkbox" checked={selected.includes(v)} onChange={e=>onChange(e.target.checked?[...selected,v]:selected.filter(x=>x!==v))}/><span>{v}</span></label>)}{loading&&<small role="status">Carregando opções…</small>}{!loading&&!shown.length&&<small>Nenhuma opção encontrada.</small>}{shown.length>visibleCount&&<button type="button" onClick={()=>setVisibleCount(count=>count+100)}>Mostrar mais opções</button>}</div><button className="header-filter-ok" onClick={()=>setOpen(false)}>OK</button></div></>,document.body):null;
- return <div className="header-column-filter" ref={ref}><button type="button" className="header-column-trigger" onClick={e=>{if(open){setOpen(false);return}const r=e.currentTarget.getBoundingClientRect();const width=Math.min(290,window.innerWidth-24),left=Math.max(12,Math.min(r.left,window.innerWidth-width-12)),top=Math.max(12,Math.min(r.bottom+5,window.innerHeight-260));setPos({left,top,width,maxHeight:Math.max(180,window.innerHeight-top-16)});setQuery('');setVisibleCount(100);setOpen(true);onOpen?.()}}>{label}<span>▾</span>{selected.length>0&&<i>{selected.length}</i>}</button>{menu}</div>
-}
-
-function GoogleSheetsIntegration({onNotice,onSynced}:{onNotice:(s:string)=>void;onSynced:()=>Promise<void>}){
- const [status,setStatus]=useState<any>(null),[url,setUrl]=useState(''),[gid,setGid]=useState('0');
- const [preview,setPreview]=useState<any>(null),[approved,setApproved]=useState<string[]>([]),[filter,setFilter]=useState('all'),[page,setPage]=useState(0),[busy,setBusy]=useState(false),[expanded,setExpanded]=useState(false);
- const pageSize=50;
- async function refresh(){try{const r=await fetch('/api/google-sheets/status');const d=await r.json();if(!r.ok)throw Error(d.error||'Falha ao consultar a integração.');setStatus(d);if(d.spreadsheet_id)setUrl(`https://docs.google.com/spreadsheets/d/${d.spreadsheet_id}/edit?gid=${d.gid}#gid=${d.gid}`);setGid(String(d.gid??'0'))}catch(e){onNotice(e instanceof Error?e.message:'Falha ao consultar a integração Google Sheets.')}}
- useEffect(()=>{refresh()},[]);
- async function saveConfig(){setBusy(true);try{const r=await fetch('/api/google-sheets/configure',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({spreadsheet_url:url,gid})});const d=await r.json();if(!r.ok)throw Error(d.error||'Falha ao salvar origem.');await refresh();setPreview(null);onNotice('Origem do Google Sheets salva.')}catch(e){onNotice(e instanceof Error?e.message:'Falha ao salvar origem.')}finally{setBusy(false)}}
- async function makePreview(){setBusy(true);setPreview(null);setApproved([]);try{const r=await fetch('/api/google-sheets/preview',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({})});const d=await r.json();if(!r.ok)throw Error(d.error||'Falha ao ler Google Sheets.');setPreview(d);setPage(0);setFilter('all');onNotice(`Prévia pronta: ${d.counts.new_count} novas, ${d.counts.changed_count} com diferenças, ${d.counts.same_count} iguais.`)}catch(e){onNotice(e instanceof Error?e.message:'Falha ao preparar prévia.')}finally{setBusy(false)}}
- async function commit(){if(!preview)return;const c=preview.counts;if(!window.confirm(`Confirmar sincronização da aba "${preview.sheet_title}"?\n\nNovas ordens: ${c.new_count}\nAtualizações aprovadas: ${approved.length}\nOrdens iguais (preservadas): ${c.same_count}\nLinhas inválidas: ${c.invalid_count}\nRepetições na planilha: ${c.duplicate_count}\n\nRegistros ausentes na planilha NÃO serão apagados.`))return;setBusy(true);try{const r=await fetch('/api/google-sheets/commit',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({preview_id:preview.preview_id,approved_updates:approved})});const d=await r.json();if(!r.ok)throw Error(d.error||'Falha ao confirmar sincronização.');setPreview(null);setApproved([]);await refresh();await onSynced();onNotice(`Google Sheets sincronizado: ${d.inserted} novas, ${d.updated} atualizadas, ${d.same} iguais preservadas, ${d.skipped_updates} alterações não aprovadas ignoradas.`)}catch(e){onNotice(e instanceof Error?e.message:'Falha ao confirmar sincronização.')}finally{setBusy(false)}}
- const items=(preview?.items||[]).filter((x:any)=>filter==='all'||(filter==='new'&&x.kind==='new')||(filter==='update'&&x.kind==='update')||(filter==='invalid'&&['invalid','duplicate-paste'].includes(x.kind)));
- const pages=Math.max(1,Math.ceil(items.length/pageSize)),shown=items.slice(page*pageSize,(page+1)*pageSize),updateItems=(preview?.items||[]).filter((x:any)=>x.kind==='update');
- return <div className="google-sheets-panel">
-  <div className="google-sheets-head"><div><h3><FileSpreadsheet size={18}/> Integração Google Sheets</h3><p>{status?.last_sync_at?`Última sincronização: ${new Date(status.last_sync_at).toLocaleString('pt-BR')} · ${status.last_sync_by||'—'}`:'Nenhuma sincronização registrada.'}</p></div><button type="button" aria-expanded={expanded} aria-controls="google-sheets-settings" onClick={()=>setExpanded(v=>!v)}>{expanded?'Recolher':'Configurar / sincronizar'}</button></div>
-  {expanded&&<div id="google-sheets-settings" className="google-sheets-settings">
-   <div className="google-sheets-status">
-    <span className={`google-dot ${status?.credential_found?'ok':'missing'}`}/><b>{status?.credential_found?'Credencial encontrada':'Credencial ainda não instalada'}</b>
-    {status?.service_account_email&&<small>Compartilhe a planilha com: <b>{status.service_account_email}</b></small>}
-    {status?.last_sync_counts&&<small>{status.last_sync_counts.inserted} novas · {status.last_sync_counts.updated} atualizadas · {status.last_sync_counts.invalid} inválidas · {status.last_sync_counts.duplicates} repetidas · {status.last_sync_counts.skipped_updates} alterações não aprovadas</small>}
-   </div>
-   {!status?.credential_found&&<div className="google-sheets-warning"><b>Etapa necessária no computador servidor:</b> crie uma Conta de Serviço do Google, ative a Google Sheets API e coloque o arquivo JSON da chave em <code>secrets\google_sheets_service_account.json</code>. Depois, compartilhe a planilha com o e-mail da Conta de Serviço como <b>Leitor</b>. Não torne a planilha pública e não envie esse JSON pelo chat ou GitHub.</div>}
-   <div className="google-sheets-config"><label>Link da planilha<input value={url} onChange={e=>setUrl(e.target.value)} placeholder="https://docs.google.com/spreadsheets/d/..."/></label><label>GID da aba<input value={gid} onChange={e=>setGid(e.target.value)} inputMode="numeric"/></label><button type="button" onClick={saveConfig} disabled={busy}>Salvar origem</button><button type="button" className="primary" onClick={makePreview} disabled={busy||!status?.credential_found}>{busy?'Consultando...':'Buscar e comparar'}</button></div>
-   {preview&&<div className="google-sheets-preview">
-    <div className="google-sheets-summary"><b>Prévia: {preview.sheet_title}</b><span>{preview.total_rows.toLocaleString('pt-BR')} linha(s) na origem</span><div className="google-sheets-counts"><span><b>{preview.counts.new_count}</b> novas</span><span><b>{preview.counts.changed_count}</b> diferenças</span><span><b>{preview.counts.same_count}</b> iguais</span><span><b>{preview.counts.invalid_count+preview.counts.duplicate_count}</b> inválidas/repetidas</span></div></div>
-    {updateItems.length>0&&<div className="google-sheets-update-actions"><label><input type="checkbox" checked={approved.length===updateItems.length&&updateItems.length>0} onChange={e=>setApproved(e.target.checked?updateItems.map((x:any)=>x.execution_order):[])}/> Aprovar todas as {updateItems.length} atualizações encontradas</label><span>{approved.length} atualização(ões) aprovada(s)</span></div>}
-    <div className="google-sheets-filters"><button className={filter==='all'?'active':''} onClick={()=>{setFilter('all');setPage(0)}}>Todas as diferenças</button><button className={filter==='new'?'active':''} onClick={()=>{setFilter('new');setPage(0)}}>Novas</button><button className={filter==='update'?'active':''} onClick={()=>{setFilter('update');setPage(0)}}>Alterações</button><button className={filter==='invalid'?'active':''} onClick={()=>{setFilter('invalid');setPage(0)}}>Inválidas/repetidas</button></div>
-    <div className="tablewrap google-sheets-review"><table><thead><tr><th>Linha</th><th>Ordem de Execução</th><th>Tipo</th><th>Diferenças</th><th>Aplicar atualização</th></tr></thead><tbody>{shown.map((x:any)=><tr key={`${x.line}-${x.execution_order}`}><td>{x.line}</td><td><b>{x.execution_order||'—'}</b></td><td>{x.kind==='new'?'Nova ordem':x.kind==='update'?'Dados diferentes':x.kind==='duplicate-paste'?'Repetida':'Inválida'}</td><td>{Object.entries(x.differences||{}).map(([k,v]:any)=><div key={k}><b>{k}:</b> {v.old||'∅'} → <b>{v.new||'∅'}</b></div>)}{x.kind==='new'?'Será adicionada à Base de Dados.':x.issue&&x.kind!=='update'?x.issue:''}</td><td>{x.kind==='update'?<label className="google-approve"><input type="checkbox" checked={approved.includes(x.execution_order)} onChange={e=>setApproved(old=>e.target.checked?[...old,x.execution_order]:old.filter(v=>v!==x.execution_order))}/> Aprovar</label>:x.kind==='new'?'Automática':'Ignorar'}</td></tr>)}{!shown.length&&<tr><td colSpan={5}>Nenhum item nesta categoria.</td></tr>}</tbody></table></div>
-    <div className="google-sheets-pager"><span>Exibindo {items.length?Math.min(items.length,page*pageSize+1):0}–{Math.min(items.length,(page+1)*pageSize)} de {items.length} item(ns) de revisão</span><button disabled={page===0} onClick={()=>setPage(v=>v-1)}>Anterior</button><button disabled={page>=pages-1} onClick={()=>setPage(v=>v+1)}>Próxima</button></div>
-    <div className="google-sheets-commit"><small>Novas ordens serão adicionadas. Atualizações existentes só entram com aprovação. Ordens iguais são preservadas; registros que não aparecem na planilha não serão excluídos.</small><button type="button" className="primary" onClick={commit} disabled={busy||(!preview.counts.new_count&&!approved.length)}>{busy?'Sincronizando...':'Confirmar sincronização'}</button></div>
-   </div>}
-  </div>}
- </div>
-}
-
-function GeoNovoEditor({executionOrder,value,onSaved,onNotice}:{executionOrder:string;value:string;onSaved:(os:string,value:string)=>void;onNotice:(message:string)=>void}){
- const [draft,setDraft]=useState(value||''),[busy,setBusy]=useState(false);
- useEffect(()=>setDraft(value||''),[executionOrder,value]);
- async function save(){if(busy||draft.trim()===(value||''))return;setBusy(true);try{const r=await fetch('/api/services/geo-novo',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({execution_order:executionOrder,geo_novo:draft.trim()})});const d=await r.json();if(!r.ok)throw Error(d.error||'Falha ao salvar GEO NOVO.');onSaved(executionOrder,d.geo_novo||'');onNotice(`GEO NOVO da ordem ${executionOrder} atualizado.`)}catch(e){onNotice(e instanceof Error?e.message:'Falha ao salvar GEO NOVO.')}finally{setBusy(false)}}
- return <div className="geo-novo-editor"><input aria-label={`GEO NOVO da ordem ${executionOrder}`} value={draft} onChange={e=>setDraft(e.target.value)} onKeyDown={e=>{if(e.key==='Enter')save()}} placeholder="Informar GEO NOVO"/><button type="button" title="Salvar GEO NOVO" disabled={busy||draft.trim()===(value||'')} onClick={save}>{busy?'...':'Salvar'}</button></div>
-}
-
-function DatabaseView({operatorName,onNotice,isAdmin,section,onNavigate,density,setDensity,allowEdit=true,allowExport=true}:{operatorName:string;onNotice:(s:string)=>void;isAdmin:boolean;section:string;onNavigate:(section:string)=>void;density:TableDensity;setDensity:(value:TableDensity)=>void;allowEdit?:boolean;allowExport?:boolean}){
- const viewMode=section==='Serviços Executados'?'executed':section==='Ordens excluídas'?'excluded':'base';
- const [headers,setHeaders]=useState<string[]>([]),[rows,setRows]=useState<any[]>([]),[total,setTotal]=useState(0),[page,setPage]=useState(0),[pageSize,setPageSize]=useState(25),[options,setOptions]=useState<Record<string,string[]>>({}),[draft,setDraft]=useState<Record<string,string[]>>({}),[filters,setFilters]=useState<Record<string,string[]|string>>({}),[openFilter,setOpenFilter]=useState(''),[filterSearch,setFilterSearch]=useState<Record<string,string>>({}),[loading,setLoading]=useState(false),[quickSearch,setQuickSearch]=useState(''),[exporting,setExporting]=useState(false),[baseOpen,setBaseOpen]=useState(false),[basePaste,setBasePaste]=useState(''),[basePreview,setBasePreview]=useState<any[]>([]),[approvedUpdates,setApprovedUpdates]=useState<string[]>([]),[baseBusy,setBaseBusy]=useState(false),[gridRows,setGridRows]=useState<any[][]>(Array.from({length:12},()=>Array(26).fill(''))); const [orderDetail,setOrderDetail]=useState(''),[orderHistory,setOrderHistory]=useState<any[]>([]),[orderHistoryLoading,setOrderHistoryLoading]=useState(false),[excludeBusy,setExcludeBusy]=useState(''),[restoreBusy,setRestoreBusy]=useState('');
- const listRequest=useRef<AbortController|null>(null);
- const optionsRequests=useRef(new Map<string,AbortController>());
- const [loadingOptions,setLoadingOptions]=useState<Record<string,boolean>>({});
- function abortFilterOptions(){
-  optionsRequests.current.forEach(request=>request.abort());
-  optionsRequests.current.clear();
- }
- function clearFilterOptions(){
-  abortFilterOptions();
-  setOptions({});
-  setLoadingOptions({});
- }
- async function loadFilterOptions(column:string){
-  if(options[column]||optionsRequests.current.has(column))return;
-  const request=new AbortController();
-  optionsRequests.current.set(column,request);
-  setLoadingOptions(prev=>({...prev,[column]:true}));
-  try{
-   const params=new URLSearchParams({view:viewMode,column});
-   const response=await fetch(`${API}/api/services/filter-options?${params}`,{signal:request.signal});
-   if(!response.ok)throw Error('Não foi possível carregar as opções do filtro.');
-   const data=await response.json();
-   if(!request.signal.aborted)setOptions(prev=>({...prev,[column]:data.options?.[column]||[]}));
-  }catch(error){
-   if(!request.signal.aborted)onNotice(error instanceof Error?error.message:'Não foi possível carregar as opções do filtro.');
-  }finally{
-   if(optionsRequests.current.get(column)===request){
-    optionsRequests.current.delete(column);
-    setLoadingOptions(prev=>({...prev,[column]:false}));
-   }
-  }
- }
- const [filterMenuPos,setFilterMenuPos]=useState<{left:number;top:number;width:number;maxHeight:number}>({left:0,top:0,width:300,maxHeight:360}); const filterMenuRef=useRef<HTMLDivElement>(null);
- const visibleHeaders=useMemo(()=>baseVisibleHeaders(headers),[headers]);
- async function load(nextPage=0,nextFilters=filters,nextPageSize=pageSize){
-  listRequest.current?.abort();
-  const request=new AbortController();
-  listRequest.current=request;
-  setLoading(true);
-  try{
-   const endpoint=viewMode==='excluded'?'/api/services/excluded':'/api/services/data';
-   const params=new URLSearchParams({view:viewMode,limit:String(nextPageSize),offset:String(nextPage*nextPageSize),filters:JSON.stringify(nextFilters)});
-   const r=await fetch(`${API}${endpoint}?${params}`,{signal:request.signal});
-   const d=await r.json();
-   if(!r.ok)throw Error(d.error||'Falha ao carregar registros');
-   if(request.signal.aborted)return;
-   const nextTotal=d.total||0;
-   const lastPage=Math.max(0,Math.ceil(nextTotal/nextPageSize)-1);
-   if(nextPage>lastPage){
-    await load(lastPage,nextFilters,nextPageSize);
-    return;
-   }
-   setHeaders(d.headers||[]);
-   setRows((d.rows||[]).slice(0,nextPageSize));
-   setTotal(nextTotal);
-   setPage(nextPage);
-   setPageSize(nextPageSize);
-   if(nextTotal===0&&d.diagnostics?.database_rows>0&&!Object.keys(nextFilters).length){
-    onNotice(`A listagem retornou 0, mas o SQLite encontrou ${d.diagnostics.database_rows.toLocaleString('pt-BR')} registro(s) nesta área. Verifique os diagnósticos.`);
-   }
-  }catch(e){
-   if(!request.signal.aborted)onNotice(e instanceof Error?e.message:'Falha ao carregar registros');
-  }finally{
-   if(listRequest.current===request)setLoading(false);
-  }
- }
- useEffect(()=>{
-  setRows([]);setTotal(0);setPage(0);setFilters({});setDraft({});setQuickSearch('');
-  void load(0,{});
-  clearFilterOptions();
-  return ()=>{listRequest.current?.abort();abortFilterOptions();};
- },[viewMode]);
- useEffect(()=>{if(!openFilter)return;const fn=(e:MouseEvent)=>{const t=e.target as HTMLElement;if(!t.closest('.multi-filter-menu')&&!t.closest('.multi-filter-trigger'))setOpenFilter('')};document.addEventListener('mousedown',fn);return()=>document.removeEventListener('mousedown',fn)},[openFilter]);
- // Mantém a página de fundo imóvel enquanto um filtro da Base de Dados estiver aberto.
- useEffect(()=>{if(!openFilter)return;const body=document.body,html=document.documentElement;const oldBodyOverflow=body.style.overflow,oldHtmlOverflow=html.style.overflow,oldOverscroll=body.style.overscrollBehavior;body.style.overflow='hidden';html.style.overflow='hidden';body.style.overscrollBehavior='none';const wheel=(e:WheelEvent)=>{const menu=e.target instanceof Element?e.target.closest('.multi-filter-options'):null;if(!menu){e.preventDefault();return}const el=menu as HTMLElement;const canScroll=el.scrollHeight>el.clientHeight;const atTop=el.scrollTop<=0&&e.deltaY<0;const atBottom=el.scrollTop+el.clientHeight>=el.scrollHeight-1&&e.deltaY>0;if(!canScroll||atTop||atBottom)e.preventDefault();e.stopPropagation()};document.addEventListener('wheel',wheel,{capture:true,passive:false});return()=>{document.removeEventListener('wheel',wheel,true);body.style.overflow=oldBodyOverflow;html.style.overflow=oldHtmlOverflow;body.style.overscrollBehavior=oldOverscroll}},[openFilter]);
- function apply(){const clean:Record<string,string[]|string>={};for(const [key,values] of Object.entries(draft)){if(values.length)clean[key==='_status'?'_status':key]=values}if(quickSearch.trim())clean._search=quickSearch.trim();setFilters(clean);setOpenFilter('');load(0,clean)}
- function clearFilters(){setDraft({});setQuickSearch('');setFilters({});setFilterSearch({});setOpenFilter('');load(0,{})}
- async function exportExcel(filtered:boolean){if(!allowExport){onNotice('Seu perfil não permite exportar.');return}setExporting(true);try{const f=filtered?filters:{};const r=await fetch(`${API}/api/services/export?view=${viewMode}&filters=${encodeURIComponent(JSON.stringify(f))}`);const d=await r.json();if(!r.ok)throw Error(d.error||'Falha ao preparar Excel');if(!d.rows?.length)throw Error('Não há registros para exportar.');const XLSX=await import('xlsx');const ws=XLSX.utils.json_to_sheet(d.rows);const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,ws,viewMode==='executed'?'Serviços executados':'Base de dados');const stamp=new Date().toISOString().slice(0,10);XLSX.writeFile(wb,`${viewMode==='executed'?'Servicos_Executados':'Base_de_dados'}_${filtered?'filtrada':'completa'}_${stamp}.xlsx`);onNotice(`${d.rows.length.toLocaleString('pt-BR')} registros exportados para Excel.`)}catch(e){onNotice(e instanceof Error?e.message:'Falha ao exportar Excel')}finally{setExporting(false)}}
- async function downloadBaseTemplate(){try{const XLSX=await import('xlsx');const ws=XLSX.utils.aoa_to_sheet([headers]);const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,ws,'Cadastro em massa');XLSX.writeFile(wb,'Modelo_Cadastro_Base_de_Dados.xlsx')}catch(error){onNotice(error instanceof Error?error.message:'Falha ao baixar modelo.')}}
- function gridData(){const data=gridRows.filter(r=>r.some(v=>String(v??'').trim())).map(cells=>{const row:any={};headers.forEach((h,i)=>{const value=String(cells[i]??'').trim();if(value!=='')row[h]=value});return row});if(!data.length)throw Error('Preencha ou cole pelo menos uma ordem na grade.');return data}
- async function previewBasePaste(){try{const data=gridData();setBaseBusy(true);const r=await fetch(`${API}/api/base/bulk-preview`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({headers,rows:data})});const d=await r.json();if(!r.ok)throw Error(d.error);setBasePreview(d.items||[]);setApprovedUpdates([]);onNotice(`${d.new_count} nova(s), ${d.changed_count} com diferenças, ${d.same_count} já existente(s) sem alterações.`)}catch(e){onNotice(e instanceof Error?e.message:'Falha ao comparar os dados')}finally{setBaseBusy(false)}}
- async function saveBasePaste(){const selected=basePreview.filter(x=>x.kind==='new'||(x.kind==='update'&&approvedUpdates.includes(x.execution_order)));if(!selected.length){onNotice('Não há novas ordens ou alterações confirmadas para gravar.');return}if(!window.confirm(`Gravar ${selected.length} ordem(ns)? Novas serão adicionadas; alterações existentes só serão aplicadas às ordens que você confirmou.`))return;setBaseBusy(true);try{const r=await fetch(`${API}/api/base/bulk-save`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({items:selected.map(x=>x.data),approved_updates:approvedUpdates})});const d=await r.json();if(!r.ok)throw Error(d.error);onNotice(`Concluído: ${d.inserted} nova(s), ${d.updated} atualizada(s), ${d.skipped_existing} já existente(s) preservada(s).`);setBaseOpen(false);setBasePaste('');setGridRows(Array.from({length:12},()=>Array(headers.length||26).fill('')));setBasePreview([]);setApprovedUpdates([]);await load(0,filters);clearFilterOptions()}catch(e){onNotice(e instanceof Error?e.message:'Falha ao gravar cadastro em massa')}finally{setBaseBusy(false)}}
- async function openOrderDetail(os:string){setOrderDetail(os);setOrderHistory([]);setOrderHistoryLoading(true);try{const r=await fetch(`${API}/api/services/return-history?os=${encodeURIComponent(os)}`);const d=await r.json();if(!r.ok)throw Error(d.error||'Falha ao consultar histórico');setOrderHistory(d.history||[])}catch(e){onNotice(e instanceof Error?e.message:'Falha ao consultar histórico')}finally{setOrderHistoryLoading(false)}}
- async function excludeFromBase(os:string){if(!isAdmin){onNotice('Somente administradores podem excluir ordens da Base de Dados.');return}if(!window.confirm(`Excluir a Ordem ${os} somente da Base de Dados?\n\nEla continuará no Cadastro de Serviços e no Calendário, e o evento ficará registrado no histórico da ordem.`))return;setExcludeBusy(os);try{const r=await fetch(`${API}/api/services/exclude`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({execution_order:os})});const d=await r.json();if(!r.ok)throw Error(d.error||'Falha ao excluir ordem da Base de Dados.');onNotice(`Ordem ${os} excluída somente da Base de Dados. Cadastro de Serviços e Calendário preservados.`);await load(0,filters);clearFilterOptions()}catch(e){onNotice(e instanceof Error?e.message:'Falha ao excluir ordem.')}finally{setExcludeBusy('')}}
- async function restoreExcludedOrder(os:string){if(!isAdmin){onNotice('Somente administradores podem restaurar ordens excluídas.');return}if(!window.confirm(`Restaurar a Ordem ${os} à Base de Dados? O Cadastro de Serviços e o Calendário não serão alterados.`))return;setRestoreBusy(os);try{const r=await fetch(`${API}/api/services/restore`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({execution_order:os})});const d=await r.json();if(!r.ok)throw Error(d.error||'Falha ao restaurar a ordem.');onNotice(`Ordem ${os} restaurada à Base de Dados.`);await load(0,filters)}catch(e){onNotice(e instanceof Error?e.message:'Falha ao restaurar ordem.')}finally{setRestoreBusy('')}}
- async function saveGeoNovoInBase(os:string,value:string){setRows(old=>old.map(row=>String(row._ordem_execucao||'')===os?{...row,'GEO NOVO':value}:row));clearFilterOptions()}
-
- async function reloadAfterGoogleSync(){await load(0,filters);clearFilterOptions()}
- const activeFilters=Object.entries(filters);
- const filterSummary=activeFilters.length>0&&<ul className="db-active-filters" aria-label="Filtros ativos">
-  {activeFilters.map(([key,value])=>{
-   const label=key==='_search'?'Busca':key==='_status'?'Status':filterTitle(key);
-   const text=Array.isArray(value)?value.join(', '):value;
-   return <li key={key} title={text}><strong>{label}</strong> <span>{text}</span></li>;
-  })}
- </ul>;
- const densityControl=<label className="appearance-control">Densidade
-  <select value={density} onChange={e=>setDensity(e.target.value as TableDensity)}>
-   <option value="comfortable">Confortável</option>
-   <option value="compact">Compacta</option>
-  </select>
- </label>;
- const pagination=<RecordsPagination label="Paginação da Base de Dados" page={page} pageSize={pageSize} total={total}
-  visibleCount={rows.length} loading={loading} onPage={next=>load(next)} onPageSize={size=>load(0,filters,size)}/>;
- const stateLabel=(r:any)=>r._situacao_sistema||'Não programado';
- const stateClass=(v:string)=>v==='Executado'?'state-done':v==='Reprogramar'?'state-blue':v==='Não executado'?'state-notdone':v==='Programado'?'state-planned':'state-never';
- return <section className="panel db-panel" data-density={density}><div className="db-view-tabs"><button className={viewMode==='base'?'active':''} onClick={()=>onNavigate('Base de dados')}><Database size={15}/> Base de Dados</button><button className={viewMode==='executed'?'active':''} onClick={()=>onNavigate('Serviços Executados')}><CheckCircle2 size={15}/> Serviços Executados</button>{isAdmin&&<button className={viewMode==='excluded'?'active':''} onClick={()=>onNavigate('Ordens excluídas')}><Trash2 size={15}/> Ordens excluídas</button>}</div>{viewMode==='base'&&isAdmin&&<GoogleSheetsIntegration onNotice={onNotice} onSynced={reloadAfterGoogleSync}/>}<div className="db-listing">{viewMode==='excluded'?<div className="excluded-orders-view"><div className="dbstatus dbstatus-main"><HardDrive/><div className="dbstatus-copy"><b>Ordens excluídas da Base de Dados</b><small>{total.toLocaleString('pt-BR')} ordem(ns) · somente administradores podem restaurar</small></div><span className="ok">SQLite local</span></div><div className="db-search-row"><label className="search"><Search size={17}/><input aria-label="Pesquisar registros" value={quickSearch} onChange={e=>setQuickSearch(e.target.value)} onKeyDown={e=>{if(e.key==='Enter')apply()}} placeholder="Pesquisar ordem, responsável ou motivo"/></label><button onClick={clearFilters}>Limpar pesquisa</button><button className="primary" onClick={apply}>Pesquisar</button>{densityControl}</div>{filterSummary}<SpreadsheetCopyArea className="tablewrap db-table"><table><thead><tr><th className="db-order-column">Ordem de Execução</th><th className="db-description-column">Descrição</th><th>GEO Antigo</th><th>GEO Novo</th><th>Motivo da exclusão</th><th>Excluída por</th><th>Data da exclusão</th><th>Ação</th></tr></thead><tbody>{rows.map((r,i)=><tr key={`${r._ordem_execucao}-${i}`}><td className="db-order-column"><button className="order-detail-link" onClick={()=>openOrderDetail(String(r._ordem_execucao))}><b>{r._ordem_execucao}</b></button></td><td className="db-description-column">{r['DESCRIÇÃO DA AÇÃO P/ DEF']||'—'}</td><td>{r['GEO ANTIGO']||'—'}</td><td>{r['GEO NOVO']||'—'}</td><td>{r._exclusion?.reason||'—'}</td><td>{r._exclusion?.excluded_by||'—'}</td><td>{r._exclusion?.excluded_at?new Date(r._exclusion.excluded_at).toLocaleString('pt-BR'):'—'}</td><td><button className="return-btn" disabled={!!restoreBusy} onClick={()=>restoreExcludedOrder(String(r._ordem_execucao))}>{restoreBusy===String(r._ordem_execucao)?'Restaurando...':'Restaurar à Base'}</button></td></tr>)}</tbody></table>{!rows.length&&<div className="empty">{loading?'Carregando...':'Nenhuma ordem excluída da Base de Dados.'}</div>}</SpreadsheetCopyArea>{pagination}</div>:<><div className="dbstatus dbstatus-main"><HardDrive/><div className="dbstatus-copy"><b>{viewMode==='executed'?'Serviços Executados':'Registros originais'}</b><small>{total.toLocaleString('pt-BR')} registro(s) encontrados</small></div><div className="dbstatus-actions">{allowEdit&&viewMode==='base'&&<button onClick={()=>{setBaseOpen(true);setBasePreview([]);setApprovedUpdates([]);fetch(`${API}/api/services/schema`).then(r=>r.json()).then(d=>{const hs=d.headers||headers;setHeaders(hs);setGridRows(Array.from({length:12},()=>Array(hs.length||26).fill('')))}).catch(()=>{})}}><Plus size={15}/> Adicionar / editar em massa</button>}<button onClick={()=>exportExcel(false)} disabled={!allowExport||exporting||loading}><Download size={15}/> {exporting?'Preparando...':viewMode==='executed'?'Excel dos executados':'Excel completo'}</button><button className="primary" onClick={()=>exportExcel(true)} disabled={!allowExport||exporting||loading}><FileSpreadsheet size={15}/> Excel filtrado</button></div><span className="ok">SQLite local</span></div><div className="db-search-row"><label className="search"><Search size={17}/><input aria-label="Pesquisar registros" value={quickSearch} onChange={e=>setQuickSearch(e.target.value)} onKeyDown={e=>{if(e.key==='Enter')apply()}} placeholder="Pesquisar em toda a base de dados"/></label><button onClick={clearFilters}>Limpar filtros</button><button className="primary" onClick={apply}>Pesquisar</button>{densityControl}</div>{filterSummary}{viewMode==='base'?<div className="db-legend"><b>Legenda:</b><span className="state-pill state-never">Não programado</span><span className="state-pill state-planned">Programado</span><span className="state-pill state-notdone">Não executado</span><span className="state-pill state-blue">Reprogramar</span></div>:<div className="db-legend"><b>Situação:</b><span className="state-pill state-done">Executado</span><span>Exibindo ordens com retorno de campo Executado.</span></div>}<SpreadsheetCopyArea className="tablewrap db-table excel-copy-area" loading={loading}><table><thead><tr>{visibleHeaders.map(h=><Fragment key={h}><th className={databaseColumnClass(h)}><HeaderColumnFilter label={filterTitle(h)} values={options[h]||[]} onOpen={()=>loadFilterOptions(h)} loading={loadingOptions[h]} selected={draft[h]||[]} onChange={v=>{const next={...draft,[h]:v};setDraft(next);const clean:Record<string,string[]|string>={};for(const [key,vals] of Object.entries(next)){if(vals.length)clean[key]=vals}if(quickSearch.trim())clean._search=quickSearch.trim();setFilters(clean);load(0,clean)}}/></th>{isServiceDescription(h)&&<th>Valor de referência</th>}</Fragment>)}{viewMode==='executed'&&<><th>Equipe responsável</th><th>Data da execução</th><th>Registrado por</th><th>Data/hora do retorno</th></>}<th><HeaderColumnFilter label="Status" values={options.Status||[]} onOpen={()=>loadFilterOptions('Status')} loading={loadingOptions.Status} selected={draft._status||[]} onChange={v=>{const next={...draft,_status:v};setDraft(next);const clean:Record<string,string[]|string>={};for(const [key,vals] of Object.entries(next)){if(vals.length)clean[key]=vals}if(quickSearch.trim())clean._search=quickSearch.trim();setFilters(clean);load(0,clean)}}/></th>{isAdmin&&viewMode==='base'&&<th>Ação</th>}</tr></thead><tbody>{rows.map((r,i)=><tr key={`${r._ordem_execucao}-${r._linha_fonte}-${i}`}><>{visibleHeaders.map(h=><Fragment key={h}><td className={databaseColumnClass(h)} title={String(r[h]??'')}>{h.toUpperCase()==='GEO NOVO'?<GeoNovoEditor executionOrder={String(r['ORDEM DE EXECUÇÃO']||'')} value={String(r[h]??'')} onSaved={saveGeoNovoInBase} onNotice={onNotice}/>:h.toUpperCase()==='ORDEM DE EXECUÇÃO'&&r[h]?<button className={`order-detail-link order-state state-pill ${stateClass(stateLabel(r))}`} onClick={()=>openOrderDetail(String(r[h]))} title={`Situação: ${stateLabel(r)} · Consultar histórico da ordem`}><b>{String(r[h])}</b></button>:String(r[h]??'')||'—'}</td>{isServiceDescription(h)&&<td><ServicePriceCell price={r._valor_servico}/></td>}</Fragment>)}</>{viewMode==='executed'&&<><td>{r._retorno?.team_code||'—'}</td><td>{r._retorno?.scheduled_date?br(r._retorno.scheduled_date):'—'}</td><td>{r._retorno?.changed_by||'—'}</td><td>{r._retorno?.changed_at?new Date(r._retorno.changed_at).toLocaleString('pt-BR'):'—'}</td></>}<td><span className={`state-pill ${stateClass(stateLabel(r))}`}>{stateLabel(r)}</span></td>{isAdmin&&viewMode==='base'&&<td><button className="return-btn danger" disabled={!!excludeBusy||!r._ordem_execucao} title="Excluir somente da Base de Dados; preservar Cadastro de Serviços e Calendário" onClick={()=>excludeFromBase(String(r._ordem_execucao))}><Trash2 size={13}/> {excludeBusy===String(r._ordem_execucao)?'Excluindo...':'Excluir da Base'}</button></td>}</tr>)}</tbody></table>{!rows.length&&<div className="empty">{loading?'Carregando...':'Nenhum registro encontrado com esses filtros.'}</div>}</SpreadsheetCopyArea>{pagination}</>}</div>
- {baseOpen&&<div className="overlay" onMouseDown={e=>{if(e.target===e.currentTarget)setBaseOpen(false)}}><div className="modal base-grid-modal"><div className="modalhead"><div><h2>Adicionar / editar ordens na Base</h2><small>Planilha integrada · 26 colunas oficiais · cole diretamente do Excel, sem baixar modelo.</small></div><button onClick={()=>setBaseOpen(false)}><X/></button></div><div className="warning">Clique na primeira célula de destino e use Ctrl+V. Para repetir um valor, selecione várias células (arraste, use Shift + clique ou clique no título da coluna) e cole: o valor entra em todas. A Ordem de Execução identifica cada registro. Se o número mudou, cole também a Indexação: a linha “SEM ORDEM” recebe o número novo em vez de virar outra ordem.</div><div className="base-grid-toolbar"><span><b>{headers.length||26} colunas</b> · {gridRows.filter(r=>r.some(v=>String(v??'').trim())).length} linha(s) preenchida(s)</span><button type="button" onClick={()=>setGridRows(old=>[...old,...Array.from({length:10},()=>Array(headers.length||26).fill(''))])}>+ Adicionar 10 linhas</button><button type="button" onClick={()=>{setGridRows(Array.from({length:12},()=>Array(headers.length||26).fill('')));setBasePreview([])}}>Limpar grade</button></div><BaseGrid headers={headers} rows={gridRows} onNotice={onNotice} onRows={change=>{setGridRows(change);setBasePreview([])}}/><div className="base-grid-help">Dica: copie no Excel somente as linhas de dados (sem o cabeçalho) e cole na primeira célula correspondente. Você também pode digitar diretamente nas células.</div><div className="confirmrow"><span>Novas ordens serão adicionadas; diferenças exigem sua aprovação.</span><button className="primary" disabled={baseBusy||!gridRows.some(r=>r.some(v=>String(v??'').trim()))} onClick={previewBasePaste}>{baseBusy?'Comparando...':'Comparar com a Base'}</button></div>{basePreview.length>0&&<><div className="db-legend"><span className="state-pill state-planned">Nova ordem</span><span className="state-pill state-blue">Dados diferentes</span><span className="state-pill state-never">Já existe igual</span><span className="state-pill state-notdone">Linha inválida / repetida</span></div><div className="tablewrap base-review-table"><table><thead><tr><th>Linha</th><th>Ordem de Execução</th><th>Resultado</th><th>Diferenças encontradas</th><th>Confirmar atualização</th></tr></thead><tbody>{basePreview.map((it:any)=><tr key={`${it.line}-${it.execution_order}`}><td>{it.line}</td><td><b>{it.execution_order||'—'}</b></td><td>{it.issue}</td><td>{Object.entries(it.differences||{}).map(([k,v]:any)=><div key={k}><b>{k}:</b> {v.old||'∅'} → <b>{v.new||'∅'}</b></div>)}</td><td>{it.kind==='update'?<label style={{display:'flex',alignItems:'center',gap:6}}><input type="checkbox" checked={approvedUpdates.includes(it.execution_order)} onChange={e=>setApprovedUpdates(old=>e.target.checked?[...old,it.execution_order]:old.filter(x=>x!==it.execution_order))}/> Aplicar</label>:it.kind==='new'?'Nova':it.kind==='same'?'Preservar':'—'}</td></tr>)}</tbody></table></div><small>Ordens iguais não serão duplicadas. Campos em branco na edição preservam os dados atuais. Alterações só entram após marcar “Aplicar”.</small><div className="confirmrow"><span>{basePreview.filter(x=>x.kind==='new').length} novas · {approvedUpdates.length} atualizações aprovadas · {basePreview.filter(x=>x.kind==='same').length} iguais</span><button className="primary" disabled={baseBusy||(!basePreview.some(x=>x.kind==='new')&&!approvedUpdates.length)} onClick={saveBasePaste}>{baseBusy?'Gravando...':'Gravar alterações confirmadas'}</button></div></>}</div></div>}
-
-
- {orderDetail&&<div className="overlay" onClick={()=>setOrderDetail('')}><div className="modal" style={{width:'min(760px,100%)',maxHeight:'88vh',overflow:'auto'}} onClick={e=>e.stopPropagation()}><div className="modalhead"><div><h2>Histórico da Ordem {orderDetail}</h2><small>Retornos e eventos administrativos desta Ordem de Execução</small></div><button onClick={()=>setOrderDetail('')}><X/></button></div>{orderHistoryLoading?<p>Carregando histórico...</p>:orderHistory.length?<div className="history-panel">{orderHistory.map((h,i)=><div className={`history-entry ${h.event_type==='base_exclusion'?'history-entry-admin-event':''}`} key={h.id||i}><b>{h.event_type==='base_exclusion'?'Exclusão da Base de Dados':h.event_type==='base_restore'?'Ordem restaurada à Base de Dados':h.event_type==='geo_update'?'GEO NOVO atualizado':`Retorno: ${h.status}`}</b>{h.team_code&&h.scheduled_date&&<small>Agendamento: {h.team_code} · {br(h.scheduled_date)}</small>}<small>Registrado por: {h.changed_by||'Responsável não informado'} · {h.changed_at?new Date(h.changed_at).toLocaleString('pt-BR'):'—'}</small>{h.reason&&<small>Motivo: {h.reason}</small>}{h.observation&&<small>Observação: {h.observation}</small>}</div>)}</div>:<div className="empty">Esta ordem ainda não possui retornos registrados.</div>}</div></div>}
-
- </section>
-}
-
-function PasswordField({icon,label,value,onChange,autoComplete='new-password',placeholder,minLength=12,required=true,onBlur}:{icon?:React.ReactNode;label:string;value:string;onChange:(value:string)=>void;autoComplete?:string;placeholder?:string;minLength?:number;required?:boolean;onBlur?:()=>void}){
- const [visible,setVisible]=useState(false);
- return <label className="password-field"><span>{label}</span><div className="password-field-control">{icon}<input required={required} minLength={minLength} type={visible?'text':'password'} autoComplete={autoComplete} value={value} onChange={e=>onChange(e.target.value)} onBlur={onBlur} placeholder={placeholder}/><button type="button" className="password-visibility-toggle" onClick={()=>setVisible(v=>!v)} aria-label={visible?'Ocultar senha':'Mostrar senha'} aria-pressed={visible} title={visible?'Ocultar senha':'Mostrar senha'}>{visible?<EyeOff size={17}/>:<Eye size={17}/>}</button></div></label>;
-}
-
-const writeModuleLabels={planning:'Programação de serviços',returns:'Retornos de campo',unavailability:'Indisponibilidades',extra_demands:'Demandas extras'};
-const profileNames={admin:'Administrador',user:'Usuário comum',planner:'Planejador',supervisor:'Supervisor de equipe',viewer:'Consulta',finance:'Financeiro'};
-type AccountProfile='planner'|'supervisor'|'viewer'|'finance';
-type AuthUser={id:number;display_name:string;username:string;role:'admin'|'user';profile?:AccountProfile|null;can_view_values?:boolean;can_export?:boolean;team_codes?:string[];write_modules?:string[];is_primary?:boolean;avatar_version?:number};
-function ProfileOptions(){
- return <>{Object.entries(profileNames).map(([value,label])=><option key={value} value={value}>{label}</option>)}</>;
-}
-function sectionLabel(name:string){return name==='Elisandro'?'SIPROG':name==='Demandas Extras'?'Demandas extras':name==='Configurações'?'Minha conta':name}
-function profileSectionAllowed(user:AuthUser|null,section:string){
- if(section==='Assistente de IA')return user?.role==='admin'&&!!user.is_primary;
- if(section==='Atualizar sistema')return user?.role==='admin';
- if(section==='Chat dos admins')return user?.role==='admin';
- if(section==='Fechamento')return user?.role==='admin'||user?.profile==='finance'&&!!user.can_view_values;
- if(!user?.profile)return true;
- if(['Meu dia','Pendências','Mapa','Calendário','Cadastro de serviços','Indisponibilidades','Agenda de emergências','Demandas Extras','Equipes','Configurações','Meus relatos','Versões','Atividades'].includes(section))return true;
- if(['Visão Geral','Valores','Inteligência operacional','Apresentação'].includes(section))return !!user.can_view_values;
- if(section==='Planejamento inteligente')return ['planner','supervisor'].includes(user.profile)&&!!user.write_modules?.includes('planning');
- if(['Orçamento','Produção'].includes(section))return ['finance','supervisor'].includes(user.profile)&&!!user.can_view_values;
- if(['Base de dados','Serviços Executados','Elisandro'].includes(section))return user.profile==='supervisor';
- if(section==='Relatórios')return !!user.can_view_values;
- return false;
-}
-type AuthMode='loading'|'setup'|'login'|'register'|'pending'|'app';
-function AuthScreen({mode,setMode,onAuthenticated}:{mode:AuthMode;setMode:(v:AuthMode)=>void;onAuthenticated:(u:AuthUser)=>void}){
- const [name,setName]=useState(''),[username,setUsername]=useState(''),[password,setPassword]=useState(''),[confirm,setConfirm]=useState(''),[loading,setLoading]=useState(false),[error,setError]=useState('');
- useEffect(()=>{
-  if(mode==='setup'){setName('Administrador');setUsername('PlanejamentoSetup')}
- },[mode]);
- async function submit(e:React.FormEvent){e.preventDefault();setError('');setLoading(true);try{
-  const endpoint=mode==='setup'?'/api/auth/setup':mode==='register'?'/api/auth/register':'/api/auth/login';
-  const body=mode==='login'?{username,password}:{display_name:name,username,password,confirm_password:confirm};
-  const r=await fetch(endpoint,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});const d=await r.json();if(!r.ok)throw Error(d.error||'Não foi possível concluir a solicitação.');
-  if(mode==='register'){setMode('pending');setPassword('');setConfirm('');return}
-  onAuthenticated(d.user);
- }catch(err){setError(err instanceof Error?err.message:'Falha de comunicação com o servidor.')}finally{setLoading(false)}}
- if(mode==='loading')return <div className="auth-card" role="status"><div className="auth-state-icon"><RefreshCw size={24}/></div><h1>Verificando acesso</h1><p>Aguarde a conexão com o servidor.</p></div>;
- if(mode==='pending')return <div className="auth-card"><div className="auth-state-icon"><CheckCircle2 size={26}/></div><h1>Solicitação enviada</h1><p>Seu cadastro está aguardando aprovação de um administrador. Depois da aprovação, entre com seu login e senha.</p><button className="primary auth-button" onClick={()=>setMode('login')}>Voltar para o login</button></div>;
- const setup=mode==='setup',register=mode==='register',login=mode==='login';
- function changeMode(next:AuthMode){
-  setError('');setPassword('');setConfirm('');
-  if(next==='register'){setName('');setUsername('')}
-  setMode(next);
- }
- return <form className="auth-card" onSubmit={submit}>
-  <div className="auth-form-heading">
-   <h1>{setup?'Configuração inicial':register?'Solicitar acesso':'Acesse sua conta'}</h1>
-   <p>{setup?'Crie a conta do primeiro administrador neste computador servidor.':register?'Preencha seus dados para solicitar a aprovação de acesso.':'Planejamento de manutenção'}</p>
-  </div>
-  {setup&&<div className="auth-local-warning">Esta etapa só funciona no computador servidor, acessando <b>http://localhost:8766</b>.</div>}
-  <div className="auth-fields">
-   {(setup||register)&&<label>Nome completo<input required maxLength={100} value={name} onChange={e=>setName(e.target.value)} placeholder="Seu nome" autoComplete="name"/></label>}
-   <label>Login<span className="login-username"><UserRound size={18} aria-hidden="true"/><input required minLength={3} maxLength={32} autoComplete="username" value={username} onChange={e=>setUsername(e.target.value)} placeholder="Seu usuário"/></span></label>
-   <PasswordField icon={<LockKeyhole size={17} aria-hidden="true"/>} label="Senha" value={password} onChange={setPassword} autoComplete={login?'current-password':'new-password'} placeholder={login?'Sua senha':'Mínimo de 12 caracteres'}/>
-   {(setup||register)&&<PasswordField icon={<LockKeyhole size={17} aria-hidden="true"/>} label="Confirmar senha" value={confirm} onChange={setConfirm} autoComplete="new-password" placeholder="Repita a senha"/>}
-  </div>
-  {error&&<div className="auth-error" role="alert"><AlertCircle size={17} aria-hidden="true"/><span>{error}</span></div>}
-  <button className="primary auth-button" disabled={loading}>{loading?'Aguarde…':setup?'Criar primeiro administrador':register?'Enviar solicitação':'Entrar no sistema'}{login&&!loading&&<ArrowRight size={18} aria-hidden="true"/>}</button>
-  {!setup&&<div className="auth-links">{login?<><span>Primeiro acesso?</span><button type="button" disabled={loading} onClick={()=>changeMode('register')}>Solicitar cadastro</button></>:<button type="button" disabled={loading} onClick={()=>changeMode('login')}>Voltar para o login</button>}</div>}
-  {setup&&<small className="auth-note">Use uma senha exclusiva e guarde-a em local seguro.</small>}
- </form>;
-}
-
-function UserAdminPanel({onNotice,teams}:{onNotice:(s:string)=>void;teams:Team[]}){
- const [roleDrafts,setRoleDrafts]=useState<Record<number,string>>({});
- const [roleSaving,setRoleSaving]=useState<number|null>(null);
- const [roleMessage,setRoleMessage]=useState<{id:number;text:string;error:boolean}|null>(null);
- const [profileTarget,setProfileTarget]=useState<number|null>(null);
- const [assignedTeams,setAssignedTeams]=useState<string[]>([]);
- const [seeValues,setSeeValues]=useState(false);
- const [allowExport,setAllowExport]=useState(false);
- const [writeModules,setWriteModules]=useState<string[]>(Object.keys(writeModuleLabels));
- const [users,setUsers]=useState<any[]>([]),[loading,setLoading]=useState(false),[roles,setRoles]=useState<Record<number,string>>({});
- const [newName,setNewName]=useState(''),[newUsername,setNewUsername]=useState(''),[newPassword,setNewPassword]=useState(''),[newRole,setNewRole]=useState('user');
- const [createBusy,setCreateBusy]=useState(false),[createError,setCreateError]=useState(''),[createSuccess,setCreateSuccess]=useState('');
- const [resetTarget,setResetTarget]=useState<any|null>(null),[resetValue,setResetValue]=useState(''),[resetConfirm,setResetConfirm]=useState(''),[resetError,setResetError]=useState(''),[resetBusy,setResetBusy]=useState(false);
- async function load(){setLoading(true);try{const r=await fetch('/api/admin/users');const d=await r.json();if(!r.ok)throw Error(d.error||'Falha ao consultar usuários.');setUsers(d.users||[])}catch(e){onNotice(e instanceof Error?e.message:'Falha ao consultar usuários.')}finally{setLoading(false)}}
- useEffect(()=>{load()},[]);
- async function act(id:number,action:string,body:any={},message='Operação concluída.'){try{const r=await fetch(`/api/admin/users/${id}/${action}`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});const d=await r.json();if(!r.ok)throw Error(d.error||'Falha na operação.');onNotice(message);await load()}catch(e){onNotice(e instanceof Error?e.message:'Falha na operação.')}}
- async function approve(id:number){await act(id,'approve',{role:roles[id]||'user'},'Cadastro aprovado. O usuário já pode entrar no sistema.')}
- async function create(e:React.FormEvent){
-  e.preventDefault();setCreateError('');setCreateSuccess('');
-  const displayName=newName.trim(),username=newUsername.trim();
-  if(!displayName){setCreateError('Informe o nome completo.');return}
-  if(!/^[A-Za-z0-9_.-]{3,32}$/.test(username)){setCreateError('O login deve ter de 3 a 32 caracteres e usar apenas letras sem acento, números, ponto, hífen ou sublinhado.');return}
-  if(newPassword.length<12){setCreateError('A senha inicial precisa ter pelo menos 12 caracteres.');return}
-  setCreateBusy(true);
-  try{
-   const r=await fetch('/api/admin/users',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({display_name:displayName,username,password:newPassword,role:newRole})});
-   const d=await r.json().catch(()=>({error:`O servidor respondeu com HTTP ${r.status}, mas não retornou uma mensagem válida.`}));
-   if(!r.ok)throw Error(d.error||`Não foi possível criar a conta (HTTP ${r.status}).`);
-   setNewName('');setNewUsername('');setNewPassword('');setNewRole('user');
-   setCreateSuccess(`A conta de ${displayName} foi criada e já pode acessar o sistema.`);
-   onNotice('Conta criada e liberada para acesso.');await load();
-  }catch(err){const message=err instanceof Error?err.message:'Falha ao criar usuário.';setCreateError(message);onNotice(message)}
-  finally{setCreateBusy(false)}
- }
- async function changeRole(id:number,body:{role:string;team_codes?:string[];can_view_values?:boolean;can_export?:boolean;write_modules?:string[]}){
-  setRoleSaving(id);
-  setRoleMessage(null);
-  try {
-   const response=await fetch(`/api/admin/users/${id}/role`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
-   const result=await response.json();
-   if(!response.ok||!result.user)throw Error(result.error||'O servidor não confirmou o novo perfil. Atualize a página e tente novamente.');
-   setUsers(previous=>previous.map(user=>user.id===id?{...user,...result.user}:user));
-   setRoleDrafts(previous=>{const updated={...previous};delete updated[id];return updated});
-   setRoleMessage({id,text:'Perfil salvo.',error:false});
-   return true;
-  } catch(error) {
-   setRoleMessage({id,text:error instanceof Error?error.message:'Falha ao salvar o perfil.',error:true});
-   return false;
-  } finally {
-   setRoleSaving(null);
-  }
- }
- async function toggleActive(u:any){await act(u.id,'status',{active:u.status!=='active'},u.status==='active'?'Conta desativada e sessões encerradas.':'Conta reativada.')}
- async function deleteAccount(u:any){
-  if(!window.confirm(`Excluir DEFINITIVAMENTE a conta de ${u.display_name} (login: ${u.username})?\n\nO login ficará livre para ser cadastrado novamente. Esta ação não pode ser desfeita. Os históricos de operações já realizados serão preservados.`))return;
-  const typed=window.prompt(`Para confirmar a exclusão, digite exatamente o login: ${u.username}`);
-  if(typed!==u.username){onNotice('Exclusão cancelada: o login digitado não confere.');return}
-  try{const r=await fetch(`/api/admin/users/${u.id}`,{method:'DELETE',credentials:'same-origin'});const d=await r.json().catch(()=>({error:`O servidor respondeu com HTTP ${r.status}.`}));if(!r.ok)throw Error(d.error||'Falha ao excluir a conta.');onNotice(`Conta ${u.username} excluída. O login está liberado para reutilização.`);await load()}catch(e){onNotice(e instanceof Error?e.message:'Falha ao excluir a conta.')}
- }
- async function restartLessons(u:any){
-  if(!window.confirm(`Recomeçar as aulas de ${u.display_name}? Na próxima entrada, a pessoa volta para a Aula 1.`))return;
-  try{const r=await fetch('/api/admin/tutorial/reset',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({user_id:u.id})});const d=await r.json();if(!r.ok)throw Error(d.error||'Falha ao recomeçar as aulas.');onNotice(`Aulas de ${u.display_name} recomeçadas.`);await load()}
-  catch(e){onNotice(e instanceof Error?e.message:'Falha ao recomeçar as aulas.')}
- }
- function resetPassword(u:any){setResetTarget(u);setResetValue('');setResetConfirm('');setResetError('')}
- async function submitResetPassword(e:React.FormEvent){e.preventDefault();setResetError('');if(resetValue.length<12){setResetError('A nova senha precisa ter pelo menos 12 caracteres.');return}if(resetValue!==resetConfirm){setResetError('As senhas não conferem.');return}if(!resetTarget)return;setResetBusy(true);try{const r=await fetch(`/api/admin/users/${resetTarget.id}/reset-password`,{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({new_password:resetValue})});const d=await r.json().catch(()=>({error:`O servidor respondeu com HTTP ${r.status}.`}));if(!r.ok)throw Error(d.error||'Falha ao redefinir a senha.');onNotice('Senha redefinida e sessões anteriores encerradas.');setResetTarget(null);setResetValue('');setResetConfirm('')}catch(e){setResetError(e instanceof Error?e.message:'Falha ao redefinir a senha.')}finally{setResetBusy(false)}}
- const pending=users.filter(u=>u.status==='pending'),active=users.filter(u=>u.status==='active'),inactive=users.filter(u=>u.status==='inactive'||u.status==='rejected');
- return <section className="panel user-admin-panel">
-  <div className="panelhead"><div><p>Aprove solicitações, defina permissões e controle as contas individuais.</p></div><button onClick={load} disabled={loading}><RefreshCw size={15}/> Atualizar</button></div>
-  <div className="user-limits"><div><b>Administradores</b><strong>{active.filter(u=>u.role==='admin').length} / 2</strong></div><div><b>Usuários comuns</b><strong>{active.filter(u=>u.role!=='admin').length} / 5</strong></div><div><b>Solicitações pendentes</b><strong>{pending.length}</strong></div></div>
-  <h3>Solicitações aguardando aprovação</h3>
-  {pending.length===0?<p className="muted">Nenhuma solicitação pendente.</p>:<div className="tablewrap"><table><thead><tr><th>Nome</th><th>Login</th><th>Solicitado em</th><th>Perfil a conceder</th><th>Ações</th></tr></thead><tbody>{pending.map(u=><tr key={u.id}><td>{u.display_name}</td><td>{u.username}</td><td>{u.created_at?new Date(u.created_at).toLocaleString('pt-BR'):'—'}</td><td><select value={roles[u.id]||'user'} onChange={e=>setRoles(v=>({...v,[u.id]:e.target.value}))}><ProfileOptions/></select></td><td><div className="user-actions"><button className="primary" onClick={()=>approve(u.id)}>Aprovar</button><button className="danger" onClick={()=>{if(window.confirm(`Recusar cadastro de ${u.display_name}?`))act(u.id,'reject',{},'Solicitação recusada.')}}>Recusar</button></div></td></tr>)}</tbody></table></div>}
-  <h3>Contas ativas</h3>
-  <div className="tablewrap"><table><thead><tr><th>Nome</th><th>Login</th><th>Perfil</th><th>Situação</th><th>Aulas</th><th>Ações</th></tr></thead><tbody>{active.map(u=><tr key={u.id}><td>{u.display_name}{u.is_primary&&<span className="primary-account-tag">Conta principal</span>}</td><td>{u.username}</td><td>{u.is_primary?<b className="primary-role-label">Administrador principal</b>:<div>
-   <div className="user-actions">
-    <select aria-label={`Perfil de ${u.display_name}`} disabled={roleSaving!==null||loading}
-     value={roleDrafts[u.id]??(u.profile||u.role)} onChange={event=>{setRoleMessage(null);setRoleDrafts(previous=>({...previous,[u.id]:event.target.value}))}}><ProfileOptions/></select>
-    {roleDrafts[u.id]&&roleDrafts[u.id]!== (u.profile||u.role)&&<button type="button" className="primary" disabled={roleSaving!==null||loading}
-      onClick={()=>void changeRole(u.id,{role:roleDrafts[u.id]})}>{roleSaving===u.id?'Salvando…':'Salvar perfil'}</button>}
-   </div>
-   {roleMessage&&roleMessage.id===u.id&&<small className={roleMessage.error?'create-feedback error':'create-feedback success'} role={roleMessage.error?'alert':'status'}>{roleMessage.text}</small>}
-  </div>}</td><td><span className="account-state active">Ativa</span></td><td style={{whiteSpace:'nowrap'}}>{u.tutorial_done||0} de 5 <button type="button" className="day-link" title={`Recomeçar as aulas de ${u.display_name}`} onClick={()=>void restartLessons(u)}>Recomeçar</button></td><td><div className="user-actions">{u.profile&&<button type="button" onClick={()=>{setProfileTarget(u.id);setAssignedTeams(JSON.parse(u.profile_teams||'[]'));setSeeValues(!!u.can_view_values);setAllowExport(!!u.can_export);setWriteModules(JSON.parse(u.write_modules||JSON.stringify(Object.keys(writeModuleLabels))))}}>Permissões</button>}<button onClick={()=>resetPassword(u)}>Redefinir senha</button>{u.is_primary?<span className="protected-account">Protegida</span>:<button className="danger" onClick={()=>{if(window.confirm(`Desativar a conta de ${u.display_name}? As sessões abertas serão encerradas.`))toggleActive(u)}}>Desativar</button>}</div></td></tr>)}</tbody></table></div>
-  {inactive.length>0&&<><h3>Contas desativadas ou recusadas</h3><p className="muted">As vagas contam apenas contas ativas. Exclua definitivamente contas antigas para liberar o login para reutilização; os históricos operacionais já registrados são preservados.</p><div className="tablewrap"><table><thead><tr><th>Nome</th><th>Login</th><th>Perfil</th><th>Situação</th><th>Ações</th></tr></thead><tbody>{inactive.map(u=><tr key={u.id}><td>{u.display_name}</td><td>{u.username}</td><td>{profileNames[(u.profile||u.role) as keyof typeof profileNames]||'—'}</td><td><span className="account-state">{u.status==='inactive'?'Desativada':'Recusada'}</span></td><td><div className="user-actions">{u.status==='inactive'&&<button onClick={()=>toggleActive(u)}>Reativar</button>}<button className="danger" onClick={()=>deleteAccount(u)}>Excluir definitivamente</button></div></td></tr>)}</tbody></table></div></>}
-  <h3>Criar conta diretamente</h3>
-  <form className="user-create-form" onSubmit={create} noValidate><label>Nome completo<input maxLength={100} autoComplete="off" value={newName} onChange={e=>{setNewName(e.target.value);setCreateError('');setCreateSuccess('')}} placeholder="Nome e sobrenome"/></label><label>Login<input minLength={3} maxLength={32} autoComplete="off" value={newUsername} onChange={e=>{setNewUsername(e.target.value);setCreateError('');setCreateSuccess('')}} placeholder="Ex.: maria.silva"/></label><PasswordField label="Senha inicial" value={newPassword} onChange={v=>{setNewPassword(v);setCreateError('');setCreateSuccess('')}} placeholder="Mínimo de 12 caracteres"/><label>Perfil<select value={newRole} onChange={e=>setNewRole(e.target.value)}><ProfileOptions/></select></label>{createError&&<div className="create-feedback error" role="alert">{createError}</div>}{createSuccess&&<div className="create-feedback success" role="status">{createSuccess}</div>}<button className="primary" type="submit" disabled={createBusy||loading}>{createBusy?'Criando conta...':'Criar e liberar acesso'}</button><small className="create-help">Login: 3 a 32 caracteres, sem espaços ou acentos. Senha: mínimo de 12 caracteres.</small></form>
-  <small className="auth-note">Limites controlados no servidor: até 2 administradores ativos e 5 usuários comuns ativos. A aprovação e a desativação também revogam o acesso conforme as permissões.</small>
-  {profileTarget!==null&&(()=>{const user=active.find(item=>item.id===profileTarget);return user?.profile&&<div className="overlay"><form className="modal reset-password-modal" onSubmit={async event=>{
-   event.preventDefault();
-   if(await changeRole(user.id,{role:user.profile,team_codes:assignedTeams,can_view_values:seeValues,can_export:allowExport,write_modules:writeModules}))setProfileTarget(null);
-  }}>
-   <div className="modalhead"><h2>Permissões de {user.display_name}</h2></div>
-   {['planner','supervisor'].includes(user.profile)&&<fieldset><legend>Equipes autorizadas a editar</legend><div className="user-actions"><button type="button" onClick={()=>setAssignedTeams(teams.map(team=>team.code))}>Selecionar todas</button><button type="button" onClick={()=>setAssignedTeams([])}>Limpar seleção</button></div>{!assignedTeams.length&&<p className="muted">Nenhuma equipe vinculada. A conta não poderá editar programações.</p>}<div className="bulk-support-options">
-   {teams.map(team=><label key={team.code}><input type="checkbox" checked={assignedTeams.includes(team.code)} onChange={event=>setAssignedTeams(previous=>event.target.checked?[...previous,team.code]:previous.filter(code=>code!==team.code))}/>{team.code}</label>)}
-   </div></fieldset>}
-   {['planner','supervisor'].includes(user.profile)&&<fieldset><legend>Módulos com edição permitida</legend><div className="bulk-support-options">
-    {Object.entries(writeModuleLabels).filter(([key])=>user.profile==='supervisor'||key!=='returns').map(([key,label])=><label key={key}><input type="checkbox" checked={writeModules.includes(key)}
-      onChange={event=>setWriteModules(previous=>event.target.checked?[...previous,key]:previous.filter(item=>item!==key))}/>{label}</label>)}
-   </div></fieldset>}
-   <div className="bulk-support-options"><label><input type="checkbox" checked={seeValues} onChange={event=>setSeeValues(event.target.checked)}/> Ver valores</label>
-   <label><input type="checkbox" checked={allowExport} onChange={event=>setAllowExport(event.target.checked)}/> Exportar relatórios</label></div>
-   <div className="confirmrow"><button type="button" disabled={roleSaving!==null} onClick={()=>setProfileTarget(null)}>Cancelar</button><button className="primary" type="submit" disabled={roleSaving!==null}>Salvar permissões</button></div>{roleMessage&&roleMessage.id===user.id&&roleMessage.error&&<small className="create-feedback error" role="alert">{roleMessage.text}</small>}
-  </form></div>})()}
-  {resetTarget&&<div className="overlay" onClick={()=>{if(!resetBusy)setResetTarget(null)}}><form className="modal reset-password-modal" onSubmit={submitResetPassword} onClick={e=>e.stopPropagation()}><div className="modalhead"><div><h2>Redefinir senha</h2><small>Conta: {resetTarget.display_name} · Login: {resetTarget.username}</small></div><button type="button" onClick={()=>setResetTarget(null)} disabled={resetBusy}><X/></button></div><PasswordField label="Nova senha" value={resetValue} onChange={setResetValue} placeholder="Mínimo de 12 caracteres"/><PasswordField label="Confirmar nova senha" value={resetConfirm} onChange={setResetConfirm} placeholder="Repita a nova senha"/><small className="create-help">A senha deve conter pelo menos 12 caracteres. As sessões anteriores serão encerradas após a redefinição.</small>{resetError&&<div className="create-feedback error" role="alert">{resetError}</div>}<div className="confirmrow"><button type="button" onClick={()=>setResetTarget(null)} disabled={resetBusy}>Cancelar</button><button className="primary" type="submit" disabled={resetBusy}>{resetBusy?'Salvando...':'Redefinir senha'}</button></div></form></div>}
- </section>;
-}
-
-function AccountSettings({user,onLogout,onNotice}:{user:AuthUser;onLogout:()=>void;onNotice:(s:string)=>void}){
- const [current,setCurrent]=useState(''),[next,setNext]=useState(''),[confirm,setConfirm]=useState(''),[busy,setBusy]=useState(false);
- async function changePassword(e:React.FormEvent){e.preventDefault();setBusy(true);try{const r=await fetch('/api/auth/change-password',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({current_password:current,new_password:next,confirm_password:confirm})});const d=await r.json();if(!r.ok)throw Error(d.error||'Falha ao alterar senha.');setCurrent('');setNext('');setConfirm('');onNotice('Senha alterada com sucesso. As outras sessões foram encerradas.')}catch(e){onNotice(e instanceof Error?e.message:'Falha ao alterar senha.')}finally{setBusy(false)}}
- return <section className="panel account-settings"><div className="panelhead"><div><p>Identidade usada automaticamente nos registros e históricos do sistema.</p></div></div><div className="account-card"><b>{user.display_name}</b><span>Login: {user.username}</span><span>Perfil: {user.is_primary?'Administrador principal':user.role==='admin'?'Administrador':'Usuário comum'}</span></div><form className="password-form" onSubmit={changePassword}><h3>Alterar minha senha</h3><PasswordField label="Senha atual" value={current} onChange={setCurrent} autoComplete="current-password" minLength={0}/><PasswordField label="Nova senha" value={next} onChange={setNext} placeholder="Mínimo de 12 caracteres"/><PasswordField label="Confirmar nova senha" value={confirm} onChange={setConfirm}/><button className="primary" disabled={busy}>{busy?'Salvando...':'Alterar senha'}</button></form><div className="logout-row"><span>Encerre sua sessão ao terminar de usar um computador compartilhado.</span><button className="danger" onClick={onLogout}>Sair do sistema</button></div></section>;
-}
-
-function useTableWindow<T>(rows:T[],resetKey:string){
- const [page,setPage]=useState(0),[pageSize,setPageSize]=useState(25);
- useEffect(()=>setPage(0),[resetKey]);
- const current=Math.min(page,Math.max(0,Math.ceil(rows.length/pageSize)-1));
- const visible=rows.slice(current*pageSize,(current+1)*pageSize);
- return {
-  visible,
-  pagination:{page:current,pageSize,total:rows.length,visibleCount:visible.length,onPage:setPage,
-   onPageSize:(size:number)=>{setPageSize(size);setPage(0);}},
- };
-}
-
-type BulkAuditResponse={
- page:number;total:number;page_size:number;
- batches:{batch_id:string;operation:string;actor:string;changed_at:string;count:number;
-  changes:{id:number;order:string;occurrence:string;team:string;before:Record<string,string>;after:Record<string,string>}[]}[];
-};
-const bulkFieldNames:Record<string,string>={
- scheduled_date:'Data de programação',completion_date:'Data de conclusão',team_code:'Equipe',si:'SI',authorization:'SI',shutdown_mode:'Desligamento',support_teams:'Equipes do desligamento',status:'Status',month:'Mês',
-};
-
-function BulkAuditDialog({onClose}:{onClose:()=>void}){
- const [filters,setFilters]=useState({order:'',team:'',start:'',end:''});
- const [query,setQuery]=useState({...filters,page:0});
- const [result,setResult]=useState<BulkAuditResponse|null>(null);
- const [loading,setLoading]=useState(true),[error,setError]=useState('');
- useEffect(()=>{
-  const request=new AbortController();
-  async function load(){
-   setLoading(true);setError('');
-   try{
-    const response=await fetch(`/api/bulk-change-audit?${new URLSearchParams({...query,page:String(query.page)})}`,{signal:request.signal});
-    const data=await response.json();
-    if(!response.ok)throw Error(data.error||'Falha ao consultar o histórico.');
-    if(!request.signal.aborted)setResult(data);
-   }catch(e){if(!request.signal.aborted){setResult(null);setError(e instanceof Error?e.message:'Falha ao consultar o histórico.');}}
-   finally{if(!request.signal.aborted)setLoading(false);}
-  }
-  void load();
-  return ()=>request.abort();
- },[query]);
-
- function display(field:string,value:string){
-  return value?(field.endsWith('_date')?br(value):field==='shutdown_mode'?shutdownLabels[value as ShutdownMode]||value:value):'—';
- }
- return <div className="overlay" onClick={onClose}>
-  <section className="modal bulk-audit-modal" aria-labelledby="bulk-audit-title" role="dialog" aria-modal="true"
-   onClick={event=>event.stopPropagation()} onKeyDown={event=>{if(event.key==='Escape')onClose();}}>
-   <div className="modalhead"><h2 id="bulk-audit-title">Histórico de alterações em massa</h2>
-    <button type="button" aria-label="Fechar histórico" onClick={onClose}><X/></button></div>
-   <form className="bulk-audit-filters" onSubmit={event=>{event.preventDefault();setQuery({...filters,page:0});}}>
-    <label>Ordem ou ocorrência<input autoFocus value={filters.order} onChange={event=>setFilters({...filters,order:event.target.value})}/></label>
-    <label>Equipe<input value={filters.team} onChange={event=>setFilters({...filters,team:event.target.value})}/></label>
-    <label>De<input type="date" value={filters.start} onChange={event=>setFilters({...filters,start:event.target.value})}/></label>
-    <label>Até<input type="date" value={filters.end} onChange={event=>setFilters({...filters,end:event.target.value})}/></label>
-    <button className="primary" type="submit">Filtrar</button>
-   </form>
-   {loading?<p role="status">Consultando histórico…</p>:error?<p className="warning" role="alert">{error}</p>:
-    result&&<><div className="bulk-audit-results">
-     {result.batches.length===0&&<p>Nenhum lote encontrado para os filtros informados.</p>}
-     {result.batches.map(batch=><details key={batch.batch_id}>
-      <summary><b>{batch.operation}</b> · {new Date(batch.changed_at).toLocaleString('pt-BR')} · {batch.actor} · {batch.changes.length} de {batch.count} registros</summary>
-      <div className="tablewrap"><table><thead><tr><th>Ordem / ocorrência</th><th>Equipe</th><th>Campo</th><th>Antes</th><th>Depois</th></tr></thead>
-       <tbody>{batch.changes.flatMap(change=>Object.entries(change.after).map(([field,value])=><tr key={`${change.id}-${field}`}>
-        <td>{change.order||change.occurrence||'—'}</td><td>{change.team||'—'}</td><td>{bulkFieldNames[field]||field}</td>
-        <td>{display(field,change.before[field])}</td><td>{display(field,value)}</td>
-       </tr>))}</tbody>
-      </table></div>
-     </details>)}
-    </div><div className="confirmrow">
-     <button type="button" disabled={result.page===0} onClick={()=>setQuery({...query,page:result.page-1})}>Anterior</button>
-     <span>{result.total} lote(s) encontrado(s)</span>
-     <button type="button" disabled={(result.page+1)*result.page_size>=result.total} onClick={()=>setQuery({...query,page:result.page+1})}>Próxima</button>
-    </div></>}
-  </section>
- </div>;
-}
-
-type ProgramSyncRow={line:number;order:string;date:string;team:string;message:string;kind?:'insert'|'update';
- before?:Record<string,string>;after?:Record<string,string>;
- conflict?:Record<string,{previous?:string;system:string;sheet:string}>};
-type ProgramSyncPreview={token:string;items:ProgramSyncRow[];review:ProgramSyncRow[];identical:number;duplicates:number;baseline:number};
-const programSyncFields:Record<string,string>={origin:'Origem',authorization:'SI',status:'Status',reason:'Motivo',observation:'Observação'};
-
-function ProgramSheetSync({onClose,onSynced}:{onClose:()=>void;onSynced:(message:string)=>Promise<void>}){
- const [preview,setPreview]=useState<ProgramSyncPreview|null>(null);
- const [busy,setBusy]=useState<'preview'|'commit'|null>(null);
- const [show,setShow]=useState<'changes'|'conflicts'|'review'>('changes');
- const [error,setError]=useState('');
- const conflicts=preview?.review.filter(row=>row.conflict)??[];
- const rows=preview?(show==='changes'?preview.items:show==='conflicts'?conflicts:preview.review):[];
- const window=useTableWindow(rows,show+String(preview?.token||''));
-
- async function request(action:'preview'|'commit'){
-  if(busy)return;
-  setError('');
-  setBusy(action);
-  if(action==='preview')setPreview(null);
-  try{
-   const response=await fetch(`/api/google-sheets/program-sync/${action}`,{
-    method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(action==='commit'?{token:preview?.token}:{}),
-   });
-   const data=await response.json();
-   if(!response.ok)throw Error(data.error||'Falha ao sincronizar o Cadastro de Serviços.');
-   if(action==='preview'){
-    setPreview(data);
-    setShow(data.items.length?'changes':data.review.some((row:ProgramSyncRow)=>row.conflict)?'conflicts':'review');
-   }else{
-    await onSynced(`Planilha sincronizada. ${data.inserted} cadastro(s) incluído(s), ${data.updated} atualizado(s) e ${data.review} pendência(s) para revisão.`);
-   }
-  }catch(error){setError(error instanceof Error?error.message:'Falha na sincronização.')}
-  finally{setBusy(null);}
- }
-
- return <div className="overlay" onClick={()=>{if(!busy)onClose();}}>
-  <section className="modal program-sync-modal" role="dialog" aria-modal="true" aria-labelledby="program-sync-title" onClick={event=>event.stopPropagation()}
-   onKeyDown={event=>{if(event.key==='Escape'&&!busy)onClose();}}>
-   <div className="modalhead"><div><h2 id="program-sync-title">Sincronizar Cadastro de Serviços</h2><small>Origem: aba Cadastro de serviço da planilha oficial. Disponível até 03/01/2027; depois, a programação é feita só no sistema.</small></div>
-    <button type="button" disabled={Boolean(busy)} aria-label="Fechar sincronização" onClick={onClose}><X/></button>
-   </div>
-   <div><button className="primary" type="button" disabled={Boolean(busy)} onClick={()=>request('preview')}>
-    <RefreshCw size={15}/> {busy==='preview'?'Consultando planilha…':'Buscar e comparar'}
-   </button></div>
-   {error&&<div className="warning" role="alert">{error}</div>}
-   {preview&&<>
-    <p>{preview.items.filter(item=>item.kind==='insert').length} novos · {preview.items.filter(item=>item.kind==='update').length} atualizações · {preview.identical} já conferidos · {preview.review.length} pendências · {preview.duplicates} repetições idênticas</p>
-    <div className="cadastro-views" aria-label="Resultados da comparação">
-     <button type="button" aria-pressed={show==='changes'} disabled={Boolean(busy)} onClick={()=>setShow('changes')}>Alterações a aplicar</button>
-     <button type="button" aria-pressed={show==='conflicts'} disabled={Boolean(busy)} onClick={()=>setShow('conflicts')}>Conflitos ({conflicts.length})</button>
-     <button type="button" aria-pressed={show==='review'} disabled={Boolean(busy)} onClick={()=>setShow('review')}>Pendências para revisão</button>
-    </div>
-    <div className="program-sync-results">
-     <div className="tablewrap"><table>
-      <thead><tr><th scope="col">Linha</th><th scope="col">Ordem</th><th scope="col">Data</th><th scope="col">Equipe</th><th scope="col">Resultado</th></tr></thead>
-      <tbody>{window.visible.map(row=><tr key={row.line}><td>{row.line}</td><td>{row.order}</td><td>{row.date?br(row.date):'Sem data'}</td><td>{row.team||'Sem equipe'}</td>
-       <td><b>{row.message}</b>{row.after&&<ul>{Object.entries(row.after).filter(([field,value])=>row.before?.[field]!==undefined||value).map(([field,value])=>
-        <li key={field}>{programSyncFields[field]||field} {row.before?.[field]!==undefined&&<><span>{row.before[field]||'—'}</span> → </>}{value||'—'}</li>
-       )}</ul>}{row.conflict&&<ul>{Object.entries(row.conflict).map(([field,values])=><li key={field}>
-        <strong>{programSyncFields[field]||field}</strong>{values.previous!==undefined&&<> · Última versão sincronizada <span>{values.previous||'—'}</span></>}
-        {' · Sistema '}<span>{values.system||'—'}</span>{' · Planilha '}<span>{values.sheet||'—'}</span>
-       </li>)}</ul>}</td>
-      </tr>)}</tbody>
-     </table></div>
-     {!rows.length&&<p>{show==='changes'?'Nenhuma alteração pronta para aplicar.':show==='conflicts'?'Nenhum conflito de campos encontrado.':'Nenhuma pendência encontrada.'}</p>}
-     <RecordsPagination label="Paginação da prévia da sincronização" {...window.pagination} loading={Boolean(busy)}/>
-    </div>
-   </>}
-   <div className="confirmrow">
-    <button type="button" disabled={Boolean(busy)} onClick={onClose}>Fechar</button>
-    {preview&&<button type="button" className="primary" disabled={Boolean(busy)||(!preview.items.length&&!preview.baseline)} onClick={()=>request('commit')}>
-     <Save size={15}/> {busy==='commit'?'Sincronizando…':'Confirmar sincronização'}
-    </button>}
-   </div>
-  </section>
- </div>;
-}
-
-type SiprogSchedule = {order:string;date:string;team:string};
-type SiprogChanges = {
- last_export:{at:string;by:string;exported_count:number;week_count:number}|null;
- changes:{id:number;kind:string;before:SiprogSchedule|null;after:SiprogSchedule|null}[];
-};
-
-function SiprogExportChanges({start,end,refreshVersion}: {start:string;end:string;refreshVersion:number}){
- const [result,setResult]=useState<{start:string;data:SiprogChanges}|null>(null);
- const [error,setError]=useState('');
- const [retry,setRetry]=useState(0);
- const data=result?.start===start?result.data:null;
-
- useEffect(()=>{
-  const request=new AbortController();
-  let timer:number|undefined;
-  async function load(){
-   try{
-    const query=new URLSearchParams({start,end});
-    const response=await fetch(`${API}/api/elisandro/changes?${query}`,{signal:request.signal});
-    const data=await response.json();
-    if(!response.ok)throw Error(data.error||'Falha ao consultar a última exportação.');
-    if(!request.signal.aborted){setResult({start,data});setError('');}
-   }catch(error){
-    if(!request.signal.aborted)setError(error instanceof Error?error.message:'Falha ao consultar a última exportação.');
-   }finally{
-    if(!request.signal.aborted)timer=window.setTimeout(load,30000);
-   }
-  }
-  setError('');
-  void load();
-  return ()=>{request.abort();window.clearTimeout(timer);};
- },[start,end,refreshVersion,retry]);
-
- function scheduleText(value:SiprogSchedule|null){
-  if(!value)return '—';
-  return `${value.date?br(value.date):'Sem data'} · ${value.team||'Sem equipe'}`;
- }
- const last=data?.last_export;
- return <section className="siprog-changes" aria-label="Alterações desde a exportação">
-  <div className="siprog-changes-head">
-   <div>
-    <h3>Última exportação da semana</h3>
-    {last?<small>{new Date(last.at).toLocaleString('pt-BR')} · {last.by} · {last.exported_count} de {last.week_count} serviços exportados</small>:
-     <small>{data?'Nenhuma exportação registrada para esta semana.':'Consultando exportação…'}</small>}
-   </div>
-   <button type="button" onClick={()=>setRetry(value=>value+1)}><RefreshCw size={14}/> Atualizar alterações</button>
-  </div>
-  {error&&<p role="status">{error}</p>}
-  {last&&(data.changes.length?<details>
-   <summary>{data.changes.length} {data.changes.length===1?'mudança detectada':'mudanças detectadas'} desde a última exportação</summary>
-   <div className="tablewrap"><table><thead><tr><th scope="col">Ordem</th><th scope="col">Mudança</th><th scope="col">Antes</th><th scope="col">Agora</th></tr></thead>
-    <tbody>{data.changes.map(change=><tr key={change.id}><td>{(change.after||change.before)?.order}</td><td>{change.kind}</td><td>{scheduleText(change.before)}</td><td>{scheduleText(change.after)}</td></tr>)}</tbody>
-   </table></div>
-  </details>:<p role="status">Nenhuma mudança de data ou equipe desde a última exportação.</p>)}
- </section>;
-}
-
-function PendingSchedule({rows,teams,canSchedule,onOpen,onScheduled,onRefresh}:{
- rows:Program[];teams:Team[];canSchedule:boolean;onOpen:(row:Program)=>void;
- onScheduled:(count:number)=>Promise<void>;onRefresh:()=>Promise<void>;
-}){
- const [query,setQuery]=useState(''),[filterTeam,setFilterTeam]=useState('');
- const [targetTeam,setTargetTeam]=useState(''),[date,setDate]=useState('');
- const [page,setPage]=useState(0),[pageSize,setPageSize]=useState(25);
- const [selected,setSelected]=useState(new Map<number,number>());
- const [busy,setBusy]=useState(false),[error,setError]=useState('');
- const filterTeams=Array.from(new Set(rows.map(row=>row.team_code.trim()).filter(Boolean))).sort();
- const availableTeams=teams.filter(team=>PRIMARY.includes(team.code));
- const term=query.trim().toLocaleLowerCase('pt-BR');
- const filtered=rows.filter(row=>(!filterTeam||(filterTeam==='__no_team__'?!row.team_code.trim():row.team_code.trim()===filterTeam))&&
-  [row.execution_order,row.lookup?.descricao,row.authorization].some(value=>String(value||'').toLocaleLowerCase('pt-BR').includes(term)))
-  .sort((a,b)=>Number(Boolean(a.team_code.trim()))-Number(Boolean(b.team_code.trim())));
- const currentPage=Math.min(page,Math.max(0,Math.ceil(filtered.length/pageSize)-1));
- const visibleRows=filtered.slice(currentPage*pageSize,(currentPage+1)*pageSize);
- const selectedRows=filtered.filter(row=>selected.has(row.id));
- const selectedAll=visibleRows.length>0&&visibleRows.every(row=>selected.has(row.id));
-
- function changeSelection(items:Program[],checked:boolean){
-  setSelected(previous=>{
-   const next=new Map(previous);
-   for(const row of items){
-    if(checked){ if(!next.has(row.id))next.set(row.id,row.revision); }
-    else next.delete(row.id);
-   }
-   return next;
-  });
- }
-
- async function schedule(){
-  if(busy||!selectedRows.length||!targetTeam||!date)return;
-  setBusy(true);
-  setError('');
-  try{
-   const data=await submitProgramming(`${API}/api/program-services/schedule-pending`,'POST',{
-    team_code:targetTeam,scheduled_date:date,items:selectedRows.map(row=>({id:row.id,revision:selected.get(row.id)})),
-   });
-   if(!data)return;
-   if(data.code==='program_version_conflict'){
-    setSelected(new Map());
-    await onRefresh();
-    setError(data.error);
-    return;
-   }
-   setSelected(new Map());
-   await onScheduled(data.scheduled);
-  }catch(error){setError(error instanceof Error?error.message:'Falha ao programar o lote.')}
-  finally{setBusy(false);}
- }
-
- return <section className="panel cadastro-panel pending-schedule">
-  <div className="pending-filters">
-   <label>Buscar ordem, descrição ou SI<input value={query} disabled={busy} onChange={event=>{setQuery(event.target.value);setPage(0);setSelected(new Map());}}/></label>
-   <label>Equipe atual<select value={filterTeam} disabled={busy} onChange={event=>{setFilterTeam(event.target.value);setPage(0);setSelected(new Map());}}>
-    <option value="">Todas</option><option value="__no_team__">Sem equipe</option>{filterTeams.map(team=><option key={team}>{team}</option>)}
-   </select></label>
-  </div>
-  <div className="pending-batch">
-   <label>Programar para a equipe<select value={targetTeam} disabled={busy} onChange={event=>setTargetTeam(event.target.value)}>
-    <option value="">Selecione</option>{availableTeams.map(team=><option key={team.code} value={team.code}>{team.code}</option>)}
-   </select></label>
-   <label>Data de programação<input type="date" value={date} disabled={busy} onChange={event=>setDate(event.target.value)}/></label>
-   <button type="button" className="primary" disabled={!canSchedule||busy||!selectedRows.length||!targetTeam||!date} onClick={schedule}>
-    {busy?'Programando…':`Programar selecionadas (${selectedRows.length})`}
-   </button>
-  </div>
-  {error&&<div className="notice" role="alert">{error}</div>}
-  <div className="tablewrap cadastro-table"><table>
-   <thead><tr><th scope="col" className="select-col"><input type="checkbox" aria-label="Selecionar todas as ordens desta página" checked={selectedAll} disabled={busy||!visibleRows.length} onChange={event=>changeSelection(visibleRows,event.target.checked)}/></th>
-   <th scope="col">Ordem</th><th scope="col">Equipe atual</th><th scope="col">Data atual</th><th scope="col">Descrição</th><th scope="col">Valor de referência</th><th scope="col">SI</th></tr></thead>
-   <tbody>{visibleRows.map(row=><tr key={row.id} data-selected={selected.has(row.id)||undefined}>
-    <td><input type="checkbox" aria-label={`Selecionar ordem ${row.execution_order}`} checked={selected.has(row.id)} disabled={busy} onChange={event=>changeSelection([row],event.target.checked)}/></td>
-    <td><button type="button" className="order-detail-link" onClick={()=>onOpen(row)} disabled={busy}>{row.execution_order}</button></td>
-    <td>{row.team_code.trim()||'Sem equipe'}</td><td>{row.scheduled_date.trim()?br(row.scheduled_date):'Sem data'}</td><td>{row.lookup?.descricao||'—'}</td><td><ServicePriceCell price={row.service_price}/></td><td>{row.authorization||'—'}</td>
-   </tr>)}</tbody>
-  </table></div>
-  <RecordsPagination label="Paginação da fila A programar" page={currentPage} pageSize={pageSize} total={filtered.length}
-   visibleCount={visibleRows.length} loading={busy} onPage={setPage} onPageSize={size=>{setPageSize(size);setPage(0);}}/>
-  {!filtered.length&&<p>Nenhuma ordem a programar com esses filtros.</p>}
- </section>;
-}
-
-type CadastroPageData={planners?:{VP:string;OT:string};
- services:Program[];matched_ids:number[];total:number;offset:number;
- options:{team_code:string[];scheduled_date:string[];origin:string[]};
-};
-type BulkProgramTarget=Pick<Program,'id'|'revision'|'scheduled_date'|'execution_order'|'team_code'|'authorization'|'shutdown_mode'|'support_teams'>;
 
 export default function App(){
  const [authMode,setAuthMode]=useState<AuthMode>('loading'),[currentUser,setCurrentUser]=useState<AuthUser|null>(null);
