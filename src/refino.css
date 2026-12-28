@@ -106,3 +106,4 @@ main .panel > div > button.primary, .page-header button.primary { min-height:36p
 .shell .daily-report .tablewrap thead th { font-size:12px; white-space:normal; vertical-align:bottom; }
 @media (max-width:1360px) { .shell .svc-panel .svc-table { overflow:auto; } }
 .dbstatus-copy .dbstatus-filtered { display:block; color:var(--accent-text); font-weight:600; }
+.team-code { white-space:nowrap; }

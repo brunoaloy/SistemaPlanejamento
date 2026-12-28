@@ -116,3 +116,10 @@
  .plan-page .plan-form .intelligence-controls :is(input,select), .shell .plan-defect>button { min-width:0; width:158px; }
 }
 .map-siga-link { display:inline-flex; align-items:center; gap:4px; color:var(--accent-text); font-weight:600; }
+/* No tema escuro só as ruas escurecem; pontos, rede e etiquetas mantêm as próprias cores. */
+:root[data-theme="dark"] .leaflet-tile-pane { filter:invert(1) hue-rotate(180deg) brightness(.95) contrast(.82) saturate(.55); }
+:root[data-theme="dark"] .leaflet-network-pane { filter:brightness(1.55) saturate(.9); }
+:root[data-theme="dark"] :is(.network-toggle,.no-gps) { background:var(--surface); color:var(--text); }
+:root[data-theme="dark"] .network-panel { background:var(--surface); } :root[data-theme="dark"] .network-panel :is(p,legend,label) { color:var(--text); }
+:root[data-theme="dark"] .network-panel :is(select,input[type=search]) { border-color:var(--border); background:var(--surface-muted); color:var(--text); }
+:root[data-theme="dark"] .network-panel button { border-color:var(--border); background:var(--surface-muted); color:var(--text); }

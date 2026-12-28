@@ -13,7 +13,16 @@
   .shutdown-notice[data-compact] h2 { font-size:15px; } .shutdown-notice[data-compact] p { margin:0; font-size:14px; }
   .shell .shutdown-notice[data-compact] button { min-height:30px; padding:0 12px; font-size:13px; }
 
-  .shell .svc-panel { margin-top:0; }
+  .shell.shell .page-header + *, .shell.shell .page-header + .shutdown-notice + * { margin-top:0; }
+
+  /* Letras das telas de resultado: nada abaixo de 13 px nas tabelas e gráficos */
+  .shell.shell :is(.overview,.weekly-report,.intelligence-page,.finance) table :is(td,th,b,small,button,a,span) { font-size:13px; }
+  .shell.shell :is(.overview,.finance,.intelligence-page) :is(small,.overview-status,.finance-bars b,.finance-bars b span,.intelligence-day b) { font-size:13px; }
+  .shell.shell .overview tbody :is(td,th) { vertical-align:middle; } .shell.shell .overview tbody th button { margin:0; }
+  .shell.shell .focus-row :is(small,.svc-status) { font-size:13px; }
+  .shell.shell .unavailability-panel .unavail-actions button { font-size:13px; padding-inline:8px; }
+  .shell.shell .unavailability-panel :is(td,th) { padding-inline:7px; } .shell.shell .unavailability-panel td:is(:nth-child(3),:nth-child(6),:nth-child(7)) { white-space:normal; overflow-wrap:break-word; } .shell.shell .unavailability-panel td:nth-child(3) { min-width:118px; } .shell.shell .unavailability-panel td:is(:nth-child(6),:nth-child(7)) { min-width:140px; }
+  .shell.shell .weekly-report table :is(td,th) { padding-inline:4px; }
   .shell .map-filters { align-items:center; gap:8px 14px; margin-bottom:8px; }
   .map-filters label:not(.map-check) { display:flex; align-items:center; gap:7px; }
   .map-filters label:has(input[type=search]) { gap:0; font-size:0; } .shell .map-filters input[type=search] { width:175px; font-size:14px; }
