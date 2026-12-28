@@ -22,7 +22,7 @@ export default function NetworkLogin({children, themeControl}: {children: ReactN
     <NetworkScene/>
     <div className="network-top">
       <div className="network-identity">
-        <img src="/planejamento.ico" alt="" width={38} height={38}/>
+        <img src="/planejamento.ico?v=2" alt="" width={38} height={38}/>
         <span>Sistema de Planejamento</span>
       </div>
       <div className="network-tools">

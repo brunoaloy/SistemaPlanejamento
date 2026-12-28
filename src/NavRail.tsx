@@ -40,7 +40,7 @@ export default function NavRail({daily,favorites,groups,section,active,badges,on
  const badge=(name:string)=>{const item=badges[name];return item&&item.count>0?<span className="rail-badge" aria-label={`${item.count} ${item.label}`}>{item.count>99?'99+':item.count}</span>:null};
  const link=([name,Icon]:Item)=><button key={name} type="button" className="rail-button" title={sectionLabel(name)} aria-label={sectionLabel(name)+(badges[name]?.count?`, ${badges[name]!.count} ${badges[name]!.label}`:'')} aria-current={active===name?'page':undefined} onClick={()=>go(name)}><Icon size={19} aria-hidden="true"/><span className="rail-label">{SHORT[name]||sectionLabel(name)}</span>{badge(name)}</button>;
  return <aside className="rail" ref={rail} data-open={!!open||undefined} aria-label="Sistema de Planejamento">
-  <img className="rail-logo" src="/planejamento.ico" alt="" width={34} height={34}/>
+  <img className="rail-logo" src="/planejamento.ico?v=2" alt="" width={34} height={34}/>
   <nav id="planning-nav" aria-label="Navegação principal">
    {daily.map(link)}
    {favorites.length>0&&<div className="rail-part" role="group" aria-label="Favoritos">{favorites.map(link)}</div>}
