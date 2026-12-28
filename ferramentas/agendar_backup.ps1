@@ -18,5 +18,13 @@ if ($Reverter) {
     $hours = @(7,9,11,13,15,17 | ForEach-Object {New-TimeSpan -Hours $_ -Minutes 30})
 }
 $triggers = @($hours | ForEach-Object {New-ScheduledTaskTrigger -Daily -At ([datetime]::Today.Add($_))})
-Set-ScheduledTask -TaskName $name -TaskPath '\' -Trigger $triggers | Out-Null
+$settings = $task.Settings
+if ($Reverter) {
+    $settings.RestartCount = [int]$xml.Task.Settings.RestartOnFailure.Count
+    $settings.RestartInterval = $xml.Task.Settings.RestartOnFailure.Interval
+} else {
+    $settings.RestartCount = 2
+    $settings.RestartInterval = 'PT5M'
+}
+Set-ScheduledTask -TaskName $name -TaskPath '\' -Trigger $triggers -Settings $settings | Out-Null
 (Get-ScheduledTask -TaskName $name -TaskPath '\').Triggers | Select-Object StartBoundary
