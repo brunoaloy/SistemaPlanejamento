@@ -74,7 +74,7 @@
   .shell .day { gap:10px; } .day-main { display:block; }
 
   /* Mapa */
-  .shell .intelligence-page { margin-top:8px; gap:8px; } .shell .map-tabs { display:grid; grid-template-columns:1fr 1fr; } .shell .map-tabs button { min-height:44px; padding:0 6px; font-size:13.5px; }
+  .shell .intelligence-page { margin-top:8px; gap:8px; } .shell .map-tabs { display:grid; grid-template-columns:repeat(3,1fr); } .shell .map-tabs button { min-height:44px; padding:0 6px; font-size:13.5px; }
   .shell .intelligence-page > .panel { padding:10px 12px; } .intelligence-page .fold { margin:0 0 10px; }
   .intelligence-page:not(.plan-page) .intelligence-controls { display:grid; grid-template-columns:1fr 1fr; margin:0; } .intelligence-page:not(.plan-page) .intelligence-controls > * { min-width:0; } .intelligence-page:not(.plan-page) .intelligence-controls :is(select,input:not([type=checkbox])) { width:100%; min-width:0; min-height:44px; font-size:16px; } .intelligence-controls > :is(.map-checks,.primary) { grid-column:1/-1; }
   .shell .intelligence-controls > .primary { justify-content:center; min-height:44px; } .map-checks .map-check { min-height:36px; font-size:14px !important; }

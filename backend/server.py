@@ -147,7 +147,7 @@ WRITE_MODULES=('planning','returns','unavailability','extra_demands')
 PROFILE_READ={
  '/api/auth/me','/api/account/profile','/api/account/tutorial','/api/feedback/mine','/api/settings','/api/teams','/api/calendar','/api/unavailabilities',
  '/api/program-services/page','/api/program-services','/api/program-services/lookup','/api/program-services/points',
- '/api/program-services/bulk-preview','/api/extra-demands','/api/extra-demands/cities',
+ '/api/program-services/bulk-preview','/api/extra-demands','/api/extra-demands/cities','/api/map/extras',
  '/api/my-day','/api/emergency-calendar','/api/services/return-history','/api/services/timeline','/api/activities','/api/map/services','/api/map/nearby','/api/map/network','/api/operations/pending','/api/calendar/route-preview','/api/shutdowns/today','/api/map/unscheduled','/api/planner-handoffs'
 }
 PROFILE_SUPERVISOR_READ={'/api/services','/api/services/schema','/api/services/filter-options','/api/services/data','/api/elisandro','/api/elisandro/changes','/api/bulk-change-audit'}
@@ -1853,6 +1853,13 @@ def google_sheet_rows(spreadsheet_id,gid):
  headers,rows=map_google_sheet_values(values)
  return target,headers,rows,email
 
+def sheet_point(value):
+ """'-29.623833, -49.945333' da coluna COORDENADAS; fora do Rio Grande do Sul é erro de digitação."""
+ match=re.fullmatch(r'\s*(-?\d{2}[.,]\d+)°?\s*[,;/ ]\s*(-?\d{2}[.,]\d+)°?\s*',value)
+ if not match: return None
+ lat,lng=(float(part.replace(',','.')) for part in match.groups())
+ return [lat,lng] if -34<lat<-27 and -58<lng<-48 else None
+
 def emergency_calendar_rows(values):
  # A aba tem duas colunas OCORRENCIA: o número em C e a descrição em S.
  columns={
@@ -1868,13 +1875,13 @@ def emergency_calendar_rows(values):
   return ''.join(c for c in unicodedata.normalize('NFKD',value.upper()) if not unicodedata.combining(c)).rstrip(':').strip()
  if not values or any(header(cell(values[0],index))!=label for index,(_,label) in columns.items()):
   raise ValueError('O cabeçalho da aba de acionamentos mudou. Confira as colunas na planilha.')
- items=[]
+ located=header(cell(values[0],7))=='COORDENADAS'; items=[]
  for line,row in enumerate(values[1:],2):
   record={key:cell(row,index) for index,(key,_) in columns.items()}
   date=program_sheet_date(record['date'])
   if not date or not any(record[key] for key in ('occurrence','note','team','city','description')):
    continue
-  record.update(line=line,date=date,team=record['team'].upper())
+  record.update(line=line,date=date,team=record['team'].upper(),gps=sheet_point(cell(row,7)) if located else None)
   items.append(record)
  return items
 
@@ -1896,7 +1903,7 @@ def load_sheet_copy(name,error):
  _sheet_saved[name]=row['saved_at']
  return json.loads(zlib.decompress(row['data']))
 
-def emergency_calendar(start,end):
+def emergency_records():
  global _emergency_calendar_cache
  with _emergency_calendar_lock:
   now=time.monotonic()
@@ -1907,7 +1914,10 @@ def emergency_calendar(start,end):
    except ValueError as error: title,items=load_sheet_copy('emergency',error)
    last_date=max((item['date'] for item in items),default='')
    _emergency_calendar_cache=(time.monotonic()+60,title,items,last_date)
-  _,title,items,last_date=_emergency_calendar_cache
+  return _emergency_calendar_cache[1:]
+
+def emergency_calendar(start,end):
+ title,items,last_date=emergency_records()
  return {'items':[item for item in items if start<=item['date']<=end],
   'source_title':title,'source_url':f'https://docs.google.com/spreadsheets/d/{EMERGENCY_SPREADSHEET_ID}/edit?gid={EMERGENCY_SHEET_GID}',
   'last_date':last_date,'saved_at':_sheet_saved.get('emergency','')}
@@ -3207,6 +3217,69 @@ def unscheduled_orders(c,mapped=None):
   rows.append({'order':order,'source':source,'kind':kind,'point':places[order],'recovered':recovered,'date':program['scheduled_date'] if program and kind else '','reason':str(result.get('reason') or '').strip()})
  return rows,places
 
+def occurrence_keys(text):
+ """'EMERGENCIAL 2026-11/ 40339' e '2026-11/040339' são a mesma ocorrência."""
+ return {f'{year}-{int(month):02d}/{int(number)}' for year,month,number in re.findall(r'(20\d\d)\s*[-/]\s*(\d{1,2})\s*[-/]\s*0*(\d{3,})',str(text or ''))}
+
+def same_place(points,limit):
+ """O ponto do meio, se todos estiverem a até `limit` km do primeiro; senão, None."""
+ if not points or any(route_distance(points[0],point)>limit for point in points): return None
+ return sorted(points)[len(points)//2]
+
+_equipment_points={'key':None,'points':{},'bounds':{}}
+_equipment_points_lock=threading.Lock()
+def equipment_points(c):
+ """({número do equipamento: [(lat, lng)]}, {alimentador: limites}) da rede importada do KML."""
+ with _equipment_points_lock:
+  key=tuple(c.execute('SELECT COUNT(*),MAX(rowid),SUM(LENGTH(data)) FROM network_feeders').fetchone())
+  if _equipment_points['key']!=key:
+   points={}; bounds={}
+   for row in c.execute('SELECT feeder,summary,data FROM network_feeders'):
+    bounds[row['feeder']]=json.loads(row['summary']).get('bounds')
+    for items in json.loads(row['data']).get('equipment',{}).values():
+     for text,lat,lng in items:
+      number=re.search(r'\d{5,}',str(text))
+      if number: points.setdefault(number[0].lstrip('0'),[]).append((lat,lng))
+   _equipment_points.update(key=key,points=points,bounds=bounds)
+  return _equipment_points['points'],_equipment_points['bounds']
+
+def extra_map(c,records):
+ """Demandas extras com posição. place: sheet (acionamento na planilha), pole (poste ou ordem), near (só o equipamento), check (planilha e poste discordam)."""
+ sheet={}
+ for record in records:
+  if record.get('gps'):
+   for key in occurrence_keys(record['occurrence']): sheet.setdefault(key,[]).append(tuple(record['gps']))
+ sources,places,_,_=base_orders(c); by_order={}; by_geo={}
+ for order,source in sources:
+  point=places[order]
+  if not point: continue
+  by_order[order]=tuple(point)
+  for field in ('GEO NOVO','GEO ANTIGO'):
+   geo=str(source.get(field) or '').strip().upper()
+   if re.search(r'\d{4}',geo): by_geo.setdefault(geo,[]).append(tuple(point))
+ poles={row['geo']:row for row in c.execute('SELECT geo,lat,lng,feeders FROM pole_positions')}
+ equipment,bounds=equipment_points(c)
+ def inside(point,feeder):
+  box=bounds.get(feeder)
+  return not box or (box[0][0]-.02<=point[0]<=box[1][0]+.02 and box[0][1]-.02<=point[1]<=box[1][1]+.02)
+ items=[]
+ for row in c.execute('SELECT * FROM extra_demands ORDER BY id DESC'):
+  feeder=feeder_key(row['al']); geo=re.sub(r'^GEOS?\s*','',str(row['busbar'] or '').strip().upper())
+  plain=re.fullmatch(r'0*(\d{5,})(?:\.\d+)?',geo); pole=poles.get(plain[1]) if plain else None
+  spot=(float(pole['lat']),float(pole['lng'])) if pole else None
+  if spot and feeder and feeder not in pole['feeders'].split(',') and not inside(spot,feeder): spot=None
+  known=by_order.get(str(row['execution_order'] or '').strip()) or spot or same_place(by_geo.get(geo) or [],1)
+  listed=next((point for key in sorted(occurrence_keys(row['occurrence'])|occurrence_keys(row['si'])) if (point:=same_place(sheet.get(key) or [],1))),None)
+  if listed: point,place=listed,'check' if known and route_distance(listed,known)>2 else 'sheet'
+  elif known: point,place=known,'pole'
+  else:
+   number=re.search(r'\d{5,}',str(row['component_no'] or '')); point=same_place(equipment.get(number[0].lstrip('0')) or [],.3) if number else None
+   if point and feeder and not inside(point,feeder): point=None
+   place='near' if point else ''
+  items.append({**{key:str(row[key] or '').strip() for key in ('occurrence','team_code','al','component_no','busbar','anomaly_description','defect_qty','si','locality','status')},
+   'id':row['id'],'date':row['scheduled_date'] or row['completion_date'] or '','lat':round(point[0],6) if point else None,'lng':round(point[1],6) if point else None,'place':place})
+ return {'items':items,'saved_at':_sheet_saved.get('emergency',''),'sheet':bool(sheet)}
+
 def unscheduled_map(c,user):
  """As ordens sem data para o mapa por área (CONJUNTO)."""
  mapped=set(); rows,_=unscheduled_orders(c,mapped)
@@ -4008,6 +4081,11 @@ class Handler(BaseHTTPRequestHandler):
     return send(self,200,handoff_page(c,self.user))
   if path=='/api/map/unscheduled':
    with database() as c: return send(self,200,unscheduled_map(c,self.user),compress=True)
+  if path=='/api/map/extras':
+   # A planilha vem antes do banco: esperar o Google não pode segurar a leitura.
+   try: records=emergency_records()[1]
+   except ValueError: records=[]
+   with database() as c: return send(self,200,extra_map(c,records),compress=True)
   if path=='/api/map/services':
    return self._get_map_services(q)
   if path=='/api/map/network':

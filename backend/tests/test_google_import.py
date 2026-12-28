@@ -819,6 +819,29 @@ class GoogleImportTest(unittest.TestCase):
             status, data = self.call(week, "admin-a")
         self.assertEqual((status, data["items"], bool(data["saved_at"])), (200, rows, True))
 
+    def test_extra_map_places_each_demand_by_the_best_source(self):
+        app = self.app
+        self.assertEqual(app.sheet_point("-29.623833, -49.945333"), [-29.623833, -49.945333])
+        self.assertEqual([app.sheet_point(value) for value in ("", "-29.6", "10.5, 20.5")], [None] * 3)
+        self.assertEqual(app.occurrence_keys("EMERGENCIAL 2026-11/ 40339"), app.occurrence_keys("2026-11/040339"))
+        self.assertEqual(app.occurrence_keys("MISTEC 54090856"), set())
+        with closing(app.connect()) as db, db:
+            db.executemany("INSERT INTO pole_positions VALUES(?,?,?,?)", [("111111", -29.5, -49.8, "ASA-1"), ("222222", -29.7, -49.9, "ASA-1")])
+            db.execute("INSERT INTO network_feeders VALUES('ASA-1',?,?)", (json.dumps({"bounds": [[-29.8, -50], [-29.4, -49.7]]}),
+                json.dumps({"lines": {}, "equipment": {"trafo": [["010545044 - 75", -29.6, -49.85]]}})))
+            columns = [row[1] for row in db.execute("PRAGMA table_info(extra_demands)") if row[1] != "id"]
+            for occurrence, busbar, component in (("2026-11/ 40339", "", ""), ("", "111111", ""), ("", "DEL_9", "IT010545044"), ("2026-11/040339", "222222", ""), ("", "", "")):
+                values = {"occurrence": occurrence, "busbar": busbar, "component_no": component, "al": "ASA-01", "status": "Pendente"}
+                db.execute(f"INSERT INTO extra_demands({','.join(columns)}) VALUES({','.join('?' * len(columns))})", [values.get(name, "") for name in columns])
+        records = [{"occurrence": "2026-11/040339", "gps": [-29.45, -49.75]}]
+        with patch.object(app, "emergency_records", return_value=("Aba", records, "")):
+            status, data = self.call("/map/extras", "usuario")
+        self.assertEqual((status, [item["place"] for item in reversed(data["items"])]), (200, ["sheet", "pole", "near", "check", ""]))
+        self.assertEqual([item["lat"] for item in reversed(data["items"])], [-29.45, -29.5, -29.6, -29.45, None])
+        with patch.object(app, "emergency_records", side_effect=ValueError("fora")):
+            status, data = self.call("/map/extras", "usuario")
+        self.assertEqual((status, data["sheet"], [item["place"] for item in reversed(data["items"])]), (200, False, ["", "pole", "near", "pole", ""]))
+
     def test_production_reads_current_month_and_flags_wrong_dates(self):
         today = date.today(); first = today.replace(day=1); serial = (today - date(1899, 12, 30)).days
         goals = [["EQUPE"], ["RS-OSO-P001M", 0, 1, 2] + [""] * 6 + [3100, "RS-OSO-P001M"]]

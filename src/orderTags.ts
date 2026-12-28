@@ -46,7 +46,7 @@ export function orderTags(map:L.Map){
 
 export type LostOrder={order:string;geo:string;detail:string;picked?:boolean};
 /** Quadro "SEM GPS" no canto do mapa: ordens sem coordenada na base, que não têm ponto para marcar. */
-export function noGpsBox(map:L.Map){
+export function noGpsBox(map:L.Map,noun=['ordem','ordens']){
  const box=L.DomUtil.create('details','no-gps'),summary=L.DomUtil.create('summary','',box),list=L.DomUtil.create('ul','',box);
  const control=new L.Control({position:'topright'});control.onAdd=()=>box;control.addTo(map);
  L.DomEvent.disableClickPropagation(box);L.DomEvent.disableScrollPropagation(box);
@@ -65,6 +65,6 @@ export function noGpsBox(map:L.Map){
  box.addEventListener('toggle',fill);
  return {set(next:LostOrder[],onPick?:(order:string)=>void){
   orders=next;pick=onPick;box.hidden=!next.length;if(!next.length)box.open=false;
-  summary.textContent=`SEM GPS · ${next.length.toLocaleString('pt-BR')} ${next.length===1?'ordem':'ordens'}`;fill();
+  summary.textContent=`SEM GPS · ${next.length.toLocaleString('pt-BR')} ${noun[next.length===1?0:1]}`;fill();
  }};
 }

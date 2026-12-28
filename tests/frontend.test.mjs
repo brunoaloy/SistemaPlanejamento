@@ -198,3 +198,15 @@ test('Faixas do Litoral une dias de serviço e distingue folga e apoio na virada
   assert.match(html, /R\$\s*110/);
   assert.match(html, /Meta diária/);
 });
+
+test('mapa de extras separa os defeitos e conta cada ocorrência uma vez no mesmo lugar', async () => {
+  const { defect, repeated } = await vite.ssrLoadModule('/src/extraPlaces.ts');
+  assert.equal(defect('SUBSTITUIÇÃO DE CHAVE NO POSTE'), 'Chave');
+  assert.equal(defect('Substituicao de poste BT'), 'Poste');
+  assert.equal(defect(''), 'Sem descrição');
+  const at = (id, occurrence, place = 'sheet', lat = -29.9) => ({ id, occurrence, place, lat, lng: -50.1, anomaly_description: '' });
+  assert.equal(repeated([at(1, 'A'), at(2, 'A')]).length, 0);
+  assert.equal(repeated([at(1, 'A'), at(2, 'B'), at(3, 'B')])[0].events, 2);
+  assert.equal(repeated([at(1, 'A'), at(2, 'B', 'near')]).length, 0);
+  assert.equal(repeated([at(1, 'A'), at(2, 'B', 'sheet', null)]).length, 0);
+});
