@@ -12,4 +12,5 @@ import "./refino.css";
 import "./tema.css";
 import "./networkLogin.css";
 import "./networkWorkspace.css";
+import "./mobile/mobile.css";
 ReactDOM.createRoot(document.getElementById("root")!).render(<React.StrictMode><App/></React.StrictMode>);

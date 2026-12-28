@@ -1,6 +1,7 @@
 import {useEffect,useState} from 'react';
 import {ArrowRight,CheckCircle2,Cloud,CloudLightning,CloudRain,CloudSun,Sun,Users} from 'lucide-react';
 import {br} from './calendarDates';
+import Fold from './mobile/Fold';
 import PlannerDay,{type PlannerDayData} from './PlannerDay';
 import {teamKind,teamLetter} from './teamKinds';
 import Efficiency,{efficiencyAlert,type EfficiencyData} from './Efficiency';
@@ -85,7 +86,8 @@ export default function MyDay({canPlan,canReturn,chatUnread,editorOpen,onNavigat
  const names=(teams:string[])=>teams.slice(0,3).join(', ')+(teams.length>3?` e mais ${teams.length-3}`:'');
  const sheet=data?.sheet_check,differences=sheet?sheetTotal(sheet):0;
  const efficiency=result.efficiency,uncovered=efficiencyAlert(efficiency),unregistered=admin&&efficiency?.totals.missing||0;
- const showEfficiency=()=>document.getElementById('meta-eficiencia')?.scrollIntoView({behavior:'smooth'});
+ const show=(id:string)=>{const target=document.getElementById(id);target?.closest('details')?.setAttribute('open','');target?.scrollIntoView({behavior:'smooth'})};
+ const showEfficiency=()=>show('meta-eficiencia');
  const todo=[
   ...(data?.backup_warning?[{title:'Conferir backup',text:data.backup_warning,link:'Abrir central',action:()=>onNavigate('Central operacional')}]:[]),
   ...(data?.login_ready===false?[{title:'O login parou de funcionar',text:'Ninguém consegue entrar. Reinicie o servidor.',link:'Abrir central',action:()=>onNavigate('Central operacional')}]:[]),
@@ -98,7 +100,7 @@ export default function MyDay({canPlan,canReturn,chatUnread,editorOpen,onNavigat
   ...(result.shutdowns_without_si.length?[{title:plural(result.shutdowns_without_si.length,'desligamento sem SI','desligamentos sem SI'),text:`${br(result.shutdowns_without_si[0].date)} · ${names(result.shutdowns_without_si[0].teams)}`,link:canPlan?'Regularizar':'Ver dia',action:()=>onOpenDay(result.shutdowns_without_si[0].date)}]:[]),
   ...(result.extras_waiting?[{title:plural(result.extras_waiting,'demanda extra a programar','demandas extras a programar'),text:'Sem equipe ou sem data',link:canPlan?'Programar':'Ver lista',action:()=>onNavigate('Demandas Extras')}]:[]),
   ...(result.unscheduled?[{title:plural(result.unscheduled,'ordem na fila','ordens na fila'),text:'Cadastradas sem equipe ou data',link:'Abrir fila',action:()=>onNavigate('Pendências')}]:[]),
-  ...(sheet&&(sheet.error||differences)?[{title:sheet.error?'Conferência com a planilha falhou':plural(differences,'diferença com a planilha','diferenças com a planilha'),text:sheet.error?'Confira o acesso à planilha':'Da conferência automática de hoje',link:'Conferir',action:()=>document.getElementById('conferencia-planilha')?.scrollIntoView({behavior:'smooth'})}]:[]),
+  ...(sheet&&(sheet.error||differences)?[{title:sheet.error?'Conferência com a planilha falhou':plural(differences,'diferença com a planilha','diferenças com a planilha'),text:sheet.error?'Confira o acesso à planilha':'Da conferência automática de hoje',link:'Conferir',action:()=>show('conferencia-planilha')}]:[]),
   ...(data?.tickets?[{title:plural(data.tickets,'chamado aberto','chamados abertos'),text:'Problemas e melhorias',link:'Responder',action:()=>onNavigate('Relatos')}]:[]),
   ...(chatUnread?[{title:plural(chatUnread,'mensagem nova','mensagens novas'),text:'Chat dos admins',link:'Abrir chat',action:()=>onNavigate('Chat dos admins')}]:[]),
  ];
@@ -116,8 +118,9 @@ export default function MyDay({canPlan,canReturn,chatUnread,editorOpen,onNavigat
    {result.goal&&<button type="button" className="day-money" title={`Soma da meta diária de ${plural(result.goal.teams,'equipe','equipes')}. Equipe de folga, sem serviço no dia, não entra.`} onClick={()=>onOpenDay(result.today)}><strong>{reais.format(result.goal.cents/100)}</strong><span>meta do dia{values&&` · ${percent(values[0].cents,result.goal.cents)}`}</span></button>}
    {result.weather&&<WeatherCell weather={result.weather}/>}
   </section>
-  {efficiency&&<Efficiency initial={efficiency} admin={admin} canPlan={canPlan} onProgram={onProgram} onHistory={onHistory} onChanged={()=>setRevision(value=>value+1)}/>}
+  {efficiency&&<Fold title="Meta de eficiência"><Efficiency initial={efficiency} admin={admin} canPlan={canPlan} onProgram={onProgram} onHistory={onHistory} onChanged={()=>setRevision(value=>value+1)}/></Fold>}
   <div className="day-main">
+   <Fold title={planner?'Sua programação':'Programação das equipes'}>
    <section className="day-teams"><h2>{planner?'Sua programação':'Programação das equipes'}</h2>
     {!rows.length&&<p className="muted">Nenhuma equipe vinculada à sua conta. Peça a um administrador para vincular em Usuários.</p>}
     <ul>{busy.map((row,index)=>{const owner=owners.get(row.team),value=row.cents;return <li key={row.team} data-owner={owner!==undefined&&(index===0||owner!==owners.get(busy[index-1].team))||undefined}>
@@ -129,14 +132,15 @@ export default function MyDay({canPlan,canReturn,chatUnread,editorOpen,onNavigat
     </li>})}</ul>
     {quiet.length>0&&<p className="day-quiet"><b>Sem programação na semana:</b> {quiet.map(row=>row.team).join(', ')}.</p>}
    </section>
+   </Fold>
    <aside className="day-todo"><h2>Para resolver hoje</h2>
     {todo.length>1?<ul>{todo.slice(1).map(item=><li key={item.title}><i aria-hidden="true"/><div><b>{item.title}</b><small>{item.text}</small></div><button type="button" onClick={item.action}>{item.link} <ArrowRight size={15}/></button></li>)}</ul>:<p className="day-clear"><CheckCircle2 size={20}/> {todo.length?'Sem outras pendências.':'Tudo em dia.'}</p>}
    </aside>
   </div>
-  {data&&data.missing.length>0&&<section className="day-returns"><div className="day-title"><h2>Retornos pendentes</h2>{data.missing_total>data.missing.length&&<button type="button" className="day-link" onClick={()=>onNavigate('Pendências')}>Ver todos os {number.format(data.missing_total)} <ArrowRight size={15}/></button>}</div>
+  {data&&data.missing.length>0&&<Fold title="Retornos pendentes"><section className="day-returns"><div className="day-title"><h2>Retornos pendentes</h2>{data.missing_total>data.missing.length&&<button type="button" className="day-link" onClick={()=>onNavigate('Pendências')}>Ver todos os {number.format(data.missing_total)} <ArrowRight size={15}/></button>}</div>
    <ul>{data.missing.map(item=><li key={item.id}><b>{item.execution_order}</b><span className="day-pill" data-kind={teamLetter(item.team_code)}>{item.team_code||'Sem equipe'}</span><span className="day-service">{item.description||'Sem descrição'}{item.siga_status==='concluído'&&<em>Concluído no SIGA</em>}</span><time dateTime={item.scheduled_date} data-late={item.days_late>3||undefined}>{br(item.scheduled_date)}</time>
-    <button type="button" className="day-link" onClick={()=>canReturn?onReturn(item.id):onOpenOrder(item.id)}>{canReturn?'Registrar retorno':'Abrir ordem'} <ArrowRight size={15}/></button></li>)}</ul></section>}
-  {plan&&plan.schedule.length>0&&<section><h2>Próximos dias</h2><PlannerDay data={{...plan,unscheduled:0}} onOpenDay={onOpenDay} onOpenPending={()=>onNavigate('Pendências')}/></section>}
-  {sheet!==undefined&&<SheetCheck onHistory={onHistory}/>}
+    <button type="button" className="day-link" onClick={()=>canReturn?onReturn(item.id):onOpenOrder(item.id)}>{canReturn?'Registrar retorno':'Abrir ordem'} <ArrowRight size={15}/></button></li>)}</ul></section></Fold>}
+  {plan&&plan.schedule.length>0&&<Fold title="Próximos dias"><section><h2>Próximos dias</h2><PlannerDay data={{...plan,unscheduled:0}} onOpenDay={onOpenDay} onOpenPending={()=>onNavigate('Pendências')}/></section></Fold>}
+  {sheet!==undefined&&<Fold title="Conferência com a planilha"><SheetCheck onHistory={onHistory}/></Fold>}
  </div>;
 }

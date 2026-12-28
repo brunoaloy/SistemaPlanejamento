@@ -115,3 +115,4 @@
  .intelligence-controls input[type=search] { width:155px; }
  .plan-page .plan-form .intelligence-controls :is(input,select), .shell .plan-defect>button { min-width:0; width:158px; }
 }
+.map-siga-link { display:inline-flex; align-items:center; gap:4px; color:var(--accent-text); font-weight:600; }

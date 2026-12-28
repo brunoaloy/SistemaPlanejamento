@@ -1,4 +1,6 @@
-import {useState} from 'react';
+import {useEffect,useRef,useState} from 'react';
+import {PoleLink,usePoints} from './mobile/PoleLink';
+import {useMobile} from './mobile/useMobile';
 import {ArrowLeft, ClipboardCheck, History, Pencil, Trash2, Zap} from 'lucide-react';
 import type {Program} from './planning/models';
 import Landscape from './Landscape';
@@ -39,7 +41,11 @@ export default function ServiceFocus(props:Props){
   const {rows,selected,busy,showValues}=props;
   const [pick,setPick]=useState<number|null>(null);
   const [inspect,setInspect]=useState(false);
+  const mobile=useMobile(),listScroll=useRef(0);
+  // No celular o detalhe ocupa o lugar da lista: abre no começo e volta ao mesmo ponto.
+  useEffect(()=>{if(mobile&&inspect)document.getElementById('focus-order')?.scrollIntoView({block:'start'})},[mobile,inspect]);
   const p=rows.find(row=>row.id===pick) ?? rows[0];
+  const points=usePoints(p?[p.id]:[],mobile&&inspect);
   if(!p)return null;
   const editable=props.canPlan&&(!p.team_code||props.ownsTeam(p.team_code));
   const returnable=props.canReturn&&props.ownsTeam(p.team_code);
@@ -54,7 +60,7 @@ export default function ServiceFocus(props:Props){
         <input type="checkbox" aria-label={'Selecionar ordem '+row.execution_order}
           checked={selected.has(row.id)} onChange={e=>props.onSelect(row.id,e.target.checked)}/>
         <button type="button" aria-pressed={p.id===row.id} aria-controls="focus-order"
-          onClick={()=>{setPick(row.id);setInspect(true)}}>
+          onClick={()=>{listScroll.current=window.scrollY;setPick(row.id);setInspect(true)}}>
           <span><b>{row.lookup?.descricao||'Sem descrição'}</b>
             <small>OS {row.execution_order} · {row.team_code||'Sem equipe'} · {row.scheduled_date?br(row.scheduled_date):'Sem data'}</small>
           </span>
@@ -66,7 +72,7 @@ export default function ServiceFocus(props:Props){
       </div>)}
     </div>
     <aside id="focus-order" className="focus-order" aria-label="Detalhes da ordem">
-      <button type="button" className="focus-back" onClick={()=>setInspect(false)}><ArrowLeft size={15}/> Voltar à lista</button>
+      <button type="button" className="focus-back" onClick={()=>{setInspect(false);if(mobile)requestAnimationFrame(()=>window.scrollTo(0,listScroll.current))}}><ArrowLeft size={15}/> Voltar à lista</button>
       <div className="focus-title">
         <Landscape/>
         <span>OS {p.execution_order}</span>
@@ -90,6 +96,7 @@ export default function ServiceFocus(props:Props){
         {returnable&&<button type="button" className="primary focus-return" disabled={busy} onClick={()=>props.onReturn(p)}>
           <ClipboardCheck size={16}/>{p.has_program_return||p.program_return_history?.length||p.status?'Corrigir retorno':'Registrar retorno'}
         </button>}
+        {mobile&&<PoleLink point={points[p.id]} order={p.execution_order}/>}
         <div className="focus-actions">
           <button type="button" onClick={()=>props.onDetails(p)} disabled={busy}>Abrir ordem</button>
           <button type="button" onClick={()=>props.onHistory(p.execution_order)}><History size={14}/> Histórico</button>

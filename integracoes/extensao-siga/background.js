@@ -2,6 +2,10 @@ const DEFAULT_SERVER = "http://192.168.45.152:8766";
 const SIGA_ORIGIN = "https://equatorialenergia.fs.ocs.oraclecloud.com";
 const MAX_QUEUE_BYTES = 80 * 1024 * 1024;
 const MAX_QUEUE_ITEMS = 100;
+// Segundo plano: mantém uma aba do SIGA aberta e a atualiza (F5 comum) quando a lista envelhece.
+const REFRESH_MINUTES = 10;   // idade da lista para atualizar a aba, e intervalo mínimo entre atualizações
+const REOPEN_MINUTES = 30;    // se a pessoa fechar a aba, espera este tempo para abrir outra
+const MAX_TRIES = 3;          // atualizações sem chegar lista antes de parar e avisar
 let flushing = null;
 let storageUpdates = Promise.resolve();
 
@@ -105,7 +109,7 @@ async function updateBadge() {
   const count=(await queueStatus()).queued;
   const fresh=(value,minutes)=>value&&Date.now()-new Date(value).getTime()<minutes*60000;
   if(page.sessionLost){await chrome.action.setBadgeText({text:"SAIU"});await chrome.action.setBadgeBackgroundColor({color:"#b91c1c"});return;}
-  const color=!stats.serverOk?"#b91c1c":count||!fresh(page.at,3)||!fresh(stats.listAt,5)?"#b45309":"#15803d";
+  const color=!stats.serverOk?"#b91c1c":count||!fresh(page.at,3)||!fresh(stats.listAt,15)?"#b45309":"#15803d";
   const text=count?String(Math.min(count,99)):!stats.serverOk?"!":color==="#15803d"?"OK":"…";
   await chrome.action.setBadgeText({text});await chrome.action.setBadgeBackgroundColor({color});
   await remember(await queueStatus());
@@ -169,8 +173,43 @@ async function pageState(state,tab){
 async function checkPage(){
   const {page={}}=await chrome.storage.local.get("page");
   const stale=!page.at||Date.now()-new Date(page.at).getTime()>5*60000;
-  await alertOnce("aba",stale&&!!page.at,"A aba do SIGA parou de responder ou foi fechada. Abra o SIGA neste Chrome para a ponte continuar.");
+  await alertOnce("aba",stale&&!!page.at&&workTime(),"A aba do SIGA parou de responder ou foi fechada. Abra o SIGA neste Chrome para a ponte continuar.");
 }
+const minutesSince=value=>value?(Date.now()-new Date(value).getTime())/60000:Infinity;
+const workTime=(now=new Date())=>now.getDay()>0&&now.getDay()<6&&now.getHours()>=7&&now.getHours()<18;
+/** Decide o que fazer com a aba do SIGA: "open", "reload", "help" ou nada. */
+function nextStep({enabled,working,tab,page,seenAt,openedAt,reloadedAt,tries}){
+  if(!enabled||!working)return "";
+  if(!tab)return minutesSince(openedAt)>=REOPEN_MINUTES?"open":"";
+  // Pediu login: só a pessoa pode entrar. Atualizar não ajudaria.
+  if(page.sessionLost||tab.status==="loading")return "";
+  if(minutesSince(seenAt)<REFRESH_MINUTES||minutesSince(reloadedAt)<REFRESH_MINUTES)return "";
+  // Nunca recarrega a aba que está à vista nem uma usada há pouco.
+  if(tab.active||(page.usedAt&&minutesSince(page.usedAt)<REFRESH_MINUTES))return "";
+  return tries>=MAX_TRIES?"help":"reload";
+}
+async function keepAlive(){
+  const {keepOpen=true,page={},siga={}}=await chrome.storage.local.get(["keepOpen","page","siga"]);
+  const tabs=await chrome.tabs.query({url:SIGA_ORIGIN+"/*"});
+  const tab=tabs.find(item=>item.id===page.tabId)||tabs[0];
+  const step=nextStep({enabled:keepOpen,working:workTime(),tab,page,...siga,tries:siga.tries||0});
+  const now=new Date().toISOString();
+  if(step==="open"){
+    await chrome.storage.local.set({siga:{...siga,openedAt:now,reloadedAt:now,tries:0}});
+    await chrome.tabs.create({url:SIGA_ORIGIN+"/",pinned:true,active:false});
+  }else if(step==="reload"){
+    await chrome.storage.local.set({siga:{...siga,reloadedAt:now,tries:(siga.tries||0)+1}});
+    await chrome.tabs.reload(tab.id);
+  }
+  await alertOnce("lista",step==="help","O SIGA está conectado, mas a lista não está chegando. Abra a lista do \"setup manutenção\" uma vez.");
+}
+// Clicar no aviso leva direto à aba do SIGA.
+async function showSiga(){
+  const [tab]=await chrome.tabs.query({url:SIGA_ORIGIN+"/*"});
+  if(!tab){await chrome.tabs.create({url:SIGA_ORIGIN+"/"});return}
+  await chrome.tabs.update(tab.id,{active:true});await chrome.windows.update(tab.windowId,{focused:true});
+}
+chrome.notifications.onClicked.addListener(id=>{if(id.startsWith("siga-"))void showSiga()});
 function validSender(sender){
   try{return !!sender.tab&&new URL(sender.url||sender.tab.url).origin===SIGA_ORIGIN}catch{return false}
 }
@@ -180,6 +219,8 @@ async function accept(message){
     if(!Array.isArray(message.activities)||message.activities.length>3000)throw new Error("Lista inválida.");
     body={activities:message.activities,captured_at:message.captured_at||new Date().toISOString()};
     path="/api/integrations/siga";id="list:"+crypto.randomUUID();
+    const {siga={}}=await chrome.storage.local.get("siga");
+    await chrome.storage.local.set({siga:{...siga,seenAt:new Date().toISOString(),tries:0}});
   }else if(message.type==="siga-photo"){
     const photo=message.photo;
     if(!photo||!/^\d{1,20}$/.test(photo.file_id)||!/^\d{1,15}$/.test(photo.aid)||typeof photo.image!=="string"||photo.image.length>14*1024*1024)throw new Error("Foto inválida.");
@@ -193,11 +234,12 @@ async function accept(message){
 }
 chrome.runtime.onInstalled.addListener(()=>{chrome.alarms.create("ciclo",{periodInMinutes:1});void cycle()});
 chrome.runtime.onStartup.addListener(()=>{chrome.alarms.create("ciclo",{periodInMinutes:1});void cycle()});
-chrome.alarms.onAlarm.addListener(alarm=>{if(alarm.name==="ciclo")void cycle().then(checkPage)});
+chrome.alarms.onAlarm.addListener(alarm=>{if(alarm.name==="ciclo")void cycle().then(checkPage).then(keepAlive).catch(error=>logError("Aba do SIGA: "+error.message))});
 chrome.runtime.onMessage.addListener((message,sender,reply)=>{
   if(message?.type==="verificar-agora"&&sender.id===chrome.runtime.id&&String(sender.url||"").startsWith(chrome.runtime.getURL("options.html"))){
     void retryFailed().then(cycle).then(()=>reply({ok:true}),()=>reply({ok:false}));return true;
   }
+  if(message?.type==="abrir-siga"&&sender.id===chrome.runtime.id&&!sender.tab){void showSiga();return}
   if(!validSender(sender))return;
   if(message?.type==="siga-state"){
     void pageState(message.state,sender.tab);return;

@@ -2,7 +2,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs, unquote, quote
 import logging
 from logging.handlers import RotatingFileHandler
-import mimetypes, os, secrets, hashlib, hmac, threading
+import functools, mimetypes, os, secrets, hashlib, hmac, threading
 from contextlib import closing, contextmanager
 from collections import deque
 from calendar import monthrange
@@ -24,6 +24,7 @@ ADMIN_ONLY_MESSAGE='Acesso temporariamente restrito aos administradores.'
 DB=DATA_DIR/'planejamento.db'; HOST,PORT=os.environ.get('PLANEJAMENTO_BIND_HOST','0.0.0.0'),8766
 SECURE_COOKIES=os.environ.get('PLANEJAMENTO_SECURE_COOKIES','0')=='1'
 WEB_DIR=BASE/'dist'
+mimetypes.add_type('application/manifest+json','.webmanifest')
 STARTED=time.time()
 RESTART_NOTICE=DATA_DIR/'aviso_reinicio.json'
 def built_version():
@@ -145,7 +146,7 @@ SPECIAL_PROFILES=('planner','supervisor','viewer','finance')
 WRITE_MODULES=('planning','returns','unavailability','extra_demands')
 PROFILE_READ={
  '/api/auth/me','/api/account/profile','/api/account/tutorial','/api/feedback/mine','/api/settings','/api/teams','/api/calendar','/api/unavailabilities',
- '/api/program-services/page','/api/program-services','/api/program-services/lookup',
+ '/api/program-services/page','/api/program-services','/api/program-services/lookup','/api/program-services/points',
  '/api/program-services/bulk-preview','/api/extra-demands','/api/extra-demands/cities',
  '/api/my-day','/api/emergency-calendar','/api/services/return-history','/api/services/timeline','/api/activities','/api/map/services','/api/map/nearby','/api/map/network','/api/operations/pending','/api/calendar/route-preview','/api/shutdowns/today','/api/map/unscheduled','/api/planner-handoffs'
 }
@@ -434,6 +435,15 @@ def route_distance(first,second):
  lat1,lon1=map(math.radians,first); lat2,lon2=map(math.radians,second)
  a=math.sin((lat2-lat1)/2)**2+math.cos(lat1)*math.cos(lat2)*math.sin((lon2-lon1)/2)**2
  return 6371*2*math.asin(math.sqrt(min(1,a)))
+
+def service_points(c,ids):
+ """{id da programação: [lat, lng]} pelo GPS do defeito ou pelo poste do KML, como no Mapa."""
+ if not re.fullmatch(r'[0-9]{1,18}(,[0-9]{1,18}){0,199}',ids): raise InvalidRequest('Informe de 1 a 200 programações.')
+ rows=c.execute('SELECT id,execution_order FROM program_services WHERE id IN (SELECT value FROM json_each(?))',('['+ids+']',)).fetchall()
+ sources=latest_service_payloads(c,(row['execution_order'] for row in rows))
+ lost=kml_points(c,{order:source for order,source in sources.items() if not coordinates(source)})
+ points={row['id']:coordinates(sources.get(row['execution_order']) or {}) or lost.get(row['execution_order']) for row in rows}
+ return {key:point for key,point in points.items() if point}
 
 def route_preview(c,team,date):
  if not team or program_sheet_date(date)!=date: raise InvalidRequest('Informe equipe e data válidas.')
@@ -2095,12 +2105,21 @@ def redact_profile_values(value):
  if isinstance(value,list): return [redact_profile_values(item) for item in value]
  return value
 
+GZIP_MINIMUM=2048
+def accepts_gzip(self): return 'gzip' in {item.split(';')[0].strip() for item in self.headers.get('Accept-Encoding','').split(',')}
+
+@functools.lru_cache(maxsize=32)
+def packed_file(path,changed):
+ # Uma compactação por versão do arquivo; a chave muda quando ele é recompilado.
+ return gzip.compress(Path(path).read_bytes(),compresslevel=6)
+
 def send(self,status,data,compress=False):
  user=getattr(self,'user',None)
  if user and user.get('profile') and not user['can_view_values']:
   data=redact_profile_values(data)
  body=json.dumps(data,ensure_ascii=False,default=str,separators=(',',':')).encode()
- compressed=compress and 'gzip' in {item.strip() for item in self.headers.get('Accept-Encoding','').split(',')}
+ compress=compress or len(body)>=GZIP_MINIMUM
+ compressed=compress and accepts_gzip(self)
  if compressed:
   body=gzip.compress(body,compresslevel=3)
  self.send_response(status)
@@ -3890,8 +3909,15 @@ class Handler(BaseHTTPRequestHandler):
   if target.is_dir(): target=target/'index.html'
   if not target.is_file(): target=WEB_DIR/'index.html'
   if not target.is_file(): self.send_error(503,'Interface não compilada. Execute npm run build.'); return
-  data=target.read_bytes(); ctype=mimetypes.guess_type(str(target))[0] or 'application/octet-stream'
-  self.send_response(200); self.send_header('Content-Type',ctype); self.send_header('Content-Length',str(len(data))); self.send_header('X-Content-Type-Options','nosniff')
+  ctype=mimetypes.guess_type(str(target))[0] or 'application/octet-stream'
+  text=target.suffix in ('.js','.css','.svg','.html','.json','.webmanifest'); packed=text and accepts_gzip(self)
+  data=packed_file(str(target),target.stat().st_mtime_ns) if packed else target.read_bytes()
+  self.send_response(200); self.send_header('Content-Type',ctype);
+  if text: self.send_header('Vary','Accept-Encoding')
+  if packed: self.send_header('Content-Encoding','gzip')
+  # O nome desses arquivos muda a cada versão; o aparelho pode guardar sem conferir.
+  if target.parent==(WEB_DIR/'assets').resolve(): self.send_header('Cache-Control','public, max-age=31536000, immutable')
+  self.send_header('Content-Length',str(len(data))); self.send_header('X-Content-Type-Options','nosniff')
   if target.suffix=='.html': self.send_header('Cache-Control','no-store')
   self.end_headers(); self.wfile.write(data)
  def do_OPTIONS(self): send(self,200,{'ok':True})
@@ -4055,6 +4081,9 @@ class Handler(BaseHTTPRequestHandler):
     return self._get_services_export(c, q)
    elif path=='/api/services/return-history':
     os=order_text(q.get('os',[''])[0]); send(self,200,{'history':service_order_audit_history(c,os)})
+   elif path=='/api/program-services/points':
+    try: return send(self,200,{'points':service_points(c,q.get('ids',[''])[0])})
+    except InvalidRequest as error: return send(self,400,{'error':str(error)})
    elif path=='/api/program-services/page':
     return self._get_program_services_page(c, q)
    elif path=='/api/program-services':

@@ -7,7 +7,7 @@ async function render() {
   const { stats = {}, page = {}, key = "" } = await chrome.storage.local.get(["stats", "page", "key"]);
   const server = stats.server || {};
   const sigaAberto = recente(page.at, 3);
-  const listaOk = recente(stats.listAt, 5);
+  const listaOk = recente(stats.listAt, 15);
 
   ponto("p-servidor", stats.serverOk ? "ok" : "erro");
   $("servidor").textContent = !key ? "sem chave" : stats.serverOk ? `conectado (${hora(stats.serverAt)})` : "sem resposta";
@@ -22,7 +22,7 @@ async function render() {
   $("concluded").textContent = server.recent_concluded ?? "—";
   $("missing").textContent = server.recent_missing_photos ?? "—";
   $("divergence").textContent = server.recent_divergences ?? "—";
-  const buscaAtiva = sigaAberto; // captura ao abrir a atividade no SIGA
+  const buscaAtiva = sigaAberto && !page.sessionLost; // captura ao abrir a atividade no SIGA
   ponto("p-busca", buscaAtiva ? "ok" : "aviso");
   $("busca").textContent = buscaAtiva ? "ao abrir a atividade" : "aguardando o SIGA";
   $("agora").textContent = page.current ? `atividade ${page.current}` : "—";
@@ -37,9 +37,10 @@ async function render() {
   else if (!stats.serverOk) dicas.push("O Sistema de Planejamento não respondeu. Confira se o servidor está ligado e na mesma rede.");
   if(stats.failed) dicas.push(stats.failed+" envio(s) rejeitado(s), preservado(s) na fila. Verificar agora tenta novamente.");
   if(stats.queued) dicas.push("Envios guardados nesta máquina. A extensão tenta entregar quando o servidor voltar.");
-  if (!sigaAberto) dicas.push("Abra o SIGA (Console Alocação) neste Chrome e faça login.");
+  if (page.sessionLost) dicas.push("O SIGA pediu login. Clique em Abrir o SIGA e entre com a sua conta.");
+  else if (!sigaAberto) dicas.push("Abra o SIGA (Console Alocação) neste Chrome e faça login.");
   else dicas.push("As fotos são baixadas quando os detalhes de uma atividade concluída são abertos no SIGA.");
-  if (sigaAberto && !listaOk) dicas.push("A lista só chega quando o SIGA carrega a lista do \"setup manutenção\" (ao abrir a lista ou apertar F5 nela). O SIGA não aceita que a extensão repita esse pedido sozinha.");
+  if (buscaAtiva && !listaOk) dicas.push("A lista só chega quando o SIGA carrega a lista do \"setup manutenção\" (ao abrir a lista ou apertar F5 nela). Com a aba em segundo plano, a extensão a atualiza a cada 10 minutos.");
   $("dica").style.display = dicas.length ? "block" : "none";
   $("dica").textContent = dicas.join(" ");
 
@@ -54,10 +55,13 @@ async function render() {
   if (!key) $("config").open = true;
 }
 
-chrome.storage.local.get(["server", "key"]).then((data) => {
+chrome.storage.local.get(["server", "key", "keepOpen"]).then((data) => {
+  $("keep").checked = data.keepOpen !== false;
   $("server").value = data.server || "http://192.168.45.152:8766";
   $("key").value = data.key || "";
 });
+$("keep").addEventListener("change", () => chrome.storage.local.set({ keepOpen: $("keep").checked }));
+$("abrir").addEventListener("click", () => chrome.runtime.sendMessage({ type: "abrir-siga" }));
 $("save").addEventListener("click", async () => {
   await chrome.storage.local.set({ server: $("server").value.trim(), key: $("key").value.trim() });
   await chrome.runtime.sendMessage({ type: "verificar-agora" });

@@ -21,7 +21,11 @@
     const timer=setTimeout(()=>{window.removeEventListener("message",listener);reject(new Error("A extensão não confirmou a captura."))},15000);
     window.addEventListener("message",listener);post({...message,requestId});
   });
-  const report = () => post({ __sigaEstado: true, templateReady: syncObserved, listReady: !!lastList, sessionLost: !!state.sessionLost, queue: 0,
+  // Sem sessão, o SIGA mostra a tela de login: a extensão só avisa, nunca preenche nem envia.
+  const loginPage = () => [...document.querySelectorAll('input[type="password"]')].some((field) => field.offsetParent !== null);
+  let usedAt = 0;          // último uso da aba pela pessoa, para não recarregar por cima de algo em andamento
+  for (const name of ["keydown", "pointerdown", "wheel"]) window.addEventListener(name, () => { usedAt = Date.now(); }, { capture: true, passive: true });
+  const report = () => post({ __sigaEstado: true, usedAt, templateReady: syncObserved, listReady: !!lastList, sessionLost: !!state.sessionLost || loginPage(), queue: 0,
     current: state.current, sent: state.sent, checked: state.checked, errors: state.errors.slice(-3) });
   const fail = (text) => { state.errors.push(`${new Date().toLocaleTimeString("pt-BR")} ${String(text).slice(0, 140)}`); if (state.errors.length > 10) state.errors.shift(); };
 
@@ -158,5 +162,6 @@
   };
 
   setInterval(report, 20000);
+  window.addEventListener("load", () => setTimeout(report, 1500));
   report();
 })();

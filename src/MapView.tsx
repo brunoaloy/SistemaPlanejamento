@@ -3,7 +3,8 @@ import L from 'leaflet';
 import NetworkLayer from './NetworkLayer';
 import {geoText,gps,kmlNote,noGpsBox,orderTags} from './orderTags';
 import 'leaflet/dist/leaflet.css';
-import {MapPinned,RefreshCw,Map as MapIcon,Activity,Route,Save} from 'lucide-react';
+import Fold from './mobile/Fold';
+import {MapPinned,RefreshCw,Map as MapIcon,Activity,Route,Save,ExternalLink} from 'lucide-react';
 import {br} from './calendarDates';
 import type {Submit} from './SmartPlanning';
 import './intelligence.css';
@@ -199,6 +200,7 @@ export default function MapView({teams,initialDate,initialTeam,canPlan=false,sub
  const sigaTime=siga?.toLocaleString('pt-BR',sigaOld?{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'}:{hour:'2-digit',minute:'2-digit'});
  return <div className="intelligence-page">
   <section className="panel">
+   <Fold title={`Filtros · ${br(range.start)}${team?' · '+team:''}`}>
    <div className="intelligence-controls">
     <label>Data<input type="date" value={range.start} onChange={event=>setRange({start:event.target.value,end:event.target.value})}/></label>
     <label>Pesquisar ordem<input type="search" inputMode="numeric" placeholder="Ex.: 6001310442" value={search} onChange={event=>{fitNext.current=true;setMode(previous=>previous==='route'?'points':previous);setSearch(event.target.value.replace(/\D/g,''))}}/></label>
@@ -211,12 +213,13 @@ export default function MapView({teams,initialDate,initialTeam,canPlan=false,sub
     {nearReady&&<label>Até<select value={radius} onChange={event=>setRadius(event.target.value)}><option value="0.5">500 m</option><option value="1">1 km</option><option value="2">2 km</option><option value="5">5 km</option></select></label>}
     <button className="primary" disabled={loading||!range.start} onClick={()=>void load()}><RefreshCw size={15}/> {loading?'Carregando…':'Atualizar'}</button>
    </div>
+   </Fold>
    {error&&<p role="alert" className="warning">{error}</p>}
    {tileError&&<p role="status" className="map-tile-notice">Alguns trechos do mapa de ruas não carregaram.</p>}
    {data&&search.trim()&&!data.points.some(matches)&&!data.no_gps.some(item=>item.order.includes(search.trim()))&&<p role="status" className="warning">Nenhuma ordem com "{search.trim()}" programada em {br(range.start)}{sigaFilter||onlyPhotos?' com os filtros escolhidos':''}. Confira a data.</p>}
    <div className="map-summary">
     {data&&<><b>{sigaFilter||onlyPhotos||search.trim()?data.points.filter(matches).length+' de ':''}{data.points.length} {data.points.length===1?'serviço':'serviços'} no mapa</b>{data.missing?<span>{data.missing} SEM GPS</span>:null}{photoTotal>0&&<span>{photoTotal} com fotos do SIGA</span>}{divergentTotal>0&&<span>{divergentTotal} {divergentTotal===1?'divergência':'divergências'} de retorno</span>}
-    <span className={sigaOld?'map-siga-old':undefined}>{!data.siga_synced_at?'O SIGA ainda não enviou dados':sigaOld?'SIGA sem atualizar desde '+sigaTime:'SIGA atualizado hoje às '+sigaTime}</span></>}
+    <span className={sigaOld?'map-siga-old':undefined}>{!data.siga_synced_at?'O SIGA ainda não enviou dados':sigaOld?'SIGA sem atualizar desde '+sigaTime:'SIGA atualizado hoje às '+sigaTime}</span><a className="map-siga-link" href="https://equatorialenergia.fs.ocs.oraclecloud.com/" target="_blank" rel="noopener noreferrer">Abrir SIGA <ExternalLink size={13} aria-hidden="true"/></a></>}
     <details className="map-legends"><summary>Legenda</summary>
      <div className="map-legend"><b>Status no SIGA</b><span><i style={{background:'#fff',border:'3px solid #16a34a'}}/>Concluído</span><span><i style={{background:'#fff',border:'3px solid #f59e0b'}}/>Iniciado ou em deslocamento</span><span><i style={{background:'#fff',border:'3px solid #dc2626'}}/>Cancelado ou não concluído</span><span><i style={{background:'#fff',border:'1px solid #94a3b8'}}/>Pendente ou sem dado</span></div>
      {shownTeams.length>0&&<div className="map-legend"><b>Equipes</b>{shownTeams.map(code=><span key={code}><i style={{background:colors[code]||'#475569'}}/>{code}</span>)}</div>}

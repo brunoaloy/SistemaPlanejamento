@@ -5,3 +5,11 @@ A captura de atividades e fotos usa uma fila persistente no IndexedDB do navegad
 A API usa o horário da captura para impedir que uma lista antiga sobrescreva um status mais recente. O painel da extensão mostra contagens dos últimos 30 dias. O Mapa permite filtrar concluídas sem foto ou sem retorno Executado no Planejamento. A conclusão do SIGA não gera retorno operacional automaticamente.
 
 A atualização da extensão desempacotada exige recarregá-la no Chrome e recarregar a aba do SIGA. A chave e a configuração já salvas são mantidas. O envio utiliza apenas a API local autorizada. A fila fica na mesma origem da extensão e não deve ser apagada enquanto houver envios pendentes.
+
+## 1.6.0: SIGA em segundo plano
+
+De segunda a sexta, das 7h às 18h, a extensão mantém uma aba fixada do SIGA e a atualiza (F5 comum) quando a lista passa de 10 minutos. Ela não recarrega a aba que está à vista nem a que foi usada nos últimos 10 minutos. Depois de 3 atualizações sem lista, para e avisa.
+
+O login é sempre da pessoa: a extensão não lê, guarda nem preenche a senha. Na tela de login ela mostra SAIU e um aviso; clicar no aviso abre a aba do SIGA. A opção "Manter o SIGA aberto em segundo plano", no painel da extensão, desliga tudo isso.
+
+Funciona com o Chrome aberto neste computador. Para atualizar: `chrome://extensions`, botão de recarregar na Ponte SIGA.
