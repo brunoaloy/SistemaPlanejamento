@@ -108,6 +108,9 @@
 .shell .cal-scroll { background:var(--surface); border-radius:15px; }
 .shell .cal-grid { grid-template-columns:136px repeat(var(--calendar-days,7),minmax(123px,1fr)); padding:0 6px 6px 0; }
 .shell .cal-grid[data-period=day] { grid-template-columns:150px minmax(205px,1fr); }
+/* A grade precisa ter a largura de todos os dias: a coluna das equipes só fica fixa dentro dela. */
+.shell .cal-grid:not([data-period=day]) { min-width:calc(142px + var(--calendar-days,7) * 123px); }
+.shell .cal-grid :is(.cal-team,.cal-corner) { box-shadow:1px 0 0 var(--border); }
 .shell .cal-grid .cal-corner,.shell .cal-grid .cal-day {
   display:flex; align-items:center; justify-content:center; gap:6px;
   font-size:13px; padding:12px 5px; font-weight:550; color:var(--muted); border-bottom:0;
