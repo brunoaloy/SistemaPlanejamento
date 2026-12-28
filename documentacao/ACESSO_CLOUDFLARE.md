@@ -17,6 +17,8 @@ O sistema não fica aberto na internet: só entra quem tiver o aplicativo, um e-
 - **Ok da TI:** confirmado pelo Bruno em 28/12/2026.
 - **Parte 4:** túnel `planejamento` e rota `192.168.45.152/32` criados. Serviço `cloudflared` ligado neste PC às 09:58, com início automático.
 - **Pendência:** o túnel aparece como *Degradado*, com 1 de 4 conexões (via São Paulo). As outras três, por UDP/QUIC, são encerradas no início; a causa ainda não foi confirmada. A saída TCP 7844 funciona, então a alternativa é trocar o protocolo para `http2`. Avaliar depois do teste no celular.
+- **Túnel corrigido:** com HTTP/2, 4 de 4 conexões às 10:21.
+- **Decisão:** manter só o acesso privado. O site com domínio próprio fica para depois do lançamento de 04/01/2027; exige comprar um domínio e a autorização da TI para abrir na internet.
 - **Celular do Bruno (iPhone):** registrado às 10:06 e abriu a tela de login pelo túnel às 10:07. Falta entrar com o login do sistema, provar que não abre com o aplicativo desconectado e terminar a Parte 6.
 
 ## Antes de começar: pedido para a TI

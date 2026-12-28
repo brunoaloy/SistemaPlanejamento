@@ -1,5 +1,6 @@
 import {useEffect,useMemo,useRef,useState} from 'react';
 import L from 'leaflet';
+import {closeMap} from './closeMap';
 import NetworkLayer from './NetworkLayer';
 import {geoText,gps,kmlNote,noGpsBox,orderTags,type OrderSpot} from './orderTags';
 import 'leaflet/dist/leaflet.css';
@@ -40,7 +41,7 @@ export default function AreaMap({canPlan,onSchedule}:{canPlan:boolean;onSchedule
   const instance=L.map(element.current,{preferCanvas:true}).setView([-29.8,-50.1],9);map.current=instance;
   L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,referrerPolicy:'strict-origin-when-cross-origin',attribution:'&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'}).addTo(instance);
   layer.current=L.layerGroup().addTo(instance);tags.current=orderTags(instance);lost.current=noGpsBox(instance);setBoard(instance);
-  return ()=>{instance.remove();map.current=null};
+  return ()=>{closeMap(instance);map.current=null};
  },[]);
  const byType=useMemo(()=>data?data.points.filter(point=>(!type||data.types[point[2]]===type)&&(!owner||point[10]===2||point[10]===(owner==='VP'?0:1))):[],[data,type,owner]);
  const visible=useMemo(()=>byType.filter(point=>shown[point[3]]),[byType,shown]);

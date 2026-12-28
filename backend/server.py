@@ -355,6 +355,11 @@ def pending_page(c,user,category,team,search,limit,offset):
   sources=latest_service_payloads(c,(row['execution_order'] for row in rows))
  return {'total':total,'items':[{**dict(row),'description':(sources.get(row['execution_order']) or {}).get('DESCRIÇÃO DA AÇÃO P/ DEF') or ''} for row in rows]}
 
+def pending_counts(c,user,team,search):
+ """Total de cada aba, pela mesma conta da lista e com o mesmo escopo de acesso."""
+ seen=[*PENDING_FILTERS]+([] if user.get('profile') and not user['can_view_values'] else ['unpriced'])
+ return {category:pending_page(c,user,category,team,search,10,0)['total'] for category in seen}
+
 def coordinates(source):
  lat=parse_coordinate(source.get('LATITUDE DEFEITO'),90); lng=parse_coordinate(source.get('LONGITUDE DEFEITO'),180)
  return (lat,lng) if lat is not None and lng is not None else None
@@ -3959,6 +3964,7 @@ class Handler(BaseHTTPRequestHandler):
   if path=='/api/operations/pending':
    try:
     with database() as c:
+     if q.get('category')==['counts']: return send(self,200,{'counts':pending_counts(c,self.user,q.get('team',[''])[0],q.get('q',[''])[0])})
      return send(self,200,pending_page(c,self.user,q.get('category',['overdue'])[0],q.get('team',[''])[0],q.get('q',[''])[0],int(q.get('limit',['25'])[0]),int(q.get('offset',['0'])[0])))
    except PermissionError as error: return send(self,403,{'error':str(error)})
    except ValueError as error: return send(self,400,{'error':str(error)})

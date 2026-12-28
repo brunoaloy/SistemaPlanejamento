@@ -1,6 +1,7 @@
 import {useEffect,useState} from 'react';
 import {Search,RefreshCw,ArrowUpRight,ClipboardList,Filter} from 'lucide-react';
 import {br} from './calendarDates';
+import HeaderSlot from './HeaderSlot';
 
 const categories=[
  {id:'overdue',label:'Sem retorno'},
@@ -29,6 +30,7 @@ export default function PendingCenter({userId,canViewValues,teams,onOpenOrder,on
  const [page,setPage]=useState(0);
  const [revision,setRevision]=useState(0);
  const [result,setResult]=useState<Result|null>(null);
+ const [counts,setCounts]=useState<Partial<Record<Category,number>>>({});
  const [loading,setLoading]=useState(true);
  const [error,setError]=useState('');
  const [saved,setSaved]=useState(false);
@@ -42,13 +44,20 @@ export default function PendingCenter({userId,canViewValues,teams,onOpenOrder,on
   }).catch(reason=>{if(!controller.signal.aborted)setError(reason instanceof Error?reason.message:'Falha ao consultar.')}).finally(()=>{if(!controller.signal.aborted)setLoading(false)});
   return ()=>controller.abort();
  },[filters,page,revision,editorOpen]);
+ // As quantidades seguem a equipe e a busca aplicadas; se falharem, as abas continuam sem número.
+ useEffect(()=>{
+  const controller=new AbortController();setCounts({});
+  fetch('/api/operations/pending?'+new URLSearchParams({category:'counts',team:filters.team,q:filters.q}),{signal:controller.signal})
+   .then(response=>response.ok?response.json():null).then(data=>{if(data&&!controller.signal.aborted)setCounts(data.counts)}).catch(()=>{});
+  return ()=>controller.abort();
+ },[filters.team,filters.q,revision,editorOpen]);
  function update(next:Filters){setDraft(next);setFilters(next);setPage(0);setResult(null);setSaved(false)}
  function apply(event:React.FormEvent){event.preventDefault();update(draft)}
  function save(){try{localStorage.setItem(storageKey,JSON.stringify(filters));setSaved(true)}catch{setError('Não foi possível guardar o filtro neste navegador.')}}
  const count=result?.total||0,pages=Math.max(1,Math.ceil(count/filters.limit));
  return <section className="panel pending-center">
-  <div className="panelhead"><div><p>Consulte e abra as ordens que precisam de revisão.</p></div><button type="button" disabled={loading} onClick={()=>setRevision(x=>x+1)}><RefreshCw size={15}/> Atualizar</button></div>
-  <div className="pending-tabs" role="tablist" aria-label="Categoria da pendência">{visibleCategories.map(item=><button type="button" role="tab" aria-selected={filters.category===item.id} key={item.id} onClick={()=>update({...draft,category:item.id})}>{item.label}</button>)}</div>
+  <HeaderSlot><div className="panelhead"><div><p>Consulte e abra as ordens que precisam de revisão.</p></div><button type="button" disabled={loading} onClick={()=>setRevision(x=>x+1)}><RefreshCw size={15}/> Atualizar</button></div></HeaderSlot>
+  <div className="pending-tabs" role="tablist" aria-label="Categoria da pendência">{visibleCategories.map(item=><button type="button" role="tab" aria-selected={filters.category===item.id} key={item.id} onClick={()=>update({...draft,category:item.id})}>{item.label}<span className="pending-count">{counts[item.id]?.toLocaleString('pt-BR')}</span></button>)}</div>
   <form className="pending-filters" onSubmit={apply}>
    <label className="search"><Search size={16}/><input value={draft.q} placeholder="Pesquisar ordem ou equipe" onChange={event=>setDraft(previous=>({...previous,q:event.target.value}))}/></label>
    <label>Equipe<select value={draft.team} onChange={event=>setDraft(previous=>({...previous,team:event.target.value}))}><option value="">Todas</option>{teams.map(team=><option key={team}>{team}</option>)}</select></label>

@@ -4,6 +4,8 @@ import NetworkLayer from './NetworkLayer';
 import {geoText,gps,kmlNote,noGpsBox,orderTags} from './orderTags';
 import 'leaflet/dist/leaflet.css';
 import Fold from './mobile/Fold';
+import {useMobile} from './mobile/useMobile';
+import {closeMap} from './closeMap';
 import {MapPinned,RefreshCw,Map as MapIcon,Activity,Route,Save,ExternalLink} from 'lucide-react';
 import {br} from './calendarDates';
 import type {Submit} from './SmartPlanning';
@@ -22,6 +24,7 @@ type NearData={team:string;date:string;stops:number;total:number;items:Near[]};
 type MapMode='points'|'heat'|'route';
 
 export default function MapView({teams,initialDate,initialTeam,canPlan=false,submit,onChanged}:{teams:string[];initialDate?:string;initialTeam?:string;canPlan?:boolean;submit?:Submit;onChanged?:()=>void}){
+ const mobile=useMobile();
  const [range,setRange]=useState(()=>{const day=initialDate||dateKey(new Date());return {start:day,end:day}});
  const [mode,setMode]=useState<MapMode>('points');
  const [route,setRoute]=useState<RoutePreview|null>(null);
@@ -67,7 +70,7 @@ export default function MapView({teams,initialDate,initialTeam,canPlan=false,sub
    setViewer({photos:links.map(item=>item.getAttribute('href')||''),index:links.indexOf(link),title:link.dataset.title||''});
   };
   container.addEventListener('click',openPhoto,true);
-  return ()=>{container.removeEventListener('click',openPhoto,true);map.current?.remove();map.current=null};
+  return ()=>{container.removeEventListener('click',openPhoto,true);closeMap(map.current);map.current=null};
  },[]);
  const fitNext=useRef(true);
  const filters=useRef({range,team});filters.current={range,team};
@@ -201,9 +204,9 @@ export default function MapView({teams,initialDate,initialTeam,canPlan=false,sub
  return <div className="intelligence-page">
   <section className="panel">
    <Fold title={`Filtros · ${br(range.start)}${team?' · '+team:''}`}>
-   <div className="intelligence-controls">
+   <div className="intelligence-controls map-filters">
     <label>Data<input type="date" value={range.start} onChange={event=>setRange({start:event.target.value,end:event.target.value})}/></label>
-    <label>Pesquisar ordem<input type="search" inputMode="numeric" placeholder="Ex.: 6001310442" value={search} onChange={event=>{fitNext.current=true;setMode(previous=>previous==='route'?'points':previous);setSearch(event.target.value.replace(/\D/g,''))}}/></label>
+    <label>Pesquisar ordem<input type="search" inputMode="numeric" placeholder={mobile?'Ex.: 6001310442':'Pesquisar ordem'} value={search} onChange={event=>{fitNext.current=true;setMode(previous=>previous==='route'?'points':previous);setSearch(event.target.value.replace(/\D/g,''))}}/></label>
     <label>Equipe<select value={team} onChange={event=>setTeam(event.target.value)}><option value="">Todas</option>{teams.map(code=><option key={code} value={code}>{code}</option>)}</select></label>
     <label>Status no SIGA<select value={sigaFilter} onChange={event=>{fitNext.current=true;setMode(previous=>previous==='route'?'points':previous);setSigaFilter(event.target.value)}}><option value="">Todos</option><option value="concluido">Somente concluídas</option><option value="divergente">Concluídas sem retorno Executado</option><option value="sem-foto">Concluídas sem foto</option><option value="andamento">Iniciadas ou em deslocamento</option><option value="pendente">Pendentes</option><option value="problema">Canceladas ou não concluídas</option><option value="sem">Sem dado do SIGA</option></select></label>
     <div className="map-checks">

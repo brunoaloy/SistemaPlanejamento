@@ -35,7 +35,7 @@ export default function ShutdownNotice({mine,pinned,onOpenDay}:{mine:string[];pi
  // Uma equipe ou ordem nova no mesmo dia faz o aviso voltar.
  const signature=JSON.stringify([data.date,data.items.map(item=>[item.teams,item.orders])]);
  if(!pinned&&seen===signature)return null;
- return <section className="shutdown-notice" role="alert"><Zap size={22} aria-hidden="true"/>
+ return <section className="shutdown-notice" data-compact={pinned?undefined:true} role="alert"><Zap size={22} aria-hidden="true"/>
   <div><h2>{data.items.length===1?'Hoje tem desligamento':`Hoje tem ${data.items.length} desligamentos`}</h2>
    {data.items.map((item,index)=><p key={index}>{item.teams.map((code,position)=><span key={code}>{position>0&&', '}{mine.includes(code)?<b>{code}</b>:code}</span>)}{item.si?` · ${siLabel(item.si)}`:item.orders.length?` · Ordem ${item.orders.join(', ')}`:''}</p>)}
   </div>
