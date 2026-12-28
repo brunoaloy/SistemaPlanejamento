@@ -77,6 +77,22 @@ function GeoNovoEditor({
   );
 }
 
+type BaseSummary = { open: number; executed: number; excluded: number; stored: number };
+/** Reparte a base inteira; a aba aberta traz a própria contagem e a outra é o que sobra. */
+function baseSummary(
+  view: string,
+  data?: { database_rows: number; stored_rows: number; excluded_orders: number }
+): BaseSummary | null {
+  if (!data) return null;
+  const other = Math.max(0, data.stored_rows - data.database_rows - data.excluded_orders);
+  return {
+    open: view === 'executed' ? other : data.database_rows,
+    executed: view === 'executed' ? data.database_rows : other,
+    excluded: data.excluded_orders,
+    stored: data.stored_rows,
+  };
+}
+
 export function DatabaseView({
   operatorName,
   onNotice,
@@ -103,6 +119,7 @@ export function DatabaseView({
   const [headers, setHeaders] = useState<string[]>([]),
     [rows, setRows] = useState<any[]>([]),
     [total, setTotal] = useState(0),
+    [summary, setSummary] = useState<BaseSummary | null>(null),
     [page, setPage] = useState(0),
     [pageSize, setPageSize] = useState(25),
     [options, setOptions] = useState<Record<string, string[]>>({}),
@@ -193,6 +210,7 @@ export function DatabaseView({
       setHeaders(d.headers || []);
       setRows((d.rows || []).slice(0, nextPageSize));
       setTotal(nextTotal);
+      setSummary(baseSummary(viewMode, d.diagnostics));
       setPage(nextPage);
       setPageSize(nextPageSize);
       if (nextTotal === 0 && d.diagnostics?.database_rows > 0 && !Object.keys(nextFilters).length) {
@@ -644,8 +662,22 @@ export function DatabaseView({
             <div className="dbstatus dbstatus-main">
               <HardDrive />
               <div className="dbstatus-copy">
-                <b>{viewMode === 'executed' ? 'Serviços Executados' : 'Registros originais'}</b>
-                <small>{total.toLocaleString('pt-BR')} registro(s) encontrados</small>
+                <b>
+                  {viewMode === 'executed' ? 'Executadas' : 'A executar'}
+                  {summary && ': ' + (viewMode === 'executed' ? summary.executed : summary.open).toLocaleString('pt-BR')}
+                </b>
+                {summary && (
+                  <small>
+                    {viewMode === 'executed'
+                      ? `A executar: ${summary.open.toLocaleString('pt-BR')}`
+                      : `Executadas: ${summary.executed.toLocaleString('pt-BR')}`}
+                    {summary.excluded > 0 && ` · Excluídas: ${summary.excluded.toLocaleString('pt-BR')}`}
+                    {` · Total na base: ${summary.stored.toLocaleString('pt-BR')}`}
+                  </small>
+                )}
+                {summary && total !== (viewMode === 'executed' ? summary.executed : summary.open) && (
+                  <small className="dbstatus-filtered">{total.toLocaleString('pt-BR')} com os filtros aplicados</small>
+                )}
               </div>
               <div className="dbstatus-actions">
                 {allowEdit && viewMode === 'base' && (
