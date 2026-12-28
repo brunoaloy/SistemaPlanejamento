@@ -58,6 +58,6 @@ export default function NavRail({daily,favorites,groups,section,active,badges,on
     </div>;
    })}</div>
   </nav>
-  <button type="button" className="rail-button rail-account" title="Minha conta" aria-label="Minha conta" aria-current={section==='Configurações'?'page':undefined} onClick={()=>go('Configurações')}><UserRound size={19} aria-hidden="true"/><span className="rail-label">Conta</span></button>
+  <button type="button" className="rail-button rail-account" title="Meu perfil" aria-label="Meu perfil" aria-current={section==='Configurações'?'page':undefined} onClick={()=>go('Configurações')}><UserRound size={19} aria-hidden="true"/><span className="rail-label">Perfil</span></button>
  </aside>;
 }

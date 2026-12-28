@@ -12,7 +12,7 @@ const vite = await createServer({
   esbuild: { jsx: 'automatic' },
 });
 after(() => vite.close());
-const { profileSectionAllowed } = await vite.ssrLoadModule('/src/accounts/permissions.ts');
+const { profileSectionAllowed, accountAbilities } = await vite.ssrLoadModule('/src/accounts/permissions.ts');
 const { calendarServiceTotal, calendarExecutionGoal } = await vite.ssrLoadModule('/src/planning/calendarSummary.ts');
 const { programNeedsShutdown, needsSchedule } = await vite.ssrLoadModule('/src/planning/intervention.ts');
 const { bulkReady } = await vite.ssrLoadModule('/src/planning/models.ts');
@@ -25,6 +25,17 @@ test('menu distingue administração, supervisão e visualização financeira', 
   assert.equal(profileSectionAllowed(supervisor, 'Atualizar sistema'), false);
   assert.equal(profileSectionAllowed({ ...supervisor, can_view_values: false }, 'Relatórios'), false);
   assert.equal(profileSectionAllowed({ role: 'admin' }, 'Atualizar sistema'), true);
+});
+
+test('perfil mostra só o que o cargo permite, mesmo com módulos marcados', () => {
+  const all = ['planning', 'returns', 'unavailability', 'extra_demands'];
+  const active = (user) => accountAbilities({ role: 'user', write_modules: all, ...user }).filter((item) => item.on).length;
+  assert.equal(active({ profile: 'viewer' }), 0);
+  assert.equal(active({ profile: 'finance', can_view_values: true, can_export: true }), 3);
+  assert.equal(active({ profile: 'planner' }), 3);
+  assert.equal(active({ profile: 'supervisor', can_view_values: true, can_export: true }), 6);
+  assert.equal(active({ profile: 'supervisor', write_modules: ['planning'] }), 1);
+  assert.equal(active({ role: 'admin' }), 8);
 });
 
 test('meta considera o valor executado, mesmo com outras ordens programadas', () => {

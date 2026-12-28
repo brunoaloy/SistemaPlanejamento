@@ -144,7 +144,7 @@ def database():
 SPECIAL_PROFILES=('planner','supervisor','viewer','finance')
 WRITE_MODULES=('planning','returns','unavailability','extra_demands')
 PROFILE_READ={
- '/api/auth/me','/api/account/tutorial','/api/feedback/mine','/api/settings','/api/teams','/api/calendar','/api/unavailabilities',
+ '/api/auth/me','/api/account/profile','/api/account/tutorial','/api/feedback/mine','/api/settings','/api/teams','/api/calendar','/api/unavailabilities',
  '/api/program-services/page','/api/program-services','/api/program-services/lookup',
  '/api/program-services/bulk-preview','/api/extra-demands','/api/extra-demands/cities',
  '/api/my-day','/api/emergency-calendar','/api/services/return-history','/api/services/timeline','/api/activities','/api/map/services','/api/map/nearby','/api/map/network','/api/operations/pending','/api/calendar/route-preview','/api/shutdowns/today','/api/map/unscheduled','/api/planner-handoffs'
@@ -1118,6 +1118,13 @@ def verify_password(password, encoded):
 
 def public_user(row):
  return {**account_profile(row),'status':row['status'],'created_at':row['created_at'],'approved_at':row['approved_at'],'is_primary':bool(row['is_primary']) if 'is_primary' in row.keys() else False,'tutorial_done':row['tutorial_done'] if 'tutorial_done' in row.keys() else 0}
+
+def own_profile(c,user_id):
+ """Dados que só a própria pessoa vê em Meu perfil: criação da conta e sessões em uso."""
+ now=datetime.datetime.now(datetime.timezone.utc)
+ idle=(now-datetime.timedelta(minutes=SESSION_IDLE_MINUTES)).isoformat(timespec='seconds')
+ sessions=c.execute('SELECT COUNT(*) FROM app_sessions WHERE user_id=? AND expires_at>=? AND last_seen_at>=?',(user_id,now.isoformat(timespec='seconds'),idle)).fetchone()[0]
+ return {'created_at':c.execute('SELECT created_at FROM app_users WHERE id=?',(user_id,)).fetchone()[0],'sessions':sessions}
 
 def valid_credentials(display_name,username,password):
  if not display_name or len(display_name)>100: raise ValueError('Informe um nome válido (até 100 caracteres).')
@@ -3912,6 +3919,8 @@ class Handler(BaseHTTPRequestHandler):
    return self._get_activities(path, q)
   if path=='/api/finance/closing':
    return self._get_finance_closing(q)
+  if path=='/api/account/profile':
+   with database() as c: return send(self,200,own_profile(c,self.user['id']))
   if path=='/api/account/tutorial':
    with database() as c: return send(self,200,tutorial_state(c,self.user['id'],self.session_token_hash))
   if path=='/api/sheet-check':

@@ -139,7 +139,7 @@ import { RecordsPagination } from './shared/Pagination';
 import { DatabaseView } from './database/DatabaseView';
 import { SiprogExportChanges } from './planning/SiprogExportChanges';
 import { UserAdminPanel } from './accounts/UserAdminPanel';
-import { AccountSettings } from './accounts/AccountSettings';
+import { ProfilePage } from './accounts/ProfilePage';
 import { ShutdownSelect, OpenPastAll, GpsCell, ShutdownOptions, OpenPastCell } from './planning/LaunchFields';
 import { ProgramSheetSync } from './planning/ProgramSheetSync';
 import { BulkAuditDialog } from './planning/BulkAuditDialog';
@@ -1139,7 +1139,8 @@ setProgramConflict(false);setModalDirty(false);setEditing(p);setOs(p.execution_o
  {section==='Agente moderador'&&currentUser.role==='admin'&&<AgentPanel/>}
  {section==='Assistente de IA'&&profileSectionAllowed(currentUser,section)&&<Assistant/>}
  {section==='Usuários'&&currentUser.role==='admin'?<UserAdminPanel onNotice={setNotice} teams={teams}/>:null}
- {section==='Configurações'?<AccountSettings user={currentUser} onLogout={logout} onNotice={setNotice}/>:null}
+ {section==='Configurações'?<ProfilePage user={currentUser} onLogout={logout} onNotice={setNotice} onPhoto={version=>setCurrentUser(user=>user&&{...user,avatar_version:version})}
+  screens={[{label:'Dia a dia',names:dailyItems.map(([name])=>name as string)},...navigationGroups.map(group=>({label:group.label as string,names:group.items.map(([name])=>name as string)}))].map(group=>({...group,names:group.names.filter(name=>profileSectionAllowed(currentUser,name))})).filter(group=>group.names.length>0)}/>:null}
  {!['Meu dia','Apresentação','Atividades','Atualizar sistema','Pendências','Visão Geral','Calendário','Agenda de emergências','Indisponibilidades','Demandas Extras','Cadastro de serviços','Base de dados','Serviços Executados','Ordens excluídas','Equipes','Configurações','Elisandro','Usuários','Relatos','Meus relatos','Versões','Chat dos admins','Central operacional','Inteligência operacional','Planejamento inteligente','Agente moderador','Assistente de IA','Mapa','Relatórios','Valores','Produção','Orçamento','Fechamento'].includes(section)?<section className="panel empty"><Settings/><b>{section}</b><span>Área prevista para etapa futura.</span></section>:null}
  <footer>
   <div>© 2026 Sistema de Planejamento V1.3.0. Todos os direitos reservados.</div>

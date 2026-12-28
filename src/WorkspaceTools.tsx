@@ -1,5 +1,5 @@
 import {useEffect,useRef,useState,type ReactNode} from 'react';
-import {Search,Bell,Maximize2,Minimize2,X,ArrowRight,Settings,LogOut,MessageSquare,FileText} from 'lucide-react';
+import {Search,Bell,Maximize2,Minimize2,X,ArrowRight,UserRound,LogOut,MessageSquare,FileText} from 'lucide-react';
 import './workspace.css';
 
 type SearchResult={id:number;execution_order:string;team_code:string;scheduled_date:string;lookup?:{descricao?:string}};
@@ -92,7 +92,7 @@ export function AccountMenu({name,role,photo,onNavigate,onLogout,children}:{name
   <dialog className="workspace-dialog account-dialog" ref={menu}>
    <div className="workspace-dialog-heading"><div><h2>{name}</h2><p>{role}</p></div><button aria-label="Fechar menu da conta" onClick={()=>menu.current?.close()}><X size={18}/></button></div>
    {children}
-   <button className="notification-line" onClick={()=>{menu.current?.close();onNavigate('Configurações')}}><Settings size={18}/> Minha conta e senha</button>
+   <button className="notification-line" onClick={()=>{menu.current?.close();onNavigate('Configurações')}}><UserRound size={18}/> Meu perfil e senha</button>
    <button className="notification-line" onClick={()=>{menu.current?.close();onNavigate('Meus relatos')}}><MessageSquare size={18}/> Meus relatos</button>
    <button className="notification-line" onClick={()=>{menu.current?.close();onNavigate('Versões')}}><FileText size={18}/> Novidades e versões</button>
    <button className="notification-line" onClick={()=>{menu.current?.close();onLogout()}}><LogOut size={18}/> Sair da conta</button>

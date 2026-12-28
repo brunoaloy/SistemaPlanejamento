@@ -32,7 +32,7 @@ export function sectionLabel(name: string) {
     : name === 'Demandas Extras'
       ? 'Demandas extras'
       : name === 'Configurações'
-        ? 'Minha conta'
+        ? 'Meu perfil'
         : name;
 }
 export function profileSectionAllowed(user: AuthUser | null, section: string) {
@@ -70,5 +70,21 @@ export function profileSectionAllowed(user: AuthUser | null, section: string) {
     return user.profile === 'supervisor';
   if (section === 'Relatórios') return !!user.can_view_values;
   return false;
+}
+/** O que a conta consegue fazer de fato: cargo e módulos juntos, como em _profile_access no servidor. */
+export function accountAbilities(user: AuthUser) {
+  const free = !user.profile;
+  const writes = (module: string, ...profiles: AccountProfile[]) =>
+    free || (profiles.includes(user.profile!) && !!user.write_modules?.includes(module));
+  return [
+    { label: 'Programar serviços', on: writes('planning', 'planner', 'supervisor') },
+    { label: 'Registrar retornos de campo', on: writes('returns', 'supervisor') },
+    { label: 'Cadastrar indisponibilidades', on: writes('unavailability', 'planner', 'supervisor') },
+    { label: 'Lançar demandas extras', on: writes('extra_demands', 'planner', 'supervisor') },
+    { label: 'Ver valores em reais', on: free || !!user.can_view_values },
+    { label: 'Exportar planilhas', on: free || !!user.can_export },
+    { label: 'Fazer o fechamento financeiro', on: profileSectionAllowed(user, 'Fechamento') },
+    ...(user.role === 'admin' ? [{ label: 'Administrar contas e sistema', on: true }] : []),
+  ];
 }
 export type AuthMode = 'loading' | 'setup' | 'login' | 'register' | 'pending' | 'app';

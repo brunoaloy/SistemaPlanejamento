@@ -159,6 +159,13 @@ class GoogleImportTest(unittest.TestCase):
         self.assertEqual(self.call("/admin/security/revoke","admin-a",{"user_id":uid})[1]["ended"],1)
         self.assertEqual(self.call("/auth/me","usuario")[0],401)
 
+    def test_own_profile_for_every_role(self):
+        self.assertEqual(self.call("/account/profile")[0], 401)
+        for role in ("viewer", "finance", "supervisor", "planner"):
+            changed = self.call(f"/admin/users/{self.user_ids['usuario']}/role", "admin-a", {"role": role, "team_codes": []})
+            self.assertEqual(changed[0], 200)
+            self.assertEqual(self.call("/account/profile", "usuario"), (200, {"created_at": "2026-01-01", "sessions": 1}))
+
     def test_feedback_owner_visibility(self):
         message={"kind":"improvement","title":"Example","description":"Details","module":"Calendar"}
         self.assertEqual(self.call("/feedback","usuario",message)[0],201)

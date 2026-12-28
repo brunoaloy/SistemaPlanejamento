@@ -3,6 +3,7 @@ import {Bot,Camera,ClipboardCheck,ClipboardList,EyeOff,MessageSquare,Send,Volume
 import {playChatSound} from './ChatNotifier';
 import {ImageDrafts,ImagePicker,ImageStrip,useImages} from './ImageAttach';
 import MissingReturns from './MissingReturns';
+import {saveAvatar} from './shared/avatar';
 import './adminChat.css';
 
 type Status='open'|'in_progress'|'resolved';
@@ -25,17 +26,6 @@ const when=(value:string)=>{
 const initials=(name:string)=>name.split(/\s+/).filter(Boolean).slice(0,2).map(part=>part[0]).join('').toUpperCase()||'?';
 const hue=(name:string)=>[...name].reduce((sum,char)=>sum+char.charCodeAt(0),0)%360;
 
-// Reduz a foto escolhida para 256×256 (recorte central) em JPG antes de enviar.
-async function squareJpeg(file:File){
- const url=URL.createObjectURL(file);
- try{
-  const image=await new Promise<HTMLImageElement>((resolve,reject)=>{const img=new Image();img.onload=()=>resolve(img);img.onerror=()=>reject(Error('Não foi possível ler a imagem.'));img.src=url});
-  const side=Math.min(image.naturalWidth,image.naturalHeight);
-  const canvas=document.createElement('canvas');canvas.width=canvas.height=256;
-  canvas.getContext('2d')!.drawImage(image,(image.naturalWidth-side)/2,(image.naturalHeight-side)/2,side,side,0,0,256,256);
-  return canvas.toDataURL('image/jpeg',0.85);
- }finally{URL.revokeObjectURL(url)}
-}
 
 // Chat interno dos administradores, com a caixa de chamados ao lado.
 // Números de ordem no texto viram botões que abrem o histórico da ordem.
@@ -176,10 +166,7 @@ export default function AdminChat({onOrder,onOpenReports,onOpenOrder,onReturn,so
  async function changePhoto(file:File|undefined){
   if(!file)return;
   try{
-   const image=await squareJpeg(file);
-   const response=await fetch('/api/account/avatar',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({image})});
-   const result=await response.json().catch(()=>({}));
-   if(!response.ok)throw Error(result.error||'Falha ao enviar a foto.');
+   await saveAvatar(file);
    onPhoto();await load();
   }catch(failure){setError(failure instanceof Error?failure.message:'Falha ao enviar a foto.')}
   finally{if(picker.current)picker.current.value=''}
