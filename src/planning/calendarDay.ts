@@ -1,7 +1,6 @@
 import type { Program, Unavailability, ExtraDemand } from './models';
 import type { Shutdown } from '../Shutdowns';
 import { brlRound, calendarServiceTotal } from './calendarSummary';
-import { goalPercent } from '../teamGoals';
 
 type DayData = {
   team: string;
@@ -13,12 +12,14 @@ type DayData = {
   shutdowns: Shutdown[];
   limit?: number;
   target?: number;
+  /** Porcentagem mínima da meta que o valor programado deve alcançar. */
+  goalFloor?: number;
 };
 
 // Cada programação é contada na sua equipe. Uma demanda extra ou um apoio
 // isolado aparece no calendário, mas não gera serviço nem receita adicional.
 export function calendarDay(data: DayData) {
-  const { programs, extras, unavailable, shutdowns, limit, day, today } = data;
+  const { programs, extras, unavailable, shutdowns, limit, day, today, target, goalFloor } = data;
   const total = calendarServiceTotal(programs);
   const conflict =
     (programs.length > 0 || extras.length > 0) &&
@@ -27,10 +28,22 @@ export function calendarDay(data: DayData) {
     );
   const overdue = day < today && programs.some(p => !p.status?.trim() && !p.program_return_history?.length);
   const overCapacity = limit !== undefined && programs.length > limit;
+  // Só de hoje em diante e com todos os preços conhecidos. Dia de desligamento
+  // costuma ter poucas ordens de propósito, por isso não entra.
+  const belowGoal =
+    goalFloor !== undefined &&
+    !!target &&
+    day >= today &&
+    programs.length > 0 &&
+    !shutdowns.length &&
+    !total.excluded &&
+    total.cents * 100 < target * goalFloor;
+  const goalNote = belowGoal ? Math.floor((total.cents * 100) / target!) + '% da meta' : '';
   const alerts = [
     conflict && 'Conflito de disponibilidade',
     overdue && 'Falta retorno',
     overCapacity && 'Acima de ' + limit + ' serviços',
+    belowGoal && 'Programado: ' + goalNote,
   ].filter(Boolean) as string[];
   return {
     ...data,
@@ -38,6 +51,8 @@ export function calendarDay(data: DayData) {
     conflict,
     overdue,
     overCapacity,
+    belowGoal,
+    goalNote,
     alerts,
     filled: !!(programs.length || extras.length || unavailable.length || shutdowns.length),
     off: [...new Set(unavailable.map(item => item.type))].join(', '),
@@ -82,6 +97,6 @@ export function loadLabel(cell: CalendarDay, metric: LoadMetric) {
   if (metric === 'services' || metric === 'executed') return String(value);
   const partial = metric === 'produced' ? cell.total.executedExcluded : cell.total.excluded;
   const label =
-    metric === 'ratio' ? goalPercent(cell.total.cents, cell.target!) : brlRound.format(value / 100);
+    metric === 'ratio' ? Math.floor((cell.total.cents * 100) / cell.target!) + '%' : brlRound.format(value / 100);
   return label + (partial ? '*' : '');
 }

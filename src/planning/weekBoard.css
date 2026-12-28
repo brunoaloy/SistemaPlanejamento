@@ -66,7 +66,7 @@
 }
 .week-board .wb-scroll {
   overflow: auto;
-  max-height: max(290px, calc(100dvh - 410px));
+  max-height: max(290px, calc(100dvh - 268px));
   scroll-padding: 56px 4px 6px 148px;
   border: 1px solid var(--border);
   border-radius: 13px;
@@ -76,7 +76,7 @@
   display: grid;
   grid-template-columns: 148px repeat(7,minmax(104px,1fr));
   grid-template-rows: 46px;
-  grid-auto-rows: minmax(83px, auto);
+  grid-auto-rows: minmax(66px, auto);
 }
 .week-board :is(.wb-corner,.wb-day,.wb-end),
 .shell .week-board button.wb-team {
@@ -110,8 +110,8 @@
 .shell .week-board button.wb-team {
   left: 0;
   z-index: 1;
-  padding: 9px 10px;
-  gap: 3px;
+  padding: 4px 10px;
+  gap: 0;
   flex-direction: column;
   align-items: stretch;
   text-align: left;
@@ -136,7 +136,7 @@
   place-content: center stretch;
   justify-items: center;
   grid-template-rows: 36px 17px;
-  row-gap: 5px;
+  row-gap: 3px;
   padding: 0;
   border-bottom: 1px solid var(--border);
   border-left: 1px solid color-mix(in srgb,var(--border) 45%,transparent);
@@ -160,7 +160,7 @@
   position: absolute;
   left: 0;
   right: 0;
-  top: calc(50% - 11px);
+  top: calc(50% - 10px);
 }
 .week-board .wb-cell[data-first]::before { left: 50%; }
 .week-board .wb-cell[data-last]::before { right: 50%; }
@@ -223,7 +223,7 @@
 }
 
 /* No mapa, as equipes ficam nas colunas. A escala é relativa à métrica visível. */
-.week-board[data-view=heat] .wb-scroll { scroll-padding-inline: 78px; max-height: max(290px,calc(100dvh - 425px)); }
+.week-board[data-view=heat] .wb-scroll { scroll-padding-inline: 78px; max-height: max(290px,calc(100dvh - 318px)); }
 .week-board[data-view=heat] .wb-grid {
   grid-template-columns: 75px repeat(var(--wb-count),minmax(86px,1fr)) 70px;
   grid-template-rows: 42px;
@@ -279,6 +279,7 @@
 }
 .week-board .wb-preview small { color: var(--muted); font-size: 12px; }
 .week-board .wb-context { flex: 1 1 325px; min-width: 0; overflow-wrap: anywhere; }
+.week-board .wb-alert { color: var(--wb-mark); font-weight: 600; }
 .week-board .wb-status { color: var(--wb-cut); font-weight: 550; }
 .week-board .wb-description { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--muted); }
 .week-board .wb-description strong { color: var(--accent-text); font-weight: 540; }
@@ -313,4 +314,11 @@
   .week-board .wb-day { gap: 3px; }
   .week-board[data-view=heat] .wb-grid { grid-template-columns: 59px repeat(var(--wb-count),minmax(84px,1fr)) 57px; }
   .week-board .wb-head { font-size: 11px; }
+}
+
+/* A barra cabe em uma linha no notebook, e o menu "…" abre para dentro da tela. */
+@media (min-width: 641px) {
+  .shell .cal-tools .search { flex: 1 1 200px; max-width: 330px; }
+  .shell .cal-tools .more-menu { margin-left: auto; }
+  .shell .cal-tools .more-menu > div { right: 0; left: auto; }
 }

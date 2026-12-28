@@ -83,9 +83,8 @@ const sum = (cells: CalendarDay[]) => cells.reduce((n, c) => n + c.total.program
 const metrics = Object.keys(loadMetrics) as LoadMetric[];
 
 function statuses(cell: CalendarDay) {
-  const { shutdowns, shutdownTeams, off, extras, alerts } = cell;
+  const { shutdowns, shutdownTeams, off, extras } = cell;
   return [
-    ...alerts,
     shutdowns.length && 'Desligamento' + (shutdownTeams > 1 ? ' · ' + count(shutdownTeams, 'equipe') : ''),
     off,
     extras.length && count(extras.length, 'extra'),
@@ -115,6 +114,7 @@ function Preview({ cell, matches, finance }: { cell: CalendarDay; matches: Set<n
         <b>
           {team || 'Sem equipe'} · {br(day)}
         </b>
+        {cell.alerts.length > 0 && <span className="wb-alert">{cell.alerts.join(' · ')}</span>}
         {details && <span className="wb-status">{details}</span>}
         {first && (
           <span className="wb-description">
@@ -251,6 +251,7 @@ export default function WeekBoard(props: BoardProps) {
       filled ? count(total.programmed, 'serviço') : 'Livre',
       total.programmed && actual && count(total.executed, 'executado'),
       total.programmed && value && (heat ? loadMetrics[metric] : 'Programado') + ' ' + value,
+      ...alerts,
       statuses(cell),
     ]
       .filter(Boolean)

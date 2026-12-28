@@ -226,6 +226,7 @@ export default function App(){
  const [calendarTeamFilter,setCalendarTeamFilter]=useAccountPreference<string[]>('planejamento.calendar-teams',[],isStringArray,accountId);
  const [capacityLimit,setCapacityLimit]=useAccountPreference('planejamento.capacity-limit',10,(value):value is number=>typeof value==='number'&&Number.isInteger(value)&&value>=1&&value<=100,accountId);
  const [showCapacity,setShowCapacity]=useAccountPreference('planejamento.calendar-capacity',true,(value):value is boolean=>typeof value==='boolean',accountId);
+ const [goalFloor,setGoalFloor]=useAccountPreference('planejamento.goal-floor',80,(value):value is number=>typeof value==='number'&&Number.isInteger(value)&&value>=1&&value<=100,accountId);
  const [mapSelection,setMapSelection]=useState<{date:string;team:string}|undefined>();
  useEffect(()=>{
   if(calendarCell)calendarPanelRef.current?.focus({preventScroll:window.innerWidth>1100});
@@ -874,7 +875,9 @@ setProgramConflict(false);setModalDirty(false);setEditing(p);setOs(p.execution_o
   extras:extraCalendarDays.get(team)?.get(day)??[],
   unavailable:unavailabilities.filter(u=>u.team_code===team&&u.start_date<=day&&u.end_date>=day),
   shutdowns:shutdownsByCell.get(team+'|'+day)??[],
-  limit:showCapacity?capacityLimit:undefined,
+  // Quem vê valores é avisado pela meta; os demais, pela quantidade de serviços.
+  limit:showCapacity&&!canViewCalendarValues?capacityLimit:undefined,
+  goalFloor:showCapacity&&canViewCalendarValues?goalFloor:undefined,
   target:canViewCalendarValues?calendarGoals[team]:undefined,
  });
  const agendaCell=(team:string,day:string):AgendaCell=>{
@@ -1046,7 +1049,7 @@ setProgramConflict(false);setModalDirty(false);setEditing(p);setOs(p.execution_o
    <button type="button" aria-pressed={calendarDisplay==='detail'} onClick={()=>setCalendarDisplay('detail')}>Detalhado</button>
   </div>}
   <button className="calendar-size" type="button" aria-pressed={calendarSize==='compact'} title="Alternar entre altura confortável e compacta" onClick={()=>setCalendarSize(calendarSize==='compact'?'comfortable':'compact')}><Rows3 size={15}/> Compacto</button>
-  {otherMatches>0&&<button type="button" className="svc-clear" onClick={()=>setCalendarAll(true)}>{otherMatches===1?'1 ordem encontrada em outra equipe':`${otherMatches} ordens encontradas em outras equipes`}. Mostrar</button>}{(search||shownTeamFilter.length>0)&&<button type="button" className="svc-clear" onClick={()=>{setSearch('');setCalendarTeamFilter([])}}><X size={15}/> Limpar filtros</button>}<MoreMenu><label className="calendar-capacity-control"><input type="checkbox" checked={showCapacity} onChange={e=>setShowCapacity(e.target.checked)}/> Avisar acima de <input type="number" min="1" max="100" aria-label="Limite diário de serviços por equipe" value={capacityLimit} onChange={e=>{const value=Number(e.target.value);if(Number.isInteger(value)&&value>=1&&value<=100)setCapacityLimit(value)}}/> serviços/dia</label></MoreMenu></div>
+  {otherMatches>0&&<button type="button" className="svc-clear" onClick={()=>setCalendarAll(true)}>{otherMatches===1?'1 ordem encontrada em outra equipe':`${otherMatches} ordens encontradas em outras equipes`}. Mostrar</button>}{(search||shownTeamFilter.length>0)&&<button type="button" className="svc-clear" onClick={()=>{setSearch('');setCalendarTeamFilter([])}}><X size={15}/> Limpar filtros</button>}<MoreMenu><label className="calendar-capacity-control"><input type="checkbox" checked={showCapacity} onChange={e=>setShowCapacity(e.target.checked)}/> {canViewCalendarValues?<>Avisar programado abaixo de <input type="number" min="1" max="100" aria-label="Porcentagem mínima da meta" value={goalFloor} onChange={e=>{const value=Number(e.target.value);if(Number.isInteger(value)&&value>=1&&value<=100)setGoalFloor(value)}}/> % da meta</>:<>Avisar acima de <input type="number" min="1" max="100" aria-label="Limite diário de serviços por equipe" value={capacityLimit} onChange={e=>{const value=Number(e.target.value);if(Number.isInteger(value)&&value>=1&&value<=100)setCapacityLimit(value)}}/> serviços/dia</>}</label></MoreMenu></div>
  {calendarPeriod==='week'&&mobile&&<WeekSwitch view={weekView} change={setWeekView} mobile/>}
  {!weekBoard&&<div className="week-key">
   <span data-color="planned">Programado</span><span data-color="done">Executado</span>
@@ -1068,14 +1071,14 @@ setProgramConflict(false);setModalDirty(false);setEditing(p);setOs(p.execution_o
     <button className="calendar-pin" type="button" aria-pressed={pinnedTeams.includes(t)} aria-label={'Fixar equipe '+(t||'Sem equipe')} title={pinnedTeams.includes(t)?'Desafixar equipe':'Fixar no início da lista'} onClick={()=>togglePin(t)}><b>{t||'Sem equipe'}</b><Pin size={13}/></button><small>{teamKind(t)}</small>{canViewCalendarValues&&calendarGoals[t]!==undefined&&<small title={goalWorkdays?`Referência do mês em ${goalWorkdays} dias trabalhados: ${brlPrice.format(calendarGoals[t]*goalWorkdays/100)}`:undefined}>Meta {brlRound.format(calendarGoals[t]/100)}</small>}</div>
     {calendarDates.map(d=>{
      const day=iso(d);
-     const {programs:dayPrograms,overdue,unavailable,extras,total,overCapacity,target,conflict,
+     const {programs:dayPrograms,overdue,unavailable,extras,total,overCapacity,belowGoal,goalNote,target,conflict,
        shutdowns:dayShutdowns,shutdownTeams,filled}=readDay(t,day);
      const items=dayPrograms.filter(p=>visibleIds.has(p.id)).sort((a,b)=>(a.sequence_no||999999)-(b.sequence_no||999999));
      const share=dayPrograms.length?Math.round(total.executed/dayPrograms.length*100):0;
      const goal=calendarExecutionGoal(target,total);
      return <div key={day} className="cal-cell" data-today={day===currentDay||undefined} data-drop-target={draggedProgram!==null&&canPlan||undefined}
       onDragOver={event=>{if(draggedProgram!==null&&canPlan&&!busy){event.preventDefault();event.dataTransfer.dropEffect='move'}}} onDrop={event=>{event.preventDefault();if(draggedProgram!==null&&!busy)void dropProgram(draggedProgram,t,day)}}>
-      {filled&&<button type="button" className="cal-card" data-state={conflict||overdue||overCapacity?'alert':!dayPrograms.length&&unavailable.length?'off':total.executed>0?'done':'planned'} data-kind={!dayPrograms.length?(unavailable.length?'off':extras.length?'extra':'shutdown'):undefined} data-shutdown={dayShutdowns.length>0||undefined} data-dim={!!search.trim()&&!items.length||undefined}
+      {filled&&<button type="button" className="cal-card" data-state={conflict||overdue||overCapacity||belowGoal?'alert':!dayPrograms.length&&unavailable.length?'off':total.executed>0?'done':'planned'} data-kind={!dayPrograms.length?(unavailable.length?'off':extras.length?'extra':'shutdown'):undefined} data-shutdown={dayShutdowns.length>0||undefined} data-dim={!!search.trim()&&!items.length||undefined}
        aria-pressed={calendarCell?.team===t&&calendarCell?.date===day} onClick={()=>openCalendarCell(t,day)} aria-label={`Detalhes de ${t||'Sem equipe'} em ${br(day)}${dayShutdowns.length?', com desligamento':''}`}>
        {dayShutdowns.length>0&&<span className="cal-flag" title={dayShutdowns.map(item=>item.teams.join(', ')).join(' | ')}><Zap size={13} aria-hidden="true"/>Desligamento{shutdownTeams>1&&<small>{shutdownTeams} equipes</small>}</span>}
        {dayPrograms.length>0&&(!showMoney||calendarDisplay==='detail')&&<b className="cal-service-count">{dayPrograms.length} {dayPrograms.length===1?'serviço':'serviços'}{day<=currentDay&&<small title={`${total.executed} de ${dayPrograms.length} executados (${share}%)`}>{total.executed}/{dayPrograms.length} exec.</small>}</b>}
@@ -1088,6 +1091,7 @@ setProgramConflict(false);setModalDirty(false);setEditing(p);setOs(p.execution_o
        {dayPrograms.length>0&&day<=currentDay&&calendarDisplay==='detail'&&<span className="cal-progress" title={`${total.executed} de ${dayPrograms.length} serviços executados`}><i><b style={{width:share+'%'}}/></i>{share}% dos serviços</span>}
        {conflict&&<span className="cal-note" data-tone="warning">Conflito de disponibilidade</span>}
        {overdue&&<span className="cal-note" data-tone="warning">Falta retorno</span>}
+       {belowGoal&&<span className="cal-note" data-tone="warning">{goalNote}</span>}
        {overCapacity&&<span className="cal-note" data-tone="warning">Acima de {capacityLimit}</span>}
        {extras.length>0&&<span className="cal-note" data-tone="extra"><CirclePlus size={13} aria-hidden="true"/> {extras.length} {extras.length===1?'extra':'extras'}</span>}
        {unavailable.length>0&&<span className="cal-note" data-tone="off" title={unavailable.map(item=>item.description).join(', ')}>{Array.from(new Set(unavailable.map(item=>item.type))).join(', ')}</span>}

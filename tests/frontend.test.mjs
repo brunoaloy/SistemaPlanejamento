@@ -146,6 +146,17 @@ test('alertas de capacidade e retorno podem coexistir', () => {
   assert.equal(cell.alerts.length, 2);
 });
 
+test('aviso de meta só vale de hoje em diante, com preços completos e sem desligamento', () => {
+  const low = { programs: [order(1, 12000)], goalFloor: 80 };
+  assert.deepEqual(fixture(low).alerts, ['Programado: 60% da meta']);
+  assert.equal(fixture({ ...low, programs: [order(1, 16000)] }).belowGoal, false);
+  assert.equal(fixture({ ...low, today: '2026-12-29' }).belowGoal, false);
+  assert.equal(fixture({ ...low, programs: [order(1, 12000), order(2, null)] }).belowGoal, false);
+  assert.equal(fixture({ ...low, shutdowns: [{ teams: ['TESTE'] }] }).belowGoal, false);
+  assert.equal(fixture({ ...low, target: undefined }).belowGoal, false);
+  assert.equal(fixture({ programs: low.programs }).belowGoal, false);
+});
+
 test('sem acesso financeiro, as duas grades omitem preços e metas inclusive nos rótulos', () => {
   for (const metric of ['planned', 'produced', 'ratio']) assert.equal(allowedLoadMetric(metric, false), 'services');
   assert.equal(allowedLoadMetric('executed', false), 'executed');
