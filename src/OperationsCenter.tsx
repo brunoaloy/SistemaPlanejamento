@@ -68,7 +68,7 @@ function DailyHealth({data}:{data:Dashboard}){
  return <section className="panel daily-health">
   <div className="panelhead"><div><h2>Saúde da operação</h2><p>{day.date.split('-').reverse().join('/')} · Indicadores do servidor e das integrações</p></div>
    <button type="button" onClick={()=>window.print()}>Imprimir resumo</button></div>
-  {copy.warning&&<p role="alert" className="notice">{copy.warning} {copy.phase&&phases[copy.phase]&&'Etapa de '+phases[copy.phase]+'.'}</p>}
+  {copy.warning&&<p role="alert" className="health-warning">{copy.warning} {copy.phase&&phases[copy.phase]&&'Etapa de '+phases[copy.phase]+'.'}</p>}
   {copy.same_drive&&<p className="health-warning">Banco e ZIP estão na mesma unidade. Configure uma pasta em outro dispositivo para proteger as cópias.</p>}
   {copy.running&&<p>Backup em andamento.</p>}
   <div className="operations-grid">{items.map(([name,value])=><article key={name} className="operations-metric"><span>{name}</span><strong>{value}</strong></article>)}</div>
