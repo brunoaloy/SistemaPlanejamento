@@ -1480,7 +1480,23 @@ def sheet_check_loop():
   except Exception: LOGGER.exception('Falha na conferência diária com a planilha')
   time.sleep(300)
 
-REASON_NAMES={'POSTE PODRE / POSTE TORTO':'Poste podre','CABO 4 SEM ALMA / MUITA EMENDA':'Cabo 4 sem alma'}
+# Os mesmos nomes da lista de retorno (RETURN_REASONS, em src/teamKinds.ts).
+REASON_NAMES={service_price_key(name):name for name in ('Sem acesso','Poste podre','Fio 6','Cabo 4 sem alma','Clima / Tempo','Falta de tempo em campo','Movido emergencial',
+ 'Desligamento necessário','Sem material','Sem equipamento','Cesto duplo','Oficina mecânica','Carros no local','Outros motivos')}
+REASON_NAMES.update({'POSTE PODRE / POSTE TORTO':'Poste podre','CABO 4 SEM ALMA / MUITA EMENDA':'Cabo 4 sem alma'})
+
+def reason_parts(text):
+ """Motivos de um retorno, {chave: nome}: maiúsculas, acentos e nomes antigos contam como o mesmo motivo."""
+ found={}
+ for part in str(text or '').split(','):
+  key=service_price_key(part)
+  if key:
+   name=REASON_NAMES.get(key) or ' '.join(part.split()); found.setdefault(service_price_key(name),name)
+ return found
+
+def reason_label(names,text):
+ """Um nome só para o conjunto de motivos da ordem; `names` guarda a grafia usada para o que está fora da lista."""
+ return ', '.join(names.setdefault(key,name) for key,name in sorted(reason_parts(text).items()))
 
 def reason_report(c,start,end):
  """Motivos do que não foi executado, por equipe. Uma ordem com dois motivos conta nos dois."""
@@ -1490,11 +1506,7 @@ def reason_report(c,start,end):
   if status=='Executado': entry['executed']+=1
   if status not in ('Não executado','Reprogramar'): continue
   lost+=1; entry['lost']+=1
-  found={}
-  for part in str(row['reason'] or '').split(','):
-   key=service_price_key(part)
-   if key: found.setdefault(service_price_key(REASON_NAMES.get(key,key)),REASON_NAMES.get(key) or ' '.join(part.split()))
-  for key,name in (found or {'':'Sem motivo informado'}).items():
+  for key,name in (reason_parts(row['reason']) or {'':'Sem motivo informado'}).items():
    names.setdefault(key,name); by_team=counts.setdefault(key,{}); by_team[team]=by_team.get(team,0)+1
  position={team:index for index,team in enumerate(PRIMARY_TEAMS)}
  return {'start':start,'end':end,'lost':lost,'scheduled':sum(entry['scheduled'] for entry in teams.values()),'executed':sum(entry['executed'] for entry in teams.values()),
@@ -1603,8 +1615,7 @@ def efficiency_month(c,user,month=None):
    if order in target['excluded']: removed.append(entry); continue
    for item in returns:
     if item['scheduled_date']>=target['since']:
-     for part in str(item['reason'] or '').split(','):
-      name=' '.join(part.split()) or 'Sem motivo informado'; key=service_price_key(name); reasons.setdefault(key,[REASON_NAMES.get(key,name),0])[1]+=1
+     for key,name in (reason_parts(item['reason']) or {'':'Sem motivo informado'}).items(): reasons.setdefault(key,[name,0])[1]+=1
    key=(defect.get('inspection'),defect.get('item')) if defect.get('inspection') and defect.get('item') else order
    defects.setdefault(key,[]).append(entry)
   states=[min((item['state'] for item in items),key=EFFICIENCY_RANK.get) for items in defects.values()]
@@ -2290,7 +2301,7 @@ def weekly_report(c,start,end,include_details=False,meeting=False):
  all_metrics=metrics()
  days={day:metrics() for day in dates}
  teams={team:metrics() for team in PRIMARY_TEAMS}
- reasons={}
+ reasons={}; reason_names={}
  by_team_reasons={}
  by_team_components={}
  by_team_occurrences={}
@@ -2329,7 +2340,7 @@ def weekly_report(c,start,end,include_details=False,meeting=False):
    progress['cents']+=cents or 0
    progress['excluded']+=cents is None
   if status=='Não executado':
-   reason=' '.join(row['reason'].split()) or 'Motivo não informado'
+   reason=reason_label(reason_names,row['reason']) or 'Motivo não informado'
    reasons[reason]=reasons.get(reason,0)+1
    count_item(by_team_reasons,team,reason)
    count_item(by_team_components,team,order_text(source.get('Nº COMP INSPEÇÃO')))
@@ -2554,7 +2565,7 @@ def planning_suggestions(c,user,date,teams,limit=0,radius=5,area='',package='',s
   key=(team,kind)
   if key not in accepted: accepted[key]=planning_team_accepts(team,kind)
   return accepted[key]
- clean=lambda value:' '.join(str(value or '').split()); names={'area':{},'package':{}}; reasons={}; defects=set(defects); labels={}; suspects=[]; lost=[]
+ clean=lambda value:' '.join(str(value or '').split()); names={'area':{},'package':{}}; reasons={}; reason_names={}; defects=set(defects); labels={}; suspects=[]; lost=[]
  counts=dict.fromkeys(('total','ready','no_gps','suspect','blocked','handoff','no_team'),0); items=[]; taken=set(taken)
  # Centro de cada alimentador: posição a mais de 20 km dele e sem vizinha do mesmo alimentador é provável erro de digitação.
  feeders={}
@@ -2572,7 +2583,7 @@ def planning_suggestions(c,user,date,teams,limit=0,radius=5,area='',package='',s
   if row['order'] in waiting: counts['handoff']+=1; continue
   reason=row['reason'] if row['kind'] else ''
   if reason and any(part.strip() and not READY_REASON.search(service_price_key(part)) for part in reason.split(',')):
-   counts['blocked']+=1; reasons[reason]=reasons.get(reason,0)+1
+   counts['blocked']+=1; label_text=reason_label(reason_names,reason); reasons[label_text]=reasons.get(label_text,0)+1
    if not blocked: continue
   if not row['point']: counts['no_gps']+=1; lost.append({'order':row['order'],'geo':pole_label(source),'al':clean(source.get('AL')),'area':place,'description':text}); continue
   feeder=clean(source.get('AL')); center=centers.get(feeder)

@@ -1,5 +1,6 @@
 import importlib.util
 import json
+import re
 import shutil
 import sys
 import unittest
@@ -1558,6 +1559,19 @@ class GoogleImportTest(unittest.TestCase):
         # sair da lista de online ao fechar a página
         self.assertEqual(self.call("/presence/offline","usuario",{})[0],200)
         self.assertNotIn("Usuário",[p["role"] for p in self.call("/admin/notifications","admin-a")[1]["online"]])
+
+    def test_same_reason_with_other_spelling_counts_once(self):
+        app = self.app
+        listed = re.search(r"RETURN_REASONS=\[(.*?)\]", (Path(__file__).resolve().parents[2] / "src/teamKinds.ts").read_text(encoding="utf-8")).group(1)
+        for name in re.findall(r"'([^']+)'", listed): self.assertEqual(list(app.reason_parts(name.upper()).values()), [name])
+        self.assertEqual(app.reason_label({}, "Fio 6, Movido Emergencial"), app.reason_label({}, "movido emergencial,FIO 6"))
+        team = app.PRIMARY_TEAMS[0]
+        reasons = ("Movido Emergencial", "Movido emergencial", "Poste Podre / Poste torto", "POSTE PODRE", "Figueira", "figueira", "")
+        with closing(app.connect()) as db, db:
+            for index, reason in enumerate(reasons):
+                db.execute("INSERT INTO program_services(execution_order,team_code,scheduled_date,status,reason,created_at,updated_at) VALUES(?,?,'2026-12-21','Não executado',?,'2026-12-20','2026-12-20')", (str(6001000031 + index), team, reason))
+            report = app.weekly_report(db, "2026-12-21", "2026-12-27")
+        self.assertEqual({item["label"]: item["count"] for item in report["reasons"]}, {"Movido emergencial": 2, "Poste podre": 2, "Figueira": 2, "Motivo não informado": 1})
 
     def test_ups_by_team_and_day_in_service_list_and_calendar(self):
         team, other = self.app.PRIMARY_TEAMS[:2]; orders = ("6001000021", "6001000022", "6001000023")
