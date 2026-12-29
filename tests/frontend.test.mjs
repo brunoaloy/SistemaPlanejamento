@@ -210,3 +210,13 @@ test('mapa de extras separa os defeitos e conta cada ocorrência uma vez no mesm
   assert.equal(repeated([at(1, 'A'), at(2, 'B', 'near')]).length, 0);
   assert.equal(repeated([at(1, 'A'), at(2, 'B', 'sheet', null)]).length, 0);
 });
+
+test('filtro mostra e pesquisa datas como dia/mês/ano', async () => {
+  const { optionText, optionMatches } = await vite.ssrLoadModule('/src/shared/Filters.tsx');
+  assert.equal(optionText('2026-05-29'), '29/05/2026');
+  assert.equal(optionText('RS-OSO-P001M'), 'RS-OSO-P001M');
+  assert.equal(optionText('__blank__'), 'Sem data / sem status');
+  assert.equal(optionMatches('2026-05-29', '29/05'), true);
+  assert.equal(optionMatches('2026-05-29', '05/2026'), true);
+  assert.equal(optionMatches('2026-05-29', '30/05'), false);
+});

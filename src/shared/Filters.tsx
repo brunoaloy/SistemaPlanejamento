@@ -1,6 +1,15 @@
 import { useState, useRef, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 
+/** Texto da opção na tela: datas como 29/05/2026. O valor do filtro continua o mesmo. */
+export function optionText(value: string) {
+  if (value === '__blank__') return 'Sem data / sem status';
+  return value.replace(/^(\d{4})-(\d{2})-(\d{2})$/, '$3/$2/$1');
+}
+export function optionMatches(value: string, query: string) {
+  return optionText(value).toLocaleLowerCase('pt-BR').includes(query.trim().toLocaleLowerCase('pt-BR'));
+}
+
 export function SearchableSelect({
   value,
   options,
@@ -23,7 +32,7 @@ export function SearchableSelect({
     document.addEventListener('mousedown', fn);
     return () => document.removeEventListener('mousedown', fn);
   }, [open]);
-  const shown = options.filter(x => x.toLocaleLowerCase('pt-BR').includes(query.toLocaleLowerCase('pt-BR')));
+  const shown = options.filter(x => optionMatches(x, query));
   return (
     <div className="searchable-select" ref={ref}>
       <button
@@ -34,7 +43,7 @@ export function SearchableSelect({
           setQuery('');
         }}
       >
-        {value || placeholder}
+        {value ? optionText(value) : placeholder}
         <span>▾</span>
       </button>
       {open && (
@@ -65,7 +74,7 @@ export function SearchableSelect({
                   setOpen(false);
                 }}
               >
-                {x}
+                {optionText(x)}
               </button>
             ))}
             {!shown.length && <small>Nenhuma opção encontrada.</small>}
@@ -99,7 +108,7 @@ export function SearchableMultiFilter({
     document.addEventListener('mousedown', fn);
     return () => document.removeEventListener('mousedown', fn);
   }, [open]);
-  const shown = options.filter(x => x.toLocaleLowerCase('pt-BR').includes(query.toLocaleLowerCase('pt-BR')));
+  const shown = options.filter(x => optionMatches(x, query));
   return (
     <div className="searchable-multi" ref={ref}>
       {!compact && <span>{label}</span>}
@@ -144,7 +153,7 @@ export function SearchableMultiFilter({
                   checked={value.includes(x)}
                   onChange={e => onChange(e.target.checked ? [...value, x] : value.filter(v => v !== x))}
                 />
-                {x === '__blank__' ? 'Sem data / sem status' : x}
+                {optionText(x)}
               </label>
             ))}
             {!shown.length && <small>Nenhuma opção encontrada.</small>}
@@ -221,7 +230,7 @@ export function HeaderColumnFilter({
       document.removeEventListener('keydown', esc);
     };
   }, [open]);
-  const shown = values.filter(v => v.toLocaleLowerCase('pt-BR').includes(query.toLocaleLowerCase('pt-BR')));
+  const shown = values.filter(v => optionMatches(v, query));
   const [visibleCount, setVisibleCount] = useState(100);
   const menu = open
     ? createPortal(
@@ -283,7 +292,7 @@ export function HeaderColumnFilter({
                       onChange(e.target.checked ? [...selected, v] : selected.filter(x => x !== v))
                     }
                   />
-                  <span>{v}</span>
+                  <span>{optionText(v)}</span>
                 </label>
               ))}
               {loading && <small role="status">Carregando opções…</small>}
