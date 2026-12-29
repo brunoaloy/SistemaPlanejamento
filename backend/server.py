@@ -2166,8 +2166,19 @@ def replace_provisional_order(c, old, new):
 def removable_provisional(c, orders):
  return [x for x in orders if not c.execute('SELECT 1 FROM program_services WHERE TRIM(execution_order)=?',(x,)).fetchone()]
 
+PLAN_ALIAS_UNTIL='2027-01-31'
+def plan_aliases(c):
+ """Planos renomeados no sistema (nome antigo -> nome com o ano). A planilha pode continuar com o nome antigo."""
+ try: names=json.loads(app_setting(c,'plan_aliases','{}'))
+ except ValueError: return {}
+ return names if isinstance(names,dict) else {}
+def use_plan_alias(names,data,current=''):
+ # Depois do prazo o nome sem ano passa a ser o do plano novo; só a ordem que já está no plano renomeado continua igual.
+ new=names.get(str(data.get('Pacote_Mês') or '').strip())
+ if new and (new==str(current or '').strip() or datetime.date.today().isoformat()<=PLAN_ALIAS_UNTIL): data['Pacote_Mês']=new
+
 def build_google_preview(c, rows):
- index=orders_by_indexing(c); listed={order_text(r.get('ORDEM DE EXECUÇÃO','')) for r in rows}; replaced=set()
+ names=plan_aliases(c); index=orders_by_indexing(c); listed={order_text(r.get('ORDEM DE EXECUÇÃO','')) for r in rows}; replaced=set()
  results=[]; seen=set(); counts={'new_count':0,'changed_count':0,'same_count':0,'invalid_count':0,'duplicate_count':0}
  for idx,data_in in enumerate(rows,2):
   line=int(data_in.get('_source_line',idx)) if isinstance(data_in,dict) else idx
@@ -2185,6 +2196,7 @@ def build_google_preview(c, rows):
    if PROVISIONAL_ORDER.match(os) and numbered: counts['same_count']+=1; continue
    if os.isdigit(): replaces=next((x for x in provisional if x not in listed and x not in replaced),'')
    if replaces: replaced.add(replaces); oldrow=latest_service(c,replaces)
+  use_plan_alias(names,data,payload(oldrow).get('Pacote_Mês') if oldrow else '')
   if not oldrow:
    results.append({'line':line,'execution_order':os,'kind':'new','issue':'Nova ordem','data':data,'differences':{},'_old_snapshot':None}); counts['new_count']+=1; continue
   old=payload(oldrow)
@@ -5567,7 +5579,7 @@ class Handler(BaseHTTPRequestHandler):
   if not isinstance(headers,list) or not isinstance(rows,list) or not rows: return send(self,400,{'error':'Cole ao menos uma linha com cabeçalho e dados.'})
   results=[]; seen=set(); replaced=set()
   with database() as c:
-   index=orders_by_indexing(c)
+   index=orders_by_indexing(c); names=plan_aliases(c)
    for idx,raw in enumerate(rows,1):
     data={str(k):str(v or '').strip() for k,v in raw.items() if str(k) in headers}
     os=order_text(data.get('ORDEM DE EXECUÇÃO',''))
@@ -5583,6 +5595,7 @@ class Handler(BaseHTTPRequestHandler):
      if any(x in replaced for x in provisional): results.append({'line':idx,'execution_order':os,'kind':'duplicate-paste','issue':'Mesma indexação de outra linha da colagem','data':data,'differences':{}}); continue
      if not oldrow and provisional: replaced.add(provisional[0]); oldrow=latest_service(c,provisional[0]); issue=f'Número novo de {provisional[0]} — requer confirmação'
      elif oldrow: leftovers=removable_provisional(c,provisional)
+    use_plan_alias(names,data,payload(oldrow).get('Pacote_Mês') if oldrow else '')
     if not oldrow: results.append({'line':idx,'execution_order':os,'kind':'new','issue':f'Nova ordem — a indexação já aparece na ordem {numbered[0]}' if numbered else 'Nova ordem','data':data,'differences':{}}); continue
     old=payload(oldrow); diffs={k:{'old':str(old.get(k,'') or ''),'new':str(v or '')} for k,v in data.items() if str(old.get(k,'') or '').strip()!=str(v or '').strip()}
     if leftovers: diffs['Linha provisória']={'old':', '.join(leftovers),'new':'sai da Base'}
@@ -5595,7 +5608,7 @@ class Handler(BaseHTTPRequestHandler):
   now=datetime.datetime.now().isoformat(timespec='seconds'); inserted=updated=linked=0
   with database() as c:
    actor=require_operator(c)
-   cur=c.execute('INSERT INTO import_batches(file_name,sheet_name,total_rows,created_at,imported_by) VALUES(?,?,?,?,?)',('Cadastro manual em massa','Base de dados',len(items),now,actor)); bid=cur.lastrowid; index=orders_by_indexing(c); replaced=set()
+   cur=c.execute('INSERT INTO import_batches(file_name,sheet_name,total_rows,created_at,imported_by) VALUES(?,?,?,?,?)',('Cadastro manual em massa','Base de dados',len(items),now,actor)); bid=cur.lastrowid; index=orders_by_indexing(c); replaced=set(); names=plan_aliases(c)
    for item in items:
     data={str(k):str(v or '').strip() for k,v in item.items()}; os=order_text(data.get('ORDEM DE EXECUÇÃO',''))
     if not os: continue
@@ -5605,6 +5618,7 @@ class Handler(BaseHTTPRequestHandler):
     provisional=[x for x in provisional if x not in replaced] if os.isdigit() else []; replaces=''
     if not oldrow and provisional: replaces=provisional[0]; oldrow=latest_service(c,replaces)
     elif not oldrow and numbered and PROVISIONAL_ORDER.match(os): continue
+    use_plan_alias(names,data,payload(oldrow).get('Pacote_Mês') if oldrow else '')
     if oldrow:
      old=payload(oldrow)
      if os in approved:

@@ -1808,6 +1808,25 @@ class GoogleImportTest(unittest.TestCase):
             db.execute("DROP TRIGGER reject_test_receipt")
         self.assertEqual(self.commit("current")[0], 200)
 
+    def test_renamed_plan_is_not_a_difference(self):
+        rows = [{"ORDEM DE EXECUÇÃO": order, "Pacote_Mês": pack} for order, pack in (("501", "PLANO_JANEIRO"), ("502", "PLANO_NOVEMBRO"), ("503", "PLANO_NOVEMBRO"), ("504", "PLANO_FEVEREIRO"))]
+        with closing(self.app.connect()) as db, db:
+            batch = db.execute("INSERT INTO import_batches(file_name,sheet_name,total_rows,created_at) VALUES('a','a',2,'2026-12-01')").lastrowid
+            for line, (order, pack) in enumerate((("501", "PLANO_JANEIRO_2027"), ("502", "PLANO_OUTUBRO_2026")), 1):
+                db.execute("INSERT INTO services(batch_id,source_row,source_payload,execution_order,imported_at) VALUES(?,?,?,?,'2026-12-01')",
+                           (batch, line, json.dumps({"ORDEM DE EXECUÇÃO": order, "Pacote_Mês": pack}), order))
+            self.app.set_app_setting(db, "plan_aliases", json.dumps({"PLANO_JANEIRO": "PLANO_JANEIRO_2027", "PLANO_NOVEMBRO": "PLANO_NOVEMBRO_2026", "PLANO_OUTUBRO": "PLANO_OUTUBRO_2026"}))
+            def packs(until):
+                self.app.PLAN_ALIAS_UNTIL = until
+                items, counts = self.app.build_google_preview(db, rows)
+                return counts["same_count"], {item["execution_order"]: item["data"]["Pacote_Mês"] for item in items}
+            limit = self.app.PLAN_ALIAS_UNTIL
+            try:
+                self.assertEqual(packs("9999"), (1, {"502": "PLANO_NOVEMBRO_2026", "503": "PLANO_NOVEMBRO_2026", "504": "PLANO_FEVEREIRO"}))
+                self.assertEqual(packs("2000"), (1, {"502": "PLANO_NOVEMBRO", "503": "PLANO_NOVEMBRO", "504": "PLANO_FEVEREIRO"}))
+            finally:
+                self.app.PLAN_ALIAS_UNTIL = limit
+
     def test_only_approved_updates_are_applied(self):
         self.preview("initial", orders=("501", "503"))
         self.assertEqual(self.commit("initial")[0], 200)
