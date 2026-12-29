@@ -46,6 +46,55 @@ class GoogleImportTest(unittest.TestCase):
                 self.tokens[username] = self.app.create_session(db, user_id)[0]
         self.start_server()
 
+    def test_meeting_plan_and_extras(self):
+        day, other = "2026-12-28", "2026-12-29"
+        team = "RS-OSO-P001M"
+        with closing(self.app.connect()) as db, db:
+            batch = db.execute("INSERT INTO import_batches(file_name,total_rows,created_at) VALUES('teste',7,?)", (day,)).lastrowid
+            for idx, order in enumerate(["10", "10", "20", "30", "40", "50", "60"]):
+                payload = {"ORIGEM": "OUTRA" if order == "40" else "Plano de manutenção"}
+                if order == "50": payload["Executado"] = "Executado"
+                db.execute("INSERT INTO services(batch_id,source_row,source_payload,execution_order,imported_at) VALUES(?,?,?,?,?)",
+                           (batch, idx, json.dumps(payload), order, day))
+            db.execute("INSERT INTO service_base_exclusions(execution_order,excluded_by,excluded_at) VALUES('60','tester',?)", (day,))
+            for order, when, status in [("10",day,"Executado"),("10",other,"Reprogramar"),("20",day,""),("30",day,""),("40",day,"Executado")]:
+                db.execute("INSERT INTO program_services(execution_order,team_code,scheduled_date,status,created_at,updated_at) VALUES(?,?,?,?,?,?)",
+                           (order,team,when,status,day,day))
+            for order, status, booked, done in [
+                ("20","Pendente",day,""), ("21","Executado",day,other), ("22","Reprogramada","",day),
+                ("23","N/A",day,day), ("24","Executado",day,""), ("25","Pendente","",""),
+                ("26","Executado","",day), ("27","Pendente",other,day)
+            ]:
+                db.execute("INSERT INTO extra_demands(team_code,execution_order,scheduled_date,completion_date,status,created_by,created_at,updated_at) VALUES(?,?,?,?,?,'tester',?,?)",
+                           (team,order,booked,done,status,day,day))
+        url = "/reports/weekly?start=2026-12-28&end=2027-01-03"
+        self.assertEqual(self.call(url)[0], 401)
+        code, report = self.call(url, "admin-a")
+        self.assertEqual(code, 200)
+        plan = report["plan"]
+        self.assertEqual((plan["total"],plan["executed"]), (4,2))
+        self.assertEqual((plan["period_total"],plan["period_executed"],plan["period_no_return"]), (2,1,1))
+        self.assertEqual(report["totals"]["scheduled"], 5)
+        self.assertEqual(report["totals"]["extra"], 5)
+        self.assertEqual(report["totals"]["extra_executed"], 2)
+        self.assertEqual(report["undated"], {"open":1,"executed":1})
+        self.assertEqual(sum(t["extra"] for t in report["teams"]), 5)
+        self.assertEqual(sum(t["extra"] for t in report["days"]), 5)
+        code, daily = self.call("/reports/daily?date="+day, "admin-a")
+        self.assertEqual(code, 200)
+        self.assertEqual({r["order"] for r in daily["extra_items"]}, {"20","22","26"})
+        self.assertEqual([r["order"] for r in daily["executed_extras"]], ["26"])
+        self.assertEqual((daily["totals"]["extra_pending"],daily["totals"]["extra_other"]), (1,1))
+        self.assertEqual(daily["plan"]["executed"], 2)
+
+    def test_meeting_empty_period(self):
+        code, report = self.call("/reports/daily?date=2027-01-04", "admin-b")
+        self.assertEqual(code, 200)
+        self.assertEqual(report["plan"]["total"], 0)
+        self.assertEqual(report["plan"]["period_total"], 0)
+        self.assertEqual(report["extra_items"], [])
+        self.assertEqual(report["totals"]["scheduled"], 0)
+
     def start_server(self):
         server = self.app.ThreadingHTTPServer(("127.0.0.1", 0), self.app.Handler)
         thread = Thread(target=server.serve_forever, daemon=True)

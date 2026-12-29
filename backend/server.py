@@ -2195,15 +2195,73 @@ def siprog_week(start,end):
 def siprog_schedule_fields(row):
  return {'order':row['execution_order'],'date':row['scheduled_date'],'team':row['team_code']}
 
-def weekly_report(c,start,end,include_details=False):
+def maintenance_progress(c,programs,shared):
+ """Foto atual da base e recorte por data de programação. Uma OS só avança uma vez."""
+ # Mesma precedência da Base de Dados: última versão elegível e retorno executado.
+ done=executed_order_set(c)
+ done.update(order_text(r[0]) for r in c.execute("SELECT DISTINCT execution_order FROM program_services WHERE status='Executado'"))
+ excluded={order_text(r[0]) for r in c.execute('SELECT execution_order FROM service_base_exclusions')}
+ plan=set()
+ for row in c.execute("""SELECT s.execution_order,json_extract(s.source_payload,'$.ORIGEM') AS origin,
+    json_extract(s.source_payload,'$.Executado') AS imported_status
+    FROM services s JOIN (SELECT MAX(id) AS id FROM services WHERE TRIM(execution_order)<>'' GROUP BY TRIM(execution_order)) latest ON latest.id=s.id
+    WHERE json_valid(s.source_payload) ORDER BY s.id DESC"""):
+  order=order_text(row['execution_order'])
+  if not order or order in excluded: continue
+  excluded.add(order)
+  if normalize_sheet_header(row['origin'])!='PLANODEMANUTENCAO': continue
+  plan.add(order)
+  if normalize_return_status(row['imported_status'])=='Executado': done.add(order)
+ # As extras e o plano têm indicadores separados, nunca somamos as duas fontes.
+ # Uma OS pode reaparecer em outro dia ou com uma equipe de apoio.
+ latest={}
+ for row in programs:
+  order=order_text(row['execution_order'])
+  if order not in plan or normalize_sheet_header(row['origin'])!='PLANODEMANUTENCAO': continue
+  if (order,row['team_code'].strip(),row['scheduled_date']) in shared: continue
+  key=(normalize_return_status(row['status'])=='Executado',row['scheduled_date'],row['id'])
+  if order not in latest or latest[order][0]<key: latest[order]=(key,normalize_return_status(row['status']))
+ statuses=[status for _,status in latest.values()]
+ return {'as_of':datetime.date.today().isoformat(),'total':len(plan),'executed':len(plan & done),
+         'period_total':len(statuses),'period_executed':statuses.count('Executado'),
+         'period_no_return':statuses.count(''),'period_reschedule':statuses.count('Reprogramar'),
+         'period_not_executed':statuses.count('Não executado')}
+
+def meeting_extras(c,start,end):
+ """Conclusão efetiva para executadas. Para as abertas, a data exibida no calendário."""
+ records=[]; shared=set(); undated={'open':0,'executed':0}
+ for row in c.execute("""SELECT id,TRIM(team_code) AS team_code,scheduled_date,completion_date,TRIM(status) AS status,
+    occurrence,execution_order,locality,anomaly_description FROM extra_demands WHERE TRIM(status)<>'N/A'
+    ORDER BY id DESC"""):
+  # Mesmo que a conclusão caia fora do período, a programação pode coincidir com uma OS.
+  for event in (row['scheduled_date'].strip(),row['completion_date'].strip()):
+   if start<=event<=end and order_text(row['execution_order']):
+    shared.add((order_text(row['execution_order']),row['team_code'],event))
+  done=row['status']=='Executado'
+  day=row['completion_date'].strip() if done else (row['scheduled_date'].strip() or row['completion_date'].strip())
+  if not day:
+   undated['executed' if done else 'open']+=1
+  elif start<=day<=end:
+   records.append({**dict(row),'report_date':day})
+ return records,undated,shared
+
+def weekly_report(c,start,end,include_details=False,meeting=False):
  first=datetime.date.fromisoformat(start)
  last=datetime.date.fromisoformat(end)
  dates=[(first+datetime.timedelta(days=i)).isoformat() for i in range((last-first).days+1)]
  today=datetime.date.today().isoformat()
- programs=c.execute("""SELECT id,execution_order,team_code,scheduled_date,status,reason,authorization,observation,shutdown_mode FROM program_services
+ programs=c.execute("""SELECT id,execution_order,origin,team_code,scheduled_date,status,reason,authorization,observation,shutdown_mode FROM program_services
   WHERE scheduled_date BETWEEN ? AND ? ORDER BY team_code,id""",(start,end)).fetchall()
- extras=c.execute("""SELECT id,team_code,completion_date,status,occurrence,execution_order FROM extra_demands
-  WHERE completion_date BETWEEN ? AND ? ORDER BY team_code,id""",(start,end)).fetchall()
+ tracking={}
+ if meeting:
+  extras,undated,shared=meeting_extras(c,start,end)
+  tracking={'plan':maintenance_progress(c,programs,shared),'undated':undated,
+   'extra_items':[{'id':r['id'],'team':r['team_code'],'date':r['report_date'],'order':r['execution_order'],
+     'occurrence':r['occurrence'],'locality':r['locality'],'description':r['anomaly_description'],
+     'status':r['status'] or 'Pendente'} for r in extras]}
+ else:
+  extras=c.execute("""SELECT id,team_code,completion_date AS report_date,status,occurrence,execution_order FROM extra_demands
+   WHERE completion_date BETWEEN ? AND ? ORDER BY team_code,id""",(start,end)).fetchall()
  unavailable=c.execute("""SELECT team_code,start_date,end_date FROM unavailabilities
   WHERE start_date<=? AND end_date>=? AND type<>'Sobreaviso'""",(end,start)).fetchall()
  sources=latest_service_payloads(c,(row['execution_order'] for row in programs))
@@ -2273,7 +2331,7 @@ def weekly_report(c,start,end,include_details=False):
     bucket['executed_without_total']+=cents is None
  for row in extras:
   count_item(by_team_occurrences,row['team_code'].strip(),row['occurrence'].strip())
-  for bucket in targets(row['team_code'].strip(),row['completion_date']):
+  for bucket in targets(row['team_code'].strip(),row['report_date']):
    bucket['extra']+=1
    bucket['extra_executed']+=row['status']=='Executado'
    bucket['extra_pending']+=row['status'] in ('Pendente','')
@@ -2286,7 +2344,7 @@ def weekly_report(c,start,end,include_details=False):
   bucket['ups']=float(bucket['ups'])
   bucket['executed_ups']=float(bucket['executed_ups'])
  week=first.isocalendar()
- return {'start':start,'end':last.isoformat(),'week':week.week,'year':week.year,'totals':all_metrics,
+ return {'start':start,'end':last.isoformat(),'week':week.week,'year':week.year,'totals':all_metrics,**tracking,
   **({'orders':details,'executed_extras':[{'id':r['id'],'team':r['team_code'].strip(),
    'order':r['execution_order'],'occurrence':r['occurrence']} for r in extras if r['status']=='Executado']} if include_details else {}),
   'days':[{'date':day,**value} for day,value in days.items()],
@@ -4443,7 +4501,7 @@ class Handler(BaseHTTPRequestHandler):
   except (TypeError,ValueError):
    return send(self,400,{'error':'Informe uma data válida para o resumo diário.'})
   c.execute('BEGIN')
-  return send(self,200,weekly_report(c,date,date,include_details=True))
+  return send(self,200,weekly_report(c,date,date,include_details=True,meeting=True))
 
  def _get_reports_weekly(self, c, q):
   try:
@@ -4453,7 +4511,7 @@ class Handler(BaseHTTPRequestHandler):
   except InvalidRequest as error:
    return send(self,400,{'error':str(error)})
   c.execute('BEGIN')
-  return send(self,200,weekly_report(c,start,end))
+  return send(self,200,weekly_report(c,start,end,meeting=True))
 
  def _get_overview(self, c, q):
   try:
