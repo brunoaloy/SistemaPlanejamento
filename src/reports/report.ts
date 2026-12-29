@@ -46,7 +46,7 @@ export type WeeklyReport = {
     description: string;
     occurrence: string;
   }[];
-  undated: { open: number; executed: number };
+  undated: { open: number; executed: number; months?: Record<string, number> };
   days: (WeeklyMetrics & { date: string })[];
   reasons: { label: string; count: number }[];
   goal_workdays: number;

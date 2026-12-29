@@ -2257,7 +2257,7 @@ def maintenance_progress(c,programs,shared):
 
 def meeting_extras(c,start,end):
  """Conclusão efetiva para executadas. Para as abertas, a data exibida no calendário."""
- records=[]; shared=set(); undated={'open':0,'executed':0}
+ records=[]; shared=set(); undated={'open':0,'executed':0,'months':{}}
  for row in c.execute("""SELECT id,TRIM(team_code) AS team_code,scheduled_date,completion_date,TRIM(status) AS status,
     occurrence,execution_order,locality,anomaly_description FROM extra_demands WHERE TRIM(status)<>'N/A'
     ORDER BY id DESC"""):
@@ -2269,6 +2269,11 @@ def meeting_extras(c,start,end):
   day=row['completion_date'].strip() if done else (row['scheduled_date'].strip() or row['completion_date'].strip())
   if not day:
    undated['executed' if done else 'open']+=1
+   if not done:
+    # Sem data, o mês só aparece no número da ocorrência (EMERGENCIAL 2026-12/ 56878318).
+    found=re.search(r'\b(20\d\d)\s*-\s*(0?[1-9]|1[0-2])\s*/',row['occurrence'] or '')
+    month=found[1]+'-'+found[2].zfill(2) if found else ''
+    undated['months'][month]=undated['months'].get(month,0)+1
   elif start<=day<=end:
    records.append({**dict(row),'report_date':day})
  return records,undated,shared

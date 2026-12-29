@@ -40,3 +40,18 @@ test('UPS do dia somam o programado e o executado e avisam quando falta', async 
   // UPS não é valor financeiro: aparece para todos os cargos
   assert.equal(allowedLoadMetric('ups', false), 'ups');
 });
+
+test('extras em aberto sem data ganham página própria e não entram na semana', async () => {
+  const { meetingSlides } = await vite.ssrLoadModule('/src/reports/meeting.ts');
+  const totals = { extra: 0, extra_executed: 0, extra_pending: 0, not_executed: 0 };
+  const plan = { as_of: '2026-12-29' };
+  const report = { start: '2027-01-04', end: '2027-01-10', week: 1, totals, plan, teams: [], reasons: [], extra_items: [],
+    undated: { open: 140, executed: 56, months: { '2026-10': 39, '2026-11': 39, '2026-12': 62 } } };
+  const pages = meetingSlides(report, ['extras']);
+  assert.equal(pages.length, 1);
+  assert.deepEqual(pages[0].bars.map(b => [b.name, b.value]), [
+    ['Ocorrências de 12/2026', '62'], ['Ocorrências de 11/2026', '39'], ['Ocorrências de 10/2026', '39']]);
+  assert.match(pages[0].note, /Nenhuma extra com data neste período\. 140 em aberto/);
+  // Sem fila, continua a página vazia de sempre
+  assert.deepEqual(meetingSlides({ ...report, undated: { open: 0, executed: 0 } }, ['extras'])[0].rows, []);
+});

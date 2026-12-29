@@ -24,7 +24,12 @@ export type Slide = {
 export const num = (n: number) => reportNumber.format(n);
 export const money = (n: number) => reportMoney.format(n / 100);
 export const rate = (n: number, total: number) =>
-  total ? (n / total).toLocaleString('pt-BR', { style: 'percent', maximumFractionDigits: 1 }) : '—';
+  total
+    ? (n / total).toLocaleString('pt-BR', {
+        style: 'percent',
+        maximumFractionDigits: 1,
+      })
+    : '—';
 export const teamName = (name: string) => name.replace(/^RS-OSO-/, '') || 'Sem equipe';
 export const period = (d: WeeklyReport) =>
   d.start === d.end
@@ -144,29 +149,31 @@ export function meetingSlides(d: WeeklyReport, selected: Section[]): Slide[] {
   const rescheduled = new Map<string, number>();
   for (const x of d.extra_items)
     if (x.status === 'Reprogramada') rescheduled.set(x.team, (rescheduled.get(x.team) ?? 0) + 1);
-  pages(
-    {
-      group: 'extras',
-      title: 'Demandas extras',
-      columns: ['Equipe', 'Total', 'Atendidas', 'Pendentes', 'Reprogram.'],
-      note:
-        num(t.extra_executed) +
-        ' atendidas por conclusão · ' +
-        num(t.extra_pending) +
-        ' pendentes · ' +
-        num(rescheduledCount(d)) +
-        ' reprogramadas. Contagem separada do plano.',
-    },
-    d.teams
-      .filter(x => x.extra > 0)
-      .map(x => [
+  const waiting = d.undated?.open ?? 0;
+  const dated = d.teams.filter(x => x.extra > 0);
+  // Com fila e nenhuma extra na semana, a página da fila explica o vazio.
+  if (dated.length || !waiting)
+    pages(
+      {
+        group: 'extras',
+        title: 'Demandas extras',
+        columns: ['Equipe', 'Total', 'Atendidas', 'Pendentes', 'Reprogram.'],
+        note:
+          num(t.extra_executed) +
+          ' atendidas por conclusão · ' +
+          num(t.extra_pending) +
+          ' pendentes · ' +
+          num(rescheduledCount(d)) +
+          ' reprogramadas. Contagem separada do plano.',
+      },
+      dated.map(x => [
         teamName(x.team),
         num(x.extra),
         num(x.extra_executed),
         num(x.extra_pending),
         num(rescheduled.get(x.team) ?? 0),
       ])
-  );
+    );
   const attended = new Map<string, number>();
   for (const item of d.extra_items) {
     if (item.status !== 'Executado') continue;
@@ -180,8 +187,35 @@ export function meetingSlides(d: WeeklyReport, selected: Section[]): Slide[] {
     put({
       group: 'extras',
       title: 'Extras atendidas por ocorrência',
-      bars: main.map(([name, count]) => ({ name, value: num(count), ratio: count / t.extra_executed })),
+      bars: main.map(([name, count]) => ({
+        name,
+        value: num(count),
+        ratio: count / t.extra_executed,
+      })),
       note: num(t.extra_executed) + ' atendimentos concluídos no período.',
+    });
+  }
+  if (waiting) {
+    const months = Object.entries(d.undated.months ?? {}).sort((a, b) => b[0].localeCompare(a[0]));
+    const shown = months.slice(0, 4);
+    const older = waiting - shown.reduce((n, x) => n + x[1], 0);
+    const bar = (name: string, count: number) => ({
+      name,
+      value: num(count),
+      ratio: count / waiting,
+    });
+    const bars = shown.map(([month, count]) =>
+      bar(month ? 'Ocorrências de ' + month.slice(5) + '/' + month.slice(0, 4) : 'Mês não informado', count)
+    );
+    if (older > 0) bars.push(bar(shown.length ? 'Demais meses' : 'Em aberto', older));
+    put({
+      group: 'extras',
+      title: 'Extras em aberto, sem data',
+      bars,
+      note:
+        (dated.length ? '' : 'Nenhuma extra com data neste período. ') +
+        num(waiting) +
+        ' em aberto sem data na base. Posição de hoje, fora da contagem do período.',
     });
   }
   const top = d.reasons.slice(0, 4);
@@ -190,7 +224,11 @@ export function meetingSlides(d: WeeklyReport, selected: Section[]): Slide[] {
   put({
     group: 'reasons',
     title: 'Motivos de não execução',
-    bars: top.map(x => ({ name: x.label, value: num(x.count), ratio: x.count / (t.not_executed || 1) })),
+    bars: top.map(x => ({
+      name: x.label,
+      value: num(x.count),
+      ratio: x.count / (t.not_executed || 1),
+    })),
     note:
       num(t.not_executed) + ' não executadas. Reprogramações e ordens sem retorno ficam fora deste gráfico.',
   });

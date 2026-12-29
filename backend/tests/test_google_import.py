@@ -69,6 +69,7 @@ class GoogleImportTest(unittest.TestCase):
             ]:
                 db.execute("INSERT INTO extra_demands(team_code,execution_order,scheduled_date,completion_date,status,created_by,created_at,updated_at) VALUES(?,?,?,?,?,'tester',?,?)",
                            (team,order,booked,done,status,day,day))
+            db.execute("UPDATE extra_demands SET occurrence='EMERGENCIAL 2026-12/ 56878318' WHERE execution_order='25'")
         url = "/reports/weekly?start=2026-12-28&end=2027-01-03"
         self.assertEqual(self.call(url)[0], 401)
         code, report = self.call(url, "admin-a")
@@ -79,7 +80,7 @@ class GoogleImportTest(unittest.TestCase):
         self.assertEqual(report["totals"]["scheduled"], 5)
         self.assertEqual(report["totals"]["extra"], 5)
         self.assertEqual(report["totals"]["extra_executed"], 2)
-        self.assertEqual(report["undated"], {"open":1,"executed":1})
+        self.assertEqual(report["undated"], {"open":1,"executed":1,"months":{"2026-12":1}})
         self.assertEqual(sum(t["extra"] for t in report["teams"]), 5)
         self.assertEqual(sum(t["extra"] for t in report["days"]), 5)
         code, daily = self.call("/reports/daily?date="+day, "admin-a")
