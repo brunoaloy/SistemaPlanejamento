@@ -1,0 +1,19 @@
+/* Filtros da tela de Indisponibilidades */
+.shell .unavail-filters { display:flex; flex-wrap:wrap; align-items:flex-end; gap:12px; margin-bottom:14px; }
+.shell .unavail-filters label { display:grid; gap:5px; flex:1 1 130px; min-width:0; color:var(--text); font-size:13px; font-weight:600; }
+.shell .unavail-filters .unavail-search { flex:2 1 200px; }
+.shell .unavail-filters label:nth-of-type(2) { flex-basis:172px; }
+.shell .unavail-filters :is(input,select,button) { box-sizing:border-box; width:100%; min-width:0; height:38px; margin:0; padding:0 10px; border:1px solid var(--border); border-radius:8px; background:var(--surface); color:var(--text); font-size:14px; font-weight:400; }
+.shell .unavail-search-box { position:relative; display:block; }
+.shell .unavail-search-box svg { position:absolute; left:11px; top:12px; color:var(--muted); pointer-events:none; }
+.shell .unavail-search-box input { padding-left:34px; }
+.shell .unavail-filters > button { flex:0 0 auto; width:auto; padding:0 14px; font-weight:600; cursor:pointer; }
+.shell .unavail-filters > button:disabled { opacity:.55; cursor:default; }
+.shell .unavail-empty { padding:26px 12px; color:var(--muted); text-align:center; }
+@media (max-width:767px) {
+  .shell .page-header[data-section="Indisponibilidades"] .appearance-control { display:none; }
+  .shell .unavail-filters label:nth-of-type(n) { flex-basis:calc(50% - 6px); }
+  .shell .unavail-filters label.unavail-search:nth-of-type(n), .shell .unavail-filters > button { flex-basis:100%; }
+  .shell .unavail-filters :is(input,select,button) { height:44px; font-size:16px; }
+  .shell .unavail-search-box svg { top:15px; }
+}

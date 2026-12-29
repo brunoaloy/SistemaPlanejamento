@@ -20,6 +20,7 @@ const { baseVisibleHeaders } = await vite.ssrLoadModule('/src/database/columns.t
 const { calendarDay, allowedLoadMetric, loadValue, loadLabel } = await vite.ssrLoadModule('/src/planning/calendarDay.ts');
 const { default: WeekBoard } = await vite.ssrLoadModule('/src/planning/WeekBoard.tsx');
 const { RecordsPagination } = await vite.ssrLoadModule('/src/shared/Pagination.tsx');
+const { meetingSlides, allSections } = await vite.ssrLoadModule('/src/reports/meeting.ts');
 
 test('menu distingue administração, supervisão e visualização financeira', () => {
   const supervisor = { role: 'user', profile: 'supervisor', can_view_values: true };
@@ -221,7 +222,6 @@ test('filtro mostra e pesquisa datas como dia/mês/ano', async () => {
   assert.equal(optionMatches('2026-05-29', '30/05'), false);
 });
 
-const { meetingSlides, allSections } = await vite.ssrLoadModule('/src/reports/meeting.ts');
 
 function reportFixture() {
   const totals = {
