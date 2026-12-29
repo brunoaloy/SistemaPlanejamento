@@ -646,6 +646,21 @@ class GoogleImportTest(unittest.TestCase):
             self.assertEqual(db.execute("SELECT status FROM extra_demands").fetchone()[0],"Executado")
             self.assertEqual(db.execute("SELECT COUNT(*) FROM unavailabilities").fetchone()[0],1)
 
+    def test_ancillary_sync_keeps_system_returns(self):
+        team=self.app.PRIMARY_TEAMS[0]
+        base={"locality":"Cidade","occurrence":"OC-1","nds":"","team_code":"","completion_date":"","execution_order":"SEM ORDEM","al":"AL","component_no":"C1","busbar":"G1","anomaly_description":"Serviço","defect_qty":"1","si":"SI","reason_observation":"Motivo","status":"Pendente","month":"dezembro"}
+        def plan(*rows):
+            with closing(self.app.connect()) as db: return self.app.ancillary_plan(db,[("extras",line,row) for line,row in enumerate(rows,2)])
+        with closing(self.app.connect()) as db,db:
+            self.assertEqual(self.app.ancillary_apply(db,plan(base)[0],set(),"tester"),(1,0))
+            db.execute("UPDATE extra_demands SET team_code=?,completion_date='2026-12-20',status='Executado',month='Dezembro'",(team,))
+        changes,issues,_=plan(base)
+        self.assertEqual((changes,len(issues)),([],1))
+        filled={**base,"team_code":team,"completion_date":"2026-12-20"}
+        self.assertEqual(plan(filled),([],[],1))
+        self.assertEqual([item["action"] for item in plan(filled,base)[0]],["insert"])
+        self.assertEqual(plan({**filled,"si":"SI 2"})[0][0]["data"],{"si":"SI 2"})
+
     def test_pending_route_and_capacity(self):
         team,other=self.app.PRIMARY_TEAMS[:2]
         date=(datetime.now()-timedelta(days=1)).date().isoformat()

@@ -1877,6 +1877,8 @@ def ancillary_plan(c,prepared):
   existing[kind]=index
  grouped={}
  for kind,line,row in prepared: grouped.setdefault((kind,ancillary_key(kind,row)),[]).append((line,row))
+ # Equipe e data preenchidas no sistema mudam a chave: sem isto a mesma ocorrência entraria de novo.
+ moved={key[:5] for key in existing['extras'] if key[0]=='extra' and ('extras',key) not in grouped}
  changes=[]; issues=[]; identical=0
  for (kind,key),entries in grouped.items():
   line,row=entries[0]
@@ -1892,10 +1894,16 @@ def ancillary_plan(c,prepared):
   if not candidates:
    if kind=='extras' and key[0]=='order' and any(k[:2]==key[:2] for k in existing[kind]):
     issues.append({'kind':kind,'line':line,'message':'Ordem existente em outra data ou equipe. Revisar antes de duplicar.'}); continue
+   if kind=='extras' and key[0]=='extra' and key[:5] in moved:
+    issues.append({'kind':kind,'line':line,'message':'Demanda já existe no sistema com outra equipe ou data. Nada foi alterado.'}); continue
    changes.append({'key':kind+':'+str(line),'kind':kind,'line':line,'action':'insert','data':row})
    continue
   local=candidates[0]
   before={field:local[field] for field,value in row.items() if value and str(local[field] or '').strip()!=value}
+  if kind=='extras':
+   if before.get('month') and before['month'].strip().casefold()==row['month'].casefold(): del before['month']
+   # O retorno dado no sistema vale mais que a situação antiga da planilha.
+   if before.get('status')=='Executado': del before['status']
   if not before: identical+=1; continue
   changes.append({'key':kind+':'+str(line),'kind':kind,'line':line,'action':'update','id':local['id'],'before':before,'data':{field:row[field] for field in before}})
  return changes,issues,identical
