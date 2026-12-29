@@ -66,3 +66,16 @@ test('retorno de campo mostra motivo e observação, próprios ou do agendamento
   assert.equal(fieldReturn({ status: 'Executado', reason: 'Executado', observation: '' }), null);
   assert.equal(fieldReturn({ status: '', reason: '', observation: '' }), null);
 });
+
+test('equipes de fora entram nas extras e não criam linha no calendário', async () => {
+  const { outsideTeams, calendarRows } = await vite.ssrLoadModule('/src/planning/ExtraTeams.tsx');
+  const teams = [
+    { code: 'RS-OSO-O001M', category: 'primaria' },
+    { code: 'RS-OSO-V001M', category: 'retorno' },
+    { code: 'Emergencial', category: 'especial' },
+  ];
+  const used = ['RS-POA-O026M', 'RS-OSO-V001M', '', 'DOUGLAS SOUZA', 'RS-OSO-O001M'];
+  assert.deepEqual(outsideTeams(['RS-OSO-O001M'], teams, used), ['RS-OSO-V001M', 'RS-POA-O026M']);
+  assert.deepEqual(calendarRows(['A', 'B'], ['B', 'RS-OSO-V001M']), ['A', 'B']);
+  assert.deepEqual(calendarRows(['A'], ['', 'RS-OSO-V001M']), ['A', '']);
+});

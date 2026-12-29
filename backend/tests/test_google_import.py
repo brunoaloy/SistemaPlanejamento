@@ -1574,6 +1574,20 @@ class GoogleImportTest(unittest.TestCase):
             report = app.weekly_report(db, "2026-12-21", "2026-12-27")
         self.assertEqual({item["label"]: item["count"] for item in report["reasons"]}, {"Movido emergencial": 2, "Poste podre": 2, "Figueira": 2, "Motivo não informado": 1})
 
+    def test_outside_team_in_extra_demand_counts_in_report_only(self):
+        self.assertEqual(self.call("/teams", "admin-a", {"code": "rs-poa-o099m"})[0], 200)
+        before = self.call("/calendar?start=2026-12-21&end=2026-12-27", "admin-a")[1]["teams"]
+        extra = {"team_code": "RS-POA-O099M", "completion_date": "2026-12-22", "status": "Executado", "anomaly_description": "Poste"}
+        status, created = self.call("/extra-demands", "admin-a", extra)
+        self.assertEqual(status, 201)
+        changes = {"items": [{"id": created["id"], "changes": {"si": "77"}}]}
+        self.assertEqual(self.call("/extra-demands/bulk", "admin-a", changes)[0], 200)
+        with closing(self.app.connect()) as db:
+            report = self.app.weekly_report(db, "2026-12-21", "2026-12-27")
+        rows = {row["team"]: row for row in report["teams"]}
+        self.assertEqual((rows["RS-POA-O099M"]["extra"], rows["RS-POA-O099M"]["extra_executed"]), (1, 1))
+        self.assertEqual(self.call("/calendar?start=2026-12-21&end=2026-12-27", "admin-a")[1]["teams"], before)
+
     def test_rescheduled_order_shows_previous_field_return(self):
         team = self.app.PRIMARY_TEAMS[0]; order = "6001000051"
         with closing(self.app.connect()) as db, db:
