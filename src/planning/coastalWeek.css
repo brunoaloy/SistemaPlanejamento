@@ -35,8 +35,8 @@
   align-items:center;
   gap:8px;
   color:#d2edf3;
-  font-size:11px;
-  font-weight:650;
+  font-size:12px;
+  font-weight:600;
   letter-spacing:1.5px;
   text-transform:uppercase;
 }
@@ -44,8 +44,8 @@
   display:block;
   margin-top:7px;
   color:white;
-  font:normal clamp(22px,2.2cqi,26px)/1.08 Georgia,serif;
-  letter-spacing:-1px;
+  font:600 clamp(20px,1.8cqi,22px)/1.2 var(--app-font);
+  letter-spacing:0;
 }
 .coast-title {
   display:flex;
@@ -60,9 +60,9 @@
 .coast-title strong {
   display:block;
   color:var(--text);
-  font-size:21px;
+  font-size:20px;
   font-weight:600;
-  letter-spacing:-.6px;
+  letter-spacing:0;
   margin-bottom:3px;
 }
 .shell .coast :where(button:not(.wb-cell)) {
@@ -91,12 +91,12 @@
   padding:8px 12px;
   border-radius:6px;
   font-size:12px;
-  font-weight:520;
+  font-weight:500;
 }
 .shell .coast .coast-toggle button[aria-pressed=true] {
   color:var(--wb-teal);
   background:var(--surface);
-  font-weight:650;
+  font-weight:600;
   box-shadow:0 1px 4px #0b415324;
 }
 .shell .coast .coast-toggle button:hover { color:var(--wb-teal); }
@@ -134,7 +134,7 @@
   border-radius:9px 9px 0 0;
   justify-items:center;
 }
-.shell .coast-days button b { font-size:17px;font-weight:570;color:var(--text); }
+.shell .coast-days button b { font-size:18px;font-weight:600;color:var(--text); }
 .shell .coast-days button[aria-current=date] b { color:var(--wb-teal);text-decoration:underline;text-underline-offset:3px; }
 .shell .coast .coast-days button:is(:hover,[aria-pressed=true]) {
   background:color-mix(in srgb,var(--wb-dot) 48%,var(--surface));
@@ -221,8 +221,8 @@
   box-shadow:inset 0 0 0 2px var(--label);
   border:0;
 }
-.coast .wb-cell b { font-size:16px;font-weight:610; }
-.coast .wb-cell small { font-size:12px;font-weight:490;white-space:nowrap; }
+.coast .wb-cell b { font-size:16px;font-weight:600; }
+.coast .wb-cell small { font-size:12px;font-weight:400;white-space:nowrap; }
 .coast-event { color:var(--muted);font-size:12px;overflow-wrap:anywhere;max-width:100%; }
 .coast-event span+span { display:none; }
 .coast .wb-flags { right:4px;top:calc(var(--space) + 4px);flex-wrap:wrap;justify-content:end; }
@@ -271,20 +271,20 @@
   .coast { --gutter:13px; }
   .coast .wb-flags { gap:1px;right:4px;max-width:22px; }
   .coast .wb-flags svg { width:10px;height:10px; }
-  .coast .wb-cell small { font-size:11px; }
+  .coast .wb-cell small { font-size:12px; }
   .coast .wb-preview>div:not(.wb-context) { padding-left:8px;font-size:14px; }
 }
 @container (max-width:900px) {
   .coast { --rail:153px;--gutter:10px; }
   .coast-brand { padding-inline:12px; }
-  .coast-brand span { font-size:10px;letter-spacing:.8px;gap:5px; }
-  .shell .coast-brand strong { font-size:21px; }
+  .coast-brand span { font-size:11px;letter-spacing:.8px;gap:5px; }
+  .shell .coast-brand strong { font-size:20px; }
   .coast-prefix { display:none; }
   .coast .wb-preview { gap:9px; }
   .coast .wb-context { flex-basis:100%; }
   .coast .wb-key { gap:6px 10px; }
   .coast .wb-key small { margin-left:auto; }
-  .coast-corner { padding-inline:10px;font-size:11px; }
+  .coast-corner { padding-inline:10px;font-size:12px; }
 }
 @container (max-width:750px) {
   .coast { --rail:102px;--gutter:8px; }
@@ -298,15 +298,15 @@
   .coast .wb-key small { margin-left:0; }
   .coast-footer { margin:0;min-height:0; }
   .coast-title { padding:12px var(--gutter); }
-  .coast-title strong { font-size:17px; }
+  .coast-title strong { font-size:18px; }
   .coast-week,.coast-corner span { display:none; }
   .coast-days { background:var(--surface); }
-  .coast-corner { color:var(--muted);padding-inline:1px;align-items:center;text-align:center;justify-content:center;line-height:1.2;font-size:11px; }
+  .coast-corner { color:var(--muted);padding-inline:1px;align-items:center;text-align:center;justify-content:center;line-height:1.2;font-size:12px; }
   .coast-label { margin-inline:3px var(--gutter);padding-right:4px;color:var(--text); }
   .coast-label:is(:hover,[data-active=true]) { background:var(--stripe);color:var(--label); }
   .coast-label .coast-pin i { background:var(--label);width:7px;height:7px; }
   .shell .coast-label .coast-pin { flex-basis:23px; }
-  .coast .wb-cell small { font-size:10px; }
+  .coast .wb-cell small { font-size:11px; }
   .shell .coast .coast-toggle button { padding:9px 7px; }
   .coast .wb-preview>div:not(.wb-context) { font-size:13px;padding:0; }
 }
@@ -320,23 +320,23 @@
   .coast-event span+span { display:inline; }
   /* No celular cabe um número só: com UPS escolhido, ele ocupa o lugar da quantidade. */
   .coast[data-content=ups] .wb-cell>b,.coast[data-content=ups] .wb-cell>small>span { display:none; }
-  .coast[data-content=ups] .wb-cell>small { display:inline;font-size:11.5px;font-weight:650; }
-  .shell .coast-label .coast-name { font-size:10.5px; }
+  .coast[data-content=ups] .wb-cell>small { display:inline;font-size:12px;font-weight:600; }
+  .shell .coast-label .coast-name { font-size:11px; }
   .shell .coast-label .coast-pin { flex-basis:19px; }
-  .shell .coast .coast-days button { font-size:11px; }
+  .shell .coast .coast-days button { font-size:12px; }
   .shell .coast-days button b,.coast .wb-cell b { font-size:14px; }
   .coast .wb-flags { left:0;right:0;max-width:100%;top:calc(var(--space) + 2px);flex-direction:row;justify-content:center; }
   .coast .wb-flags svg { width:10px;height:10px; }
   .coast-scroll { max-height:max(260px,48dvh); }
-  .coast .wb-key,.coast .wb-key small { font-size:11px; }
+  .coast .wb-key,.coast .wb-key small { font-size:12px; }
 }
 @container (max-width:405px) {
   .coast { --rail:66px;--gutter:6px; }
-  .coast-title,.coast .wb-preview small { font-size:11px; }
+  .coast-title,.coast .wb-preview small { font-size:12px; }
   .coast-title strong { font-size:15px; }
-  .shell .coast .coast-toggle button { padding:9px 5px;font-size:11px; }
+  .shell .coast .coast-toggle button { padding:9px 5px;font-size:12px; }
   .coast .wb-key { margin:10px 4px; }
-  .shell .coast-label .coast-name { font-size:10px; }
+  .shell .coast-label .coast-name { font-size:11px; }
   .coast-label { padding:0;margin-left:1px; }
   .shell .week-board[data-view=coast] button.wb-cell { --radius:8px; }
 }

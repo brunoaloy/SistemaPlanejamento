@@ -25,7 +25,7 @@
 .shell[data-expanded="true"] .calendar-scroll { max-height:calc(100dvh - 280px); }
 .calendar-view-switch { display:flex; gap:4px; padding:3px; border:1px solid var(--border); background:var(--surface); border-radius:8px; }
 .calendar-view-switch button { border:0; background:transparent; color:var(--muted); padding:7px 10px; border-radius:6px; cursor:pointer; }
-.calendar-view-switch button[aria-pressed="true"] { background:var(--surface-hover); color:var(--accent-text); font-weight:650; }
+.calendar-view-switch button[aria-pressed="true"] { background:var(--surface-hover); color:var(--accent-text); font-weight:600; }
 .calendar-scroll[data-calendar-display="summary"] .calendar-day-preview { display:none; }
 .calendar-scroll[data-calendar-display="summary"] .calendar .cell { min-height:46px; }
 .workspace-skeleton { height:46px; border-radius:8px; background:linear-gradient(100deg,var(--surface-muted) 30%,var(--surface-hover) 50%,var(--surface-muted) 70%); background-size:240% 100%; animation:workspace-loading 1.6s ease-in-out infinite; }

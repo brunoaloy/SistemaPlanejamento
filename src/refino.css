@@ -101,7 +101,7 @@ main .panel > div > button.primary, .page-header button.primary { min-height:36p
 @media (prefers-reduced-motion:reduce) { .svc-selection, .more-menu > div { animation:none; } }
 @media (max-width:760px) { .svc-head-actions, .cal-bar-actions { margin-left:0; } .shell .svc-panel .svc-table { overflow:auto; } }
 
-.shell .daily-report .tablewrap table { width:100%; min-width:0; font-size:12.5px; }
+.shell .daily-report .tablewrap table { width:100%; min-width:0; font-size:13px; }
 .shell .daily-report .tablewrap :is(th,td) { padding-inline:5px; }
 .shell .daily-report .tablewrap thead th { font-size:12px; white-space:normal; vertical-align:bottom; }
 @media (max-width:1360px) { .shell .svc-panel .svc-table { overflow:auto; } }

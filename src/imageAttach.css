@@ -5,7 +5,7 @@
 .image-draft img, .image-strip > button img { display:block; width:112px; height:76px; object-fit:cover; object-position:top; border-radius:7px; }
 .image-draft img { border:1px solid var(--border); }
 .image-drafts .image-draft > button { position:absolute; min-width:0 !important; min-height:0 !important; box-sizing:border-box; top:4px; right:4px; display:grid; place-items:center; width:24px; height:24px; padding:0; border:0; border-radius:50%; background:rgb(15 23 42 / 82%); color:#fff; cursor:pointer; }
-.image-note { font-size:13.5px; color:var(--muted); }
+.image-note { font-size:14px; color:var(--muted); }
 .image-strip { margin:6px 0; }
 .image-strip > button { padding:0; border:1px solid var(--border); border-radius:8px; background:var(--surface); cursor:zoom-in; overflow:hidden; }
 .image-viewer { max-width:96vw; max-height:94vh; padding:0; border:0; border-radius:10px; background:var(--surface); overflow:auto; }

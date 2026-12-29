@@ -76,7 +76,7 @@ input::placeholder, textarea::placeholder { color: var(--muted); opacity: 1; }
 .primary-nav, .secondary-nav { display: grid; gap: 3px; }
 .primary-nav .nav-group-items { display: grid; gap: 2px; }
 .primary-nav .nav-group-items[hidden] { display: none; }
-.side .primary-nav .nav-group-toggle { font-weight: 650; }
+.side .primary-nav .nav-group-toggle { font-weight: 600; }
 .side .primary-nav .nav-group-toggle[data-active="true"] { color: var(--accent-text); }
 .nav-group-chevron { margin-inline-start: auto; }
 .nav-group-toggle[aria-expanded="true"] .nav-group-chevron { transform: rotate(180deg); }
@@ -144,7 +144,7 @@ input::placeholder, textarea::placeholder { color: var(--muted); opacity: 1; }
   margin: 0;
   font-size: clamp(24px, 2vw, 30px);
   line-height: 1.18;
-  letter-spacing: -.035em;
+  letter-spacing: 0;
 }
 .page-heading .page-subtitle { margin-top: 6px; }
 .connection-controls { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
@@ -157,7 +157,7 @@ input::placeholder, textarea::placeholder { color: var(--muted); opacity: 1; }
   background: var(--warning-bg);
   color: var(--warning-text);
   font-size: 12px;
-  font-weight: 650;
+  font-weight: 600;
 }
 .connection-status[data-online="true"] { background: var(--positive-bg); color: var(--positive-text); }
 .connection-status i { width: 6px; height: 6px; background: currentColor; border-radius: 50%; }
@@ -185,7 +185,7 @@ input::placeholder, textarea::placeholder { color: var(--muted); opacity: 1; }
   border: 1px solid transparent;
   border-radius: var(--radius-control);
   font-size: 13px;
-  font-weight: 650;
+  font-weight: 600;
   cursor: pointer;
 }
 .shell :is(.toolbar,.modal,.tablewrap,.gridwrap) { border-color: var(--border); }
@@ -557,7 +557,7 @@ input::placeholder, textarea::placeholder { color: var(--muted); opacity: 1; }
   border-radius: 6px;
   font-size: 12px;
   line-height: 1.2;
-  font-weight: 650;
+  font-weight: 600;
 }
 .calendar-cell-summary [data-tone="positive"] { color: var(--positive-text); background: var(--positive-bg); }
 .calendar-cell-summary [data-tone="warning"] { color: var(--warning-text); background: var(--warning-bg); }
@@ -743,7 +743,7 @@ input::placeholder, textarea::placeholder { color: var(--muted); opacity: 1; }
 
 .daily-report .tablewrap table { font-size: 14px; font-variant-numeric: tabular-nums; }
 .daily-report thead th { position: sticky; top: 0; z-index: 1; background: var(--surface-muted); }
-.daily-report tbody th { color: var(--text); font-weight: 550; }
+.daily-report tbody th { color: var(--text); font-weight: 500; }
 .daily-report tbody tr:nth-child(even) { background: var(--surface-muted); }
 .daily-report tfoot :is(th,td) { font-weight: 700; background: var(--info-bg); color: var(--info-text); }
 .daily-report :is(th,td):nth-child(n+3) { text-align: right; }
@@ -818,7 +818,7 @@ input::placeholder, textarea::placeholder { color: var(--muted); opacity: 1; }
 .measurement-panel .tablewrap th[scope="row"] { background: var(--surface); }
 .measurement-panel .weekly-report-metrics { margin-top: 0; }
 .measurement-teams { margin: 0; min-width: 0; border: 1px solid var(--border); border-radius: var(--radius-control); }
-.measurement-teams legend { padding-inline: 5px; font-size: 13px; font-weight: 650; }
+.measurement-teams legend { padding-inline: 5px; font-size: 13px; font-weight: 600; }
 .measurement-teams > div { display: flex; flex-wrap: wrap; gap: 6px 14px; }
 .measurement-teams label,.budget-line-teams label { display: flex; align-items: center; gap: 4px; font-size: 13px; }
 .budget-line-teams { display: grid; gap: 4px; margin-top: 5px; }
@@ -880,7 +880,7 @@ input::placeholder, textarea::placeholder { color: var(--muted); opacity: 1; }
 .auth-brand-identity img { width: 52px; height: 52px; }
 .auth-brand-message { max-width: 460px; }
 .auth-brand-line { width: 42px; height: 4px; border-radius: 3px; background: #82b6ff; margin-bottom: 24px; }
-.auth-brand-message h2 { margin: 0; font-size: clamp(34px, 3.4vw, 56px); line-height: 1.08; letter-spacing: -.045em; color: #fff; }
+.auth-brand-message h2 { margin: 0; font-size: clamp(34px, 3.4vw, 56px); line-height: 1.08; letter-spacing: 0; color: #fff; }
 .auth-brand-message p { margin: 20px 0 30px; max-width: 350px; color: #d5e3f8; font-size: clamp(14px, 1.2vw, 17px); line-height: 1.65; }
 .auth-brand-features { display: flex; flex-wrap: wrap; gap: 12px; }
 .auth-brand-features span { display: inline-flex; align-items: center; gap: 7px; padding: 9px 11px; border: 1px solid rgb(203 225 255 / 20%); border-radius: 8px; font-size: 13px; color: #ecf4ff; background: rgb(255 255 255 / 5%); }
@@ -889,13 +889,13 @@ input::placeholder, textarea::placeholder { color: var(--muted); opacity: 1; }
 .auth-main { position: relative; min-width: 0; display: grid; grid-template-rows: 1fr auto; padding: 80px clamp(24px, 6vw, 100px) 20px; }
 .auth-main-inner { display: grid; place-items: center; min-width: 0; }
 .auth-redesign .auth-card { width: min(440px, 100%); padding: clamp(24px, 3vw, 36px); gap: 22px; border-radius: 16px; box-shadow: 0 12px 42px rgb(16 36 62 / 7%); }
-.auth-redesign .auth-card h1 { margin: 0; font-size: clamp(25px, 2.2vw, 32px); font-weight: 730; letter-spacing: -.035em; line-height: 1.2; }
+.auth-redesign .auth-card h1 { margin: 0; font-size: clamp(25px, 2.2vw, 32px); font-weight: 700; letter-spacing: 0; line-height: 1.2; }
 .auth-form-heading p { margin: 8px 0 0; color: var(--muted); font-size: 14px; line-height: 1.55; }
 .auth-fields { display: grid; gap: 16px; }
 .auth-redesign .auth-card label { color: var(--text); font-size: 14px; font-weight: 600; gap: 7px; }
 .auth-redesign .auth-card input { min-height: 46px; font-size: 14px; color: var(--text); border: 1px solid var(--border); border-radius: 8px; }
 .auth-redesign .auth-card input:focus { border-color: var(--focus-ring); }
-.auth-redesign .auth-button { min-height: 46px; border-radius: 8px; font-size: 14px; font-weight: 650; margin: 0; }
+.auth-redesign .auth-button { min-height: 46px; border-radius: 8px; font-size: 14px; font-weight: 600; margin: 0; }
 .auth-redesign .auth-links { align-items: center; flex-wrap: wrap; gap: 4px; border-top: 1px solid var(--border); padding-top: 16px; font-size: 14px; color: var(--muted); }
 .auth-redesign .auth-links button { font-size: 14px; color: var(--accent-text); }
 .auth-redesign .auth-error { display: flex; align-items: flex-start; gap: 8px; font-size: 14px; line-height: 1.45; }

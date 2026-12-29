@@ -42,7 +42,7 @@
   border-radius: 8px;
   border: 1px solid transparent;
   font-size: 13px;
-  font-weight: 540;
+  font-weight: 500;
 }
 .shell .meeting :is(.meeting-tabs, .meeting-tools, .meeting-controls) button:enabled:hover,
 .shell .meeting .meeting-tabs button[aria-pressed='true'] {
@@ -50,7 +50,7 @@
   color: var(--meeting-link);
 }
 .shell .meeting .meeting-tabs button[aria-pressed='true'] {
-  font-weight: 680;
+  font-weight: 700;
 }
 .shell .meeting button:disabled,
 .meeting-player button:disabled {
@@ -121,9 +121,9 @@
 }
 .shell .meeting :is(.meeting-tools, .meeting-tracking) h2 {
   font-size: clamp(18px, 1.7cqi, 23px);
-  letter-spacing: -0.035em;
+  letter-spacing: 0;
   color: var(--text);
-  font-weight: 620;
+  font-weight: 600;
   margin: 0 0 5px;
   line-height: 1.2;
 }
@@ -181,7 +181,7 @@
   color: white;
   background: var(--coast-blue);
   font-size: 15px;
-  font-weight: 650;
+  font-weight: 600;
 }
 .shell .meeting .meeting-tools button.meeting-start:enabled:hover {
   color: white;
@@ -207,7 +207,7 @@
 .meeting-detail summary {
   cursor: pointer;
   color: var(--text);
-  font-weight: 630;
+  font-weight: 600;
   line-height: 1.5;
   font-size: 14px;
 }
@@ -221,7 +221,7 @@
   color: var(--muted);
   font-size: 13px;
   margin-left: auto;
-  font-weight: 450;
+  font-weight: 400;
 }
 .meeting-outline summary:after {
   content: '';
@@ -285,9 +285,9 @@
 .meeting-stats strong {
   display: block;
   font-size: clamp(19px, 2cqi, 27px);
-  font-weight: 570;
+  font-weight: 600;
   color: var(--text);
-  letter-spacing: -0.04em;
+  letter-spacing: 0;
   font-variant-numeric: tabular-nums;
 }
 .meeting-summary > div:last-child strong,
@@ -381,7 +381,7 @@
   color: #0e253b;
   font-family: 'Inter Variable', Arial, sans-serif;
   font-size: 2.1cqi;
-  font-weight: 460;
+  font-weight: 400;
   letter-spacing: normal;
   box-sizing: border-box;
 }
@@ -392,7 +392,7 @@
   font-size: 1.68cqi;
   color: #126762;
   letter-spacing: 0.09em;
-  font-weight: 660;
+  font-weight: 600;
   text-transform: uppercase;
 }
 .slide-frame .slide-place svg {
@@ -404,7 +404,7 @@
   font-size: 4.3cqi;
   font-weight: 600;
   line-height: 1.15;
-  letter-spacing: -0.04em;
+  letter-spacing: 0;
   margin-top: 1.4cqi;
 }
 .slide-frame .slide-cover {
@@ -421,14 +421,14 @@
   font:
     normal 8.75cqi/0.97 Georgia,
     serif;
-  letter-spacing: -0.055em;
+  letter-spacing: -0.01em;
   width: 50%;
   margin-top: 4cqi;
 }
 .slide-cover .slide-date {
   white-space: pre-line;
   font-size: 2.56cqi;
-  font-weight: 580;
+  font-weight: 600;
 }
 .slide-credit {
   margin-top: 3cqi;
@@ -466,9 +466,9 @@
 }
 .slide-facts > div > div {
   font-size: 4.85cqi;
-  font-weight: 570;
+  font-weight: 600;
   color: #0e253b;
-  letter-spacing: -0.04em;
+  letter-spacing: 0;
 }
 .slide-facts > div:last-child > div {
   color: #07665d;
@@ -489,7 +489,7 @@
   white-space: nowrap;
 }
 .slide-bar > div:nth-child(2) {
-  font-weight: 630;
+  font-weight: 600;
 }
 .slide-track {
   grid-column: 1/-1;
@@ -527,7 +527,7 @@
 .slide-row:first-child > div {
   background: #104f65;
   color: white;
-  font-weight: 570;
+  font-weight: 600;
   font-size: 1.92cqi;
 }
 .slide-empty {
@@ -631,7 +631,7 @@ body:has(.meeting-player[open]) {
     font-size: 16px;
   }
   .meeting-stats {
-    font-size: 11px;
+    font-size: 12px;
   }
   .shell .meeting .meeting-tabs {
     justify-self: stretch;
@@ -642,13 +642,13 @@ body:has(.meeting-player[open]) {
     padding: 6px;
   }
   .meeting-outline summary span {
-    font-size: 11px;
+    font-size: 12px;
   }
   .meeting-cards {
     gap: 7px;
   }
   .shell .meeting .meeting-cards label {
-    font-size: 11px;
+    font-size: 12px;
   }
 }
 @media (max-width: 520px) {

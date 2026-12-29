@@ -82,8 +82,8 @@
   align-items: center;
   gap: 11px;
   font-size: 14px;
-  font-weight: 720;
-  letter-spacing: -.025em;
+  font-weight: 700;
+  letter-spacing: 0;
   color: #f1f6ff;
 }
 .network-tools { display: flex; }
@@ -139,9 +139,9 @@
 .network-login .auth-card h1 {
   color: var(--text);
   font-size: 26px;
-  font-weight: 750;
+  font-weight: 700;
   line-height: 1.2;
-  letter-spacing: -.045em;
+  letter-spacing: 0;
   text-align: center;
 }
 .network-login .auth-form-heading p, .network-login .auth-card > p {
@@ -208,7 +208,7 @@
   .network-login .auth-card input { font-size: 16px; }
   .network-identity { font-size: 12px; gap: 7px; }
   .network-identity img { width: 32px; height: 32px; }
-  .network-footer { font-size: 11px; }
+  .network-footer { font-size: 12px; }
   .network-login .network-access { padding: clamp(112px, 36vw, 180px) 14px 12px; }
 }
 @media (max-height: 630px) {

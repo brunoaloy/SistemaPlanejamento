@@ -34,8 +34,8 @@ body { font-size:15px; }
 .planner-week .planner-value { font-size:13px; font-weight:500; white-space:nowrap; }
 .my-day-numbers > button { display:grid; align-content:start; gap:4px; padding:18px 20px; text-align:left; border:1px solid var(--border); border-radius:12px; background:var(--surface); color:var(--text); font:inherit; cursor:pointer; }
 .my-day-numbers > button:hover { border-color:var(--accent-text); }
-.my-day-numbers span { font-size:15px; font-weight:550; }
-.my-day-numbers strong { font-size:clamp(32px,3vw,42px); font-weight:650; line-height:1.1; letter-spacing:-.03em; font-variant-numeric:tabular-nums; }
+.my-day-numbers span { font-size:15px; font-weight:500; }
+.my-day-numbers strong { font-size:clamp(32px,3vw,42px); font-weight:600; line-height:1.1; letter-spacing:0; font-variant-numeric:tabular-nums; }
 .my-day-numbers small { color:var(--muted); font-size:14px; }
 .my-day-numbers [data-tone=warning] strong { color:var(--warning-text); }
 .my-day-numbers [data-tone=success] strong { color:var(--positive-text); }
@@ -43,8 +43,8 @@ body { font-size:15px; }
 .my-day-side { display:grid; gap:14px; }
 .my-day .panel { margin:0; padding:18px 20px; border-radius:12px; }
 .my-day-head { display:flex; align-items:center; justify-content:space-between; gap:10px; margin-bottom:8px; }
-.my-day-head h3 { font-size:17px; font-weight:630; letter-spacing:-.015em; }
-.my-day-link { display:inline-flex; align-items:center; gap:5px; padding:4px 0; border:0; background:transparent; color:var(--accent-text); font:inherit; font-size:14px; font-weight:550; cursor:pointer; }
+.my-day-head h3 { font-size:18px; font-weight:600; letter-spacing:0; }
+.my-day-link { display:inline-flex; align-items:center; gap:5px; padding:4px 0; border:0; background:transparent; color:var(--accent-text); font:inherit; font-size:14px; font-weight:500; cursor:pointer; }
 .my-day-link:hover { text-decoration:underline; }
 .my-day ul { list-style:none; margin:0; padding:0; }
 .my-day-list li { display:flex; align-items:center; gap:12px; padding:11px 0; border-top:1px solid var(--border); }
@@ -85,10 +85,10 @@ body { font-size:15px; }
 .update-card { position:fixed; inset:auto auto 16px 16px; margin:0; z-index:20000; box-sizing:border-box; display:grid; grid-template-columns:1fr auto; gap:8px 14px; width:min(390px,calc(100vw - 32px)); padding:18px; border:1px solid var(--border); border-top:4px solid var(--accent); border-radius:12px; background:var(--surface); color:var(--text); font-size:14px; line-height:1.45; box-shadow:0 14px 40px rgba(15,23,42,.32); }
 @media (max-width:767px) { .update-card { inset:12px 16px auto; } }
 .update-card[data-tone=warning] { border-top-color:#d97706; }
-.update-card h2 { display:flex; align-items:center; gap:8px; margin:0; color:var(--text); font-size:17px; }
+.update-card h2 { display:flex; align-items:center; gap:8px; margin:0; color:var(--text); font-size:18px; }
 .update-card h2 svg { flex:none; } .update-card[data-tone=warning] h2 svg { color:#d97706; }
 .update-card > :is(p,div) { grid-column:1/-1; margin:0; }
-.update-card .update-clock { font-size:21px; line-height:1.2; font-variant-numeric:tabular-nums; }
+.update-card .update-clock { font-size:20px; line-height:1.2; font-variant-numeric:tabular-nums; }
 .update-card .update-state { display:flex; align-items:center; gap:7px; padding:7px 10px; border-radius:8px; background:var(--surface-muted); font-weight:600; }
 .update-card .update-state[data-pending] { background:var(--warning-bg); color:var(--warning-text); }
 .update-card > div { display:flex; flex-wrap:wrap; justify-content:flex-end; gap:8px; }
@@ -107,15 +107,15 @@ body { font-size:15px; }
 .planner-week table { width:100%; min-width:560px; border-collapse:collapse; }
 .planner-week :is(th,td) { padding:11px 10px; border:0; border-top:1px solid var(--border); background:transparent; text-align:center; font-size:15px; font-variant-numeric:tabular-nums; }
 .planner-week thead th { border-top:0; padding-block:6px; }
-.planner-week tr > th:first-child { text-align:left; font-weight:550; color:var(--text); white-space:nowrap; }
+.planner-week tr > th:first-child { text-align:left; font-weight:500; color:var(--text); white-space:nowrap; }
 .planner-week thead button { display:inline-grid; justify-items:center; padding:4px 10px; border:0; border-radius:8px; background:transparent; color:var(--text); font:inherit; font-size:14px; font-weight:600; cursor:pointer; }
 .planner-week thead button:hover { background:var(--surface-hover); }
-.planner-week small { display:block; color:var(--muted); font-size:12.5px; font-weight:400; }
-.planner-week tbody td { font-weight:600; font-size:17px; }
+.planner-week small { display:block; color:var(--muted); font-size:13px; font-weight:400; }
+.planner-week tbody td { font-weight:600; font-size:18px; }
 .planner-week td[data-empty=true] { color:var(--warning-text); }
 .planner-week [data-today=true] { background:var(--surface-hover); }
 .planner-week tfoot :is(th,td) { font-weight:700; }
-.planner-week .planner-owner :is(th,td) { background:var(--surface-muted); font-size:14px; font-weight:650; }
+.planner-week .planner-owner :is(th,td) { background:var(--surface-muted); font-size:14px; font-weight:600; }
 .shell .cadastro-actions .danger { color:var(--negative-text); }
 .confirmrow .remove-programming { margin:0 auto 0 0; }
 .gps-cell { display:grid; gap:2px; white-space:nowrap; font-variant-numeric:tabular-nums; }
@@ -151,12 +151,12 @@ body { font-size:15px; }
 .shutdown-panel small { display:block; overflow-wrap:anywhere; }
 .shutdown-notice { display:flex; align-items:center; flex-wrap:wrap; gap:14px; margin-bottom:16px; padding:14px 18px; border-radius:12px; background:#c4161c; color:#fff; }
 .shutdown-notice > div:first-of-type { flex:1 1 320px; min-width:0; }
-.shutdown-notice h2 { margin:0; font-size:17px; color:inherit; }
+.shutdown-notice h2 { margin:0; font-size:18px; color:inherit; }
 .shutdown-notice p { margin:4px 0 0; overflow-wrap:anywhere; }
 .shutdown-notice-actions { display:flex; gap:8px; }
 .shutdown-notice-actions button { display:inline-flex; align-items:center; gap:6px; min-height:36px; padding:0 14px; border:1px solid #fff; border-radius:8px; background:transparent; color:#fff; font:600 14px var(--app-font); cursor:pointer; }
 .planner-week .planner-shutdown { display:block; color:var(--shutdown-text); font-weight:700; }
-.shell .calendar-cell-summary .shutdown-stripe { display:flex; flex-wrap:wrap; justify-content:center; column-gap:6px; padding:3px 2px; font-size:11.5px; line-height:1.35; }
+.shell .calendar-cell-summary .shutdown-stripe { display:flex; flex-wrap:wrap; justify-content:center; column-gap:6px; padding:3px 2px; font-size:12px; line-height:1.35; }
 .shutdown-stripe b { white-space:nowrap; }
 .modal .bulk-support-options label { display:flex; flex-direction:row; align-items:center; justify-content:flex-start; gap:8px; }
 .modal .bulk-support-options label input { flex:none; width:16px; margin:0; }

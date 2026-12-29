@@ -31,9 +31,9 @@
 }
 @media (min-width:641px) and (max-width:1500px) {
   .shell .page-header:has(.page-header-slot) { gap:8px 12px; } .shell .page-header:has(.page-header-slot) h1 { font-size:20px; }
-  .page-header-slot .svc-head { gap:8px; } .page-header-slot .svc-tabs { gap:2px; } .shell .page-header-slot .svc-tabs button { padding-inline:9px; font-size:13.5px; }
+  .page-header-slot .svc-head { gap:8px; } .page-header-slot .svc-tabs { gap:2px; } .shell .page-header-slot .svc-tabs button { padding-inline:8px; font-size:13px; }
   .page-header-slot .svc-tab-count { margin-left:5px; } .shell .page-header-slot .layout-switch button { padding-inline:9px; font-size:13px; }
-  .shell .page-header-slot .svc-head-actions { gap:6px; } .shell .page-header-slot .svc-head-actions > button { padding-inline:10px; font-size:13.5px; }
+  .shell .page-header-slot .svc-head-actions { gap:6px; } .shell .page-header-slot .svc-head-actions > button { padding-inline:10px; font-size:13px; }
   .shell .map-filters { gap:8px 10px; } .shell .intelligence-page:not(.plan-page) .map-filters select { width:118px; } .shell .map-filters input[type=search] { width:145px; }
 }
 .pending-count { display:inline-block; margin-left:7px; padding:1px 6px; border-radius:6px; background:var(--surface-muted); color:var(--text); font-size:12px; font-variant-numeric:tabular-nums; }
