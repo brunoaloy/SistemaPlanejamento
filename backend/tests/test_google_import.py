@@ -696,23 +696,6 @@ class GoogleImportTest(unittest.TestCase):
             self.assertEqual(self.call("/works/program",user,{})[0],404)
         self.assertEqual(self.call("/teams","usuario")[0],200)
 
-    def test_siga_completion_does_not_change_programming(self):
-        team=self.app.PRIMARY_TEAMS[0]; day=(datetime.now()-timedelta(days=1)).date().isoformat()
-        self.preview("auto",orders=("6001000002",))
-        self.assertEqual(self.commit("auto")[0],200)
-        with closing(self.app.connect()) as db,db:
-            db.execute("INSERT INTO program_services(execution_order,team_code,scheduled_date,created_at,updated_at) VALUES(?,?,?,?,?)",("6001000002",team,day,day,day))
-        body={"activities":[{"aid":"901","order":"6001000002","order_verified":True,"team":team,"date":day,"status":"concluído"}],
-              "captured_at":datetime.now(timezone.utc).isoformat(timespec="milliseconds"),"auto_return":True}
-        headers={"Content-Type":"application/json","X-Integracao-Chave":self.app.siga_key()}
-        with urlopen(Request(self.base_url+"/integrations/siga",json.dumps(body).encode(),headers),timeout=5) as response:
-            self.assertEqual(json.load(response)["saved"],1)
-        with closing(self.app.connect()) as db:
-            status=db.execute("SELECT status FROM program_services WHERE execution_order='6001000002'").fetchone()[0]
-            history=db.execute("SELECT COUNT(*) FROM service_return_history WHERE execution_order='6001000002'").fetchone()[0]
-        self.assertEqual((status or "",history),("",0))
-        with closing(self.app.connect()) as db:
-            self.assertEqual(db.execute("SELECT status FROM siga_activities WHERE aid='901'").fetchone()[0],"concluído")
     def test_finance_closing(self):
         team, other = "RS-OSO-P001M", "RS-OSO-O001M"; today = date.today(); day = (today - timedelta(days=3)).isoformat(); old = (today - timedelta(days=90)).isoformat()
         serial = lambda text: (date.fromisoformat(text) - date(1899, 12, 30)).days
@@ -1248,15 +1231,13 @@ class GoogleImportTest(unittest.TestCase):
         while following.weekday() > 4: following += timedelta(days=1)
         late = (today - timedelta(days=3)).isoformat()
         with closing(self.app.connect()) as db, db:
-            self.app.ensure_siga_tables(db)
             for order, code, day, state in (("8101", team, today.isoformat(), "Executado"), ("8102", team, today.isoformat(), ""), ("8103", other, today.isoformat(), ""),
                     ("8104", team, late, ""), ("8105", other, late, ""), ("8106", other, following.isoformat(), ""), ("8107", "", "", "")):
                 db.execute("INSERT INTO program_services(execution_order,team_code,scheduled_date,status,created_at,updated_at) VALUES(?,?,?,?,?,?)", (order, code, day, state, late, late))
-            db.execute("INSERT INTO siga_activities(aid,execution_order,team_code,activity_date,status,updated_at) VALUES('81','8105',?,?,'concluído',?)", (other, late, late))
         self.assertEqual(self.call("/my-day")[0], 401)
         status, data = self.call("/my-day", "admin-a")
         self.assertEqual(status, 200)
-        self.assertEqual((data["missing_total"], data["missing_siga_done"], data["missing"][0]["execution_order"]), (2, 1, "8105"))
+        self.assertEqual((data["missing_total"], {item["execution_order"] for item in data["missing"]}), (2, {"8104", "8105"}))
         self.assertEqual({row["team"]: (row["total"], row["returned"]) for row in data["teams"]}, {team: (2, 1), other: (1, 0)})
         self.assertEqual((data["next_date"], data["next_total"], data["unscheduled"], data["tickets"]), (following.isoformat(), 1, 1, 0))
         self.assertIn(team, data["next_empty"]); self.assertNotIn(other, data["next_empty"])
@@ -1386,23 +1367,19 @@ class GoogleImportTest(unittest.TestCase):
         today = datetime.now().date()
         late, older = (today - timedelta(days=2)).isoformat(), (today - timedelta(days=9)).isoformat()
         with closing(self.app.connect()) as db, db:
-            self.app.ensure_siga_tables(db)
             def program(order, day, status=""):
                 return db.execute("INSERT INTO program_services(execution_order,team_code,scheduled_date,status,created_at,updated_at) VALUES(?,?,?,?,?,?)", (order, team, day, status, day, day)).lastrowid
             program("7101", late); program("7102", older); program("7102", today.isoformat())
             program("7103", late, "Reprogramar"); program("7104", "0206-12-19"); program("7105", today.isoformat())
             returned = program("7106", late)
             db.execute("INSERT INTO service_return_history(execution_order,status,changed_by,changed_at,team_code,scheduled_date,program_service_id) VALUES('7106','Executado','Teste',?,?,?,?)", (late, team, late, returned))
-            for aid, order, day, state in (("1", "7101", late, "concluído"), ("2", "7102", (today - timedelta(days=30)).isoformat(), "concluído")):
-                db.execute("INSERT INTO siga_activities(aid,execution_order,team_code,activity_date,status,updated_at) VALUES(?,?,?,?,?,?)", (aid, order, team, day, state, day))
         self.assertEqual(self.call("/admin/chat/returns", "usuario")[0], 403)
         status, data = self.call("/admin/chat/returns", "admin-a")
         self.assertEqual(status, 200)
         items = {item["execution_order"]: item for item in data["items"]}
         self.assertEqual(set(items), {"7101", "7102", "7104"})
-        self.assertEqual((items["7101"]["siga_status"], items["7101"]["days_late"]), ("concluído", 2))
-        # atividade do SIGA anterior ao dia programado não conta; a nova programação aparece
-        self.assertEqual((items["7102"]["siga_status"], items["7102"]["newer_date"]), ("", today.isoformat()))
+        self.assertEqual(items["7101"]["days_late"], 2)
+        self.assertEqual(items["7102"]["newer_date"], today.isoformat())
         self.assertFalse(items["7104"]["valid_date"])
         # o aviso do bot sai uma única vez por dia
         real = self.app.datetime
@@ -1419,7 +1396,7 @@ class GoogleImportTest(unittest.TestCase):
             notices = [row[0] for row in db.execute("SELECT text FROM admin_chat WHERE text LIKE 'Retornos faltando%'")]
         self.assertEqual(len(notices), 1)
         self.assertIn("Retornos faltando: 2.", notices[0])
-        self.assertIn("1 já constam", notices[0])
+        self.assertNotIn("SIGA", notices[0])
 
     def test_impossible_schedule_dates_are_rejected(self):
         for value, valid in (("2026-12-19", True), ("0206-12-19", False), ("2206-12-19", False), ("2026-02-30", False), ("", False), (None, False)):
@@ -1532,70 +1509,28 @@ class GoogleImportTest(unittest.TestCase):
         self.assertEqual(self.call("/presence/offline","usuario",{})[0],200)
         self.assertNotIn("Usuário",[p["role"] for p in self.call("/admin/notifications","admin-a")[1]["online"]])
 
-    def test_siga_sync_feeds_map(self):
-        team=self.app.PRIMARY_TEAMS[0]
-        self.preview("map",orders=("6001000001",))
-        self.app._google_previews["map"]["items"][0]["data"].update({"LATITUDE DEFEITO":"-29,9","LONGITUDE DEFEITO":"-50,1"})
-        self.assertEqual(self.commit("map")[0],200)
-        launch=self.call("/program-services/bulk-preview?orders=6001000001%0A999","admin-a")[1]["items"]
-        self.assertEqual(launch[0]["data"]["coordinates"],[-29.9,-50.1])
+    def test_siga_integration_was_removed_and_kept_history(self):
+        team = self.app.PRIMARY_TEAMS[0]
+        self.preview("map", orders=("6001000001",))
+        self.app._google_previews["map"]["items"][0]["data"].update({"LATITUDE DEFEITO": "-29,9", "LONGITUDE DEFEITO": "-50,1"})
+        self.assertEqual(self.commit("map")[0], 200)
+        launch = self.call("/program-services/bulk-preview?orders=6001000001%0A999", "admin-a")[1]["items"]
+        self.assertEqual(launch[0]["data"]["coordinates"], [-29.9, -50.1])
         self.assertIsNone(launch[1]["data"])
-        with closing(self.app.connect()) as db,db:
-            db.execute("INSERT INTO program_services(execution_order,team_code,scheduled_date,created_at,updated_at) VALUES(?,?,?,?,?)",("6001000001",team,"2026-12-21","2026-12-20","2026-12-20"))
-        url=self.base_url+"/integrations/siga"
-        body=json.dumps({"activities":[{"aid":"70359974","order":"6001000001","team":team,"date":"2026-12-21","status":"concluído","start":"08:32","end":"09:02"},{"aid":"1","order":"x"}]}).encode()
-        for key,expected in (("errada",401),(self.app.siga_key(),200)):
-            request=Request(url,body,{"Content-Type":"application/json","X-Integracao-Chave":key,"Origin":"chrome-extension://teste"})
-            try:
-                with urlopen(request,timeout=5) as response: status,result=response.status,json.load(response)
-            except HTTPError as error:
-                with error: status,result=error.code,json.load(error)
-            self.assertEqual(status,expected)
-        self.assertEqual(result["saved"],1)
-        status,data=self.call("/map/services?start=2026-12-21&end=2026-12-21","admin-a")
-        self.assertEqual((data["points"][0]["siga_status"],data["points"][0]["siga_end"]),("concluído","09:02"))
-        self.assertIsNotNone(data["siga_synced_at"])
-        old_capture=(datetime.now(timezone.utc)-timedelta(days=1)).isoformat(timespec="milliseconds")
-        stale={"captured_at":old_capture,"activities":[{"aid":"70359974","order":"6001000001","team":team,"date":"2026-12-21","status":"pendente"}]}
-        with urlopen(Request(url,json.dumps(stale).encode(),{"Content-Type":"application/json","X-Integracao-Chave":self.app.siga_key()}),timeout=5) as response:
-            self.assertEqual(json.load(response)["saved"],0)
-        point=self.call("/map/services?start=2026-12-21&end=2026-12-21","admin-a")[1]["points"][0]
-        self.assertEqual(point["siga_status"],"concluído")
-
-
-        import base64
-        jpeg=b"\xff\xd8\xff\xe0teste\xff\xd9"
-        photo={"aid":"70359974","file_id":"179494717168","form":"formFotoFinalMAN","name":"foto.jpg","image":base64.b64encode(jpeg).decode()}
-        headers={"Content-Type":"application/json","X-Integracao-Chave":self.app.siga_key()}
-        for expected in (True,False):
-            with urlopen(Request(url+"/photos",json.dumps(photo).encode(),headers),timeout=5) as response:
-                self.assertEqual(json.load(response)["saved"],expected)
-        with self.assertRaises(HTTPError) as bad:
-            urlopen(Request(url+"/photos",json.dumps(dict(photo,file_id="2",image=base64.b64encode(b"nao").decode())).encode(),headers),timeout=5)
-        self.assertEqual(bad.exception.code,400)
-        point=self.call("/map/services?start=2026-12-21&end=2026-12-21","admin-a")[1]["points"][0]
-        self.assertEqual(point["photos"],[{"id":"179494717168","form":"Final"}])
-        with urlopen(Request(self.base_url+"/siga/photos/179494717168",headers={"Cookie":"sp_session="+self.tokens["usuario"]}),timeout=5) as response:
-            self.assertEqual(response.read(),jpeg)
-
-        mini=b"\xff\xd8mini\xff\xd9"
-        big=dict(photo,file_id="5",image=base64.b64encode(b"\xff\xd8"+b"0"*(2*1024*1024)).decode(),thumb=base64.b64encode(mini).decode())
-        with urlopen(Request(url+"/photos",json.dumps(big).encode(),headers),timeout=10) as response:
-            self.assertTrue(json.load(response)["saved"])
-        with urlopen(Request(self.base_url+"/siga/photos/5?mini=1",headers={"Cookie":"sp_session="+self.tokens["usuario"]}),timeout=5) as response:
-            self.assertEqual(response.read(),mini)
-        get=lambda path: json.load(urlopen(Request(url+path,headers={"X-Integracao-Chave":self.app.siga_key()}),timeout=5))
-        self.assertEqual(get("/pending")["items"],[])  # busca automática desligada por padrão
-        self.app.SIGA_AUTO_FETCH=True
-        self.assertEqual([item["aid"] for item in get("/pending")["items"]],["70359974"])
-        with urlopen(Request(url+"/checked",json.dumps({"aid":"70359974","found":2}).encode(),headers),timeout=5) as response:
-            self.assertTrue(json.load(response)["ok"])
-        self.assertEqual(get("/pending")["items"],[])
-        status=get("/status")
-        self.assertEqual((status["photos"],status["pending"],status["checked"]),(2,0,1))
-        with self.assertRaises(HTTPError) as denied:
-            urlopen(Request(url+"/pending",headers={"X-Integracao-Chave":"errada"}),timeout=5)
-        self.assertEqual(denied.exception.code,401)
+        with closing(self.app.connect()) as db, db:
+            db.execute("INSERT INTO program_services(execution_order,team_code,scheduled_date,created_at,updated_at) VALUES(?,?,?,?,?)", ("6001000001", team, "2026-12-21", "2026-12-20", "2026-12-20"))
+            db.execute("INSERT INTO siga_activities(aid,execution_order,team_code,activity_date,status,updated_at) VALUES('81','6001000001',?,'2026-12-21','concluído','2026-12-21')", (team,))
+        status, data = self.call("/map/services?start=2026-12-21&end=2026-12-21", "admin-a")
+        self.assertEqual((status, data["points"][0]["lat"], data["points"][0]["lng"]), (200, -29.9, -50.1))
+        self.assertFalse([key for key in (*data, *data["points"][0]) if "siga" in key or key == "photos"])
+        body = json.dumps({"activities": [{"aid": "82", "order": "6001000001", "team": team, "date": "2026-12-21", "status": "concluído"}]}).encode()
+        with self.assertRaises(HTTPError) as gone:
+            urlopen(Request(self.base_url + "/integrations/siga", body, {"Content-Type": "application/json", "X-Integracao-Chave": "x", "Origin": "chrome-extension://teste"}), timeout=5)
+        with gone.exception: self.assertIn(gone.exception.code, (401, 403, 404))
+        with closing(self.app.connect()) as db:
+            self.assertEqual([row[0] for row in db.execute("SELECT aid FROM siga_activities")], ["81"])
+        events = self.call("/services/timeline?os=6001000001", "admin-a")[1]["items"]
+        self.assertIn("SIGA", [event["actor"] for event in events])
 
     def test_concurrent_retry_and_persisted_receipt(self):
         self.preview("current")

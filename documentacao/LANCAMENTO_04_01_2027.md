@@ -3,7 +3,7 @@
 ## Começo do expediente
 
 1. Em Meu dia, confira a prioridade e abra a Central operacional se houver alerta de cópia ou de login. A Central requer uma conta administrativa. Imprimir resumo gera a visão diária com os indicadores e recomendações locais.
-2. Confira a hora do último envio do SIGA e a data da última importação da base. Essas datas mostram a última operação registrada. Não garantem que exista uma conexão ativa. Confirme o acesso também em uma segunda estação da rede corporativa.
+2. Confira a data da última importação da base. Ela mostra a última operação registrada. Não garante que exista uma conexão ativa. Confirme o acesso também em uma segunda estação da rede corporativa.
 3. Revise no sistema as ordens sem retorno, a fila sem equipe ou data, serviços de tipo desconhecido e as fotos pendentes. O responsável deve confirmar a execução antes de registrar qualquer retorno.
 4. A programação via planilha encerra no início de 04/01/2027. A conferência continua até o fim desse dia. A importação da base, das indisponibilidades e das demandas extras continua disponível. Antes da virada, revise a última prévia com os responsáveis e confirme apenas as linhas aprovadas.
 5. O monitor solicita análise local na primeira verificação a partir das 7h e depois segue a rotina horária. O modelo recebe indicadores agregados. Dois relatos do mesmo tipo e módulo em sete dias formam um grupo para revisão e podem ter causas distintas.
@@ -13,7 +13,7 @@
 - No Calendário, o alfinete ordena as equipes favoritas primeiro dentro do filtro atual. Compacto reduz a altura mínima. Valores mostra a relação produzido/programado com asterisco para somas parciais e respeita o perfil.
 - Em Cadastro de serviços, Alt + B foca a busca e Alt + V alterna entre lista e tabela. Salvar filtros guarda até 12 combinações por conta neste navegador. Datas salvas são fixas.
 - Uma edição rápida individual com valores anteriores restauráveis permite desfazer por um minuto na mesma sessão. A reversão é outra edição com verificação de revisão e permissões. Uma mudança de equipe ou data envia a ordem ao fim da rota. Exclusões, ações em massa, desprogramação e retornos não têm esse botão.
-- O histórico reúne eventos disponíveis para o perfil. Atividades SIGA refletem o último estado capturado de cada atividade e o histórico administrativo inclui registros de lote.
+- O histórico reúne eventos disponíveis para o perfil. Atividades SIGA são as recebidas até 23/12/2026, antes de a integração ser desativada, e o histórico administrativo inclui registros de lote.
 
 ## Backups
 

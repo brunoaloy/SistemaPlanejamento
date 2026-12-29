@@ -133,25 +133,6 @@ def operational_snapshot(path):
             AND upper(trim(coalesce(json_extract(s.source_payload,'$."EQUIPE PEP"'),''))) NOT IN ('TT','LM','LV','PV','PO')
         """).fetchone()[0]
         tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-        if {"siga_activities", "siga_photos"} <= tables:
-            counts["siga_concluidas_sem_retorno"] = db.execute("""
-                SELECT COUNT(*) FROM siga_activities a WHERE a.status='concluído'
-                AND EXISTS (SELECT 1 FROM program_services p
-                    WHERE p.execution_order=a.execution_order AND p.team_code=a.team_code
-                    AND p.scheduled_date=a.activity_date AND coalesce(p.status,'')<>'Executado')
-            """).fetchone()[0]
-            counts["siga_concluidas_sem_foto"] = db.execute("""
-                SELECT COUNT(*) FROM siga_activities a WHERE a.status='concluído'
-                AND NOT EXISTS (SELECT 1 FROM siga_photos f WHERE f.aid=a.aid)
-            """).fetchone()[0]
-            counts["siga_ordens_com_varias_atividades"] = db.execute("""
-                SELECT COUNT(*) FROM (SELECT 1 FROM siga_activities
-                GROUP BY execution_order,activity_date,team_code HAVING COUNT(*)>1)
-            """).fetchone()[0]
-            counts["siga_fotos_sem_arquivo"] = sum(
-                not (path.parent / "fotos_siga" / f"{file_id}.jpg").is_file()
-                for (file_id,) in db.execute("SELECT file_id FROM siga_photos")
-            )
         if "user_feedback" in tables:
             counts["relatos_recorrentes"] = db.execute("""
                 SELECT COUNT(*) FROM (SELECT module,kind FROM user_feedback
@@ -169,11 +150,7 @@ def record_operational_snapshot(db, path):
             "fila_sem_equipe_ou_data": "Conferir a fila de serviços a programar.",
             "desligamentos_sem_si": "Confirmar a autorização SI antes da execução.",
             "demandas_extras_pendentes_vencidas": "Revisar as demandas extras atrasadas com os responsáveis.",
-            "siga_concluidas_sem_retorno": "Conferir retorno de campo antes de alterar o status operacional.",
             "programacoes_sem_tipo_compativel": "Revisar o tipo da ordem antes de programar a equipe.",
-            "siga_concluidas_sem_foto": "Conferir a captura das fotos na interface do SIGA.",
-            "siga_ordens_com_varias_atividades": "Revisar as atividades da mesma ordem, equipe e dia.",
-            "siga_fotos_sem_arquivo": "Conferir os arquivos da pasta de fotografias e o backup.",
             "programacoes_sem_ordem_na_base": "Conferir se as ordens existem na Base de Dados.",
             "programacoes_com_equipe_desconhecida": "Conferir o cadastro da equipe.",
             "grupos_de_programacoes_repetidas": "Verificar se os lançamentos repetidos são intencionais.",
@@ -201,12 +178,7 @@ AGENT_INDICATORS = {
     "fila_sem_equipe_ou_data": ("registros aguardando equipe ou data", "revisar a fila de planejamento"),
     "desligamentos_sem_si": ("programações futuras de desligamento sem SI preenchida", "conferir a autorização com os responsáveis"),
     "demandas_extras_pendentes_vencidas": ("demandas extras pendentes com data passada", "conferir e atualizar o retorno"),
-    "siga_concluidas_sem_retorno": ("atividades concluídas no SIGA com programação correspondente sem status executado", "revisar o retorno operacional com a equipe"),
     "programacoes_sem_tipo_compativel": ("registros da fila sem tipo de serviço reconhecido", "revisar o tipo da ordem antes de sugerir equipe"),
-    "siga_concluidas_sem_foto": ("atividades concluídas no SIGA sem foto importada", "conferir as fotografias na interface do SIGA"),
-    "siga_ordens_com_varias_atividades": ("grupos de atividades SIGA da mesma ordem, equipe e dia", "conferir a correspondência das atividades"),
-    "siga_fotos_sem_arquivo": ("fotografias SIGA registradas sem o arquivo local", "conferir o armazenamento e o backup"),
-
     "programacoes_passadas_sem_retorno": (
         "programações de serviço com data já passada que ainda não têm retorno de campo registrado",
         "cobrar das equipes ou dos planejadores o retorno (executado, não executado ou reprogramar)",

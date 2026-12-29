@@ -11,10 +11,8 @@ import {br} from './calendarDates';
 import type {Submit} from './SmartPlanning';
 import './intelligence.css';
 
-type Point={id:number;order:string;team:string;date:string;status:string;description:string;al:string;geo:string;lat:number;lng:number;siga_status:string;siga_start:string;siga_end:string;siga_team:string;siga_activity_count?:number;photos:{id:string;form:string}[]};
-type MapData={points:Point[];total:number;missing:number;no_gps:{order:string;team:string;date:string;geo:string;al:string;description:string}[];siga_synced_at:string|null};
-const sigaGroup=(status:string)=>!status?'sem':status==='concluído'?'concluido':['iniciado','deslocamento'].includes(status)?'andamento':status==='pendente'?'pendente':'problema';
-const sigaRing=(status:string)=>status==='concluído'?'#16a34a':['iniciado','deslocamento'].includes(status)?'#f59e0b':['cancelado','não concluído','nao concluido','suspenso'].includes(status)?'#dc2626':'#ffffff';
+type Point={id:number;order:string;team:string;date:string;status:string;description:string;al:string;geo:string;lat:number;lng:number};
+type MapData={points:Point[];total:number;missing:number;no_gps:{order:string;team:string;date:string;geo:string;al:string;description:string}[]};
 const palette=['#2563eb','#dc2626','#16a34a','#9333ea','#ea580c','#0891b2','#db2777','#65a30d','#7c3aed','#ca8a04','#0f766e','#be123c','#4f46e5','#15803d'];
 const escape=(value:string)=>value.replace(/[&<>"']/g,char=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]!));
 function dateKey(date:Date){return [date.getFullYear(),String(date.getMonth()+1).padStart(2,'0'),String(date.getDate()).padStart(2,'0')].join('-')}
@@ -33,13 +31,8 @@ export default function MapView({teams,initialDate,initialTeam,canPlan=false,sub
  const [mapZoom,setMapZoom]=useState(9);
  const [tileError,setTileError]=useState(false);
  const [search,setSearch]=useState('');
- const [onlyPhotos,setOnlyPhotos]=useState(false);
- const divergent=(point:Point)=>sigaGroup(point.siga_status)==='concluido'&&point.status!=='Executado';
- const matches=(point:Point)=>(!sigaFilter||(sigaFilter==='divergente'?divergent(point):sigaFilter==='sem-foto'?sigaGroup(point.siga_status)==='concluido'&&!point.photos?.length:sigaGroup(point.siga_status)===sigaFilter))&&(!onlyPhotos||!!point.photos?.length)&&(!search.trim()||point.order.includes(search.trim()));
+ const matches=(point:Point)=>!search.trim()||point.order.includes(search.trim());
  const [team,setTeam]=useState(initialTeam||'');
- const [sigaFilter,setSigaFilter]=useState('');
- const [viewer,setViewer]=useState<{photos:string[];index:number;title:string}|null>(null);
- useEffect(()=>{if(!viewer)return;const close=(event:KeyboardEvent)=>{if(event.key==='Escape')setViewer(null)};window.addEventListener('keydown',close);return ()=>window.removeEventListener('keydown',close)},[viewer]);
  const [data,setData]=useState<MapData|null>(null);
  const [nearOn,setNearOn]=useState(false),[radius,setRadius]=useState('1'),[near,setNear]=useState<NearData|null>(null),[nearBusy,setNearBusy]=useState(false),[nearError,setNearError]=useState(''),[picked,setPicked]=useState<Set<string>>(new Set());
  const [error,setError]=useState('');
@@ -61,16 +54,7 @@ export default function MapView({teams,initialDate,initialTeam,canPlan=false,sub
   street.on('tileerror',()=>setTileError(true)).addTo(instance);
   instance.on('zoomend',()=>setMapZoom(instance.getZoom()));
   layer.current=L.layerGroup().addTo(map.current);tags.current=orderTags(instance);lost.current=noGpsBox(instance);setBoard(instance);
-  const container=element.current;
-  const openPhoto=(event:MouseEvent)=>{
-   const link=(event.target as HTMLElement).closest('.map-photos a') as HTMLAnchorElement|null;
-   if(!link||!link.parentElement)return;
-   event.preventDefault();event.stopPropagation();
-   const links=[...link.parentElement.querySelectorAll('a')];
-   setViewer({photos:links.map(item=>item.getAttribute('href')||''),index:links.indexOf(link),title:link.dataset.title||''});
-  };
-  container.addEventListener('click',openPhoto,true);
-  return ()=>{container.removeEventListener('click',openPhoto,true);closeMap(map.current);map.current=null};
+  return ()=>{closeMap(map.current);map.current=null};
  },[]);
  const fitNext=useRef(true);
  const filters=useRef({range,team});filters.current={range,team};
@@ -97,7 +81,7 @@ export default function MapView({teams,initialDate,initialTeam,canPlan=false,sub
   try{
    const response=await fetch('/api/calendar/route-preview?'+new URLSearchParams({team,date:range.start}),{signal:request.signal});
    const result=await response.json();if(!response.ok)throw Error(result.error||'Não foi possível calcular a sequência.');
-   if(!request.signal.aborted){setRoute(result);setMode('route');setSigaFilter('');setOnlyPhotos(false);setSearch('');}
+   if(!request.signal.aborted){setRoute(result);setMode('route');setSearch('');}
   }catch(error){if(!request.signal.aborted)setRouteMessage(error instanceof Error?error.message:'Falha ao calcular a sequência.')}
   finally{if(!request.signal.aborted)setRouteBusy(false)}
  }
@@ -150,27 +134,24 @@ export default function MapView({teams,initialDate,initialTeam,canPlan=false,sub
   for(const point of visible){const key=point.lat+','+point.lng;spots.set(key,[...(spots.get(key)||[]),point])}
   const details=(point:Point)=>{
    const html=`<b>${escape(point.order)}</b> · ${escape(geoText(point.geo))}<br>Equipe: <b>${escape(point.team)}</b><br>Programado para: <b>${br(point.date)}</b>`+
-    (point.siga_status?`<br>SIGA: <b>${escape(point.siga_status)}</b>${point.siga_start?' · '+escape(point.siga_start)+(point.siga_end?'–'+escape(point.siga_end):''):''}`:'<br>SIGA: sem atividade sincronizada')+(point.status?`<br>Retorno no sistema: ${escape(point.status)}`:'')+(point.description?`<br><small>${escape(point.description)}${point.al?' · '+escape(point.al):''}</small>`:'');
-   const activityNote=(point.siga_activity_count||0)>1?'<br><small>'+point.siga_activity_count+' atividades SIGA · status mais recente</small>':'';
-   const photoCount=point.photos?.length?`<br>📷 ${point.photos.length} foto(s) do SIGA — clique para ver`:'';
-   const gallery=point.photos?.length?'<div class="map-photos">'+point.photos.map(photo=>`<a href="/api/siga/photos/${encodeURIComponent(photo.id)}" data-title="Ordem ${escape(point.order)} · ${escape(point.team)}" target="_blank" rel="noopener"><img src="/api/siga/photos/${encodeURIComponent(photo.id)}?mini=1" alt="Foto ${escape(photo.form)}" loading="lazy"><small>${escape(photo.form)}</small></a>`).join('')+'</div>':'';
-   return {tip:html+activityNote+photoCount,popup:html+activityNote+gallery};
+    (point.status?`<br>Retorno no sistema: ${escape(point.status)}`:'')+(point.description?`<br><small>${escape(point.description)}${point.al?' · '+escape(point.al):''}</small>`:'');
+   return html;
   };
   for(const point of visible){
    const together=spots.get(point.lat+','+point.lng)!,place=`<br>GPS ${gps(point.lat,point.lng)}${kmlNote(point.geo)}`,others=together.length-1;
    const position=mode==='route'&&route?route.ids.indexOf(point.id)+1:0;
-   const marker=position?L.marker([point.lat,point.lng],{icon:L.divIcon({className:'map-route-number',html:String(position),iconSize:[26,26],iconAnchor:[13,13]})}):L.circleMarker([point.lat,point.lng],{radius:point.siga_status?8:7,weight:point.siga_status?4:2,color:sigaRing(point.siga_status),fillColor:colors[point.team]||'#475569',fillOpacity:.9});
-   marker.bindTooltip(()=>details(point).tip+place+(others?`<br><b>Mais ${others} ${others===1?'ordem':'ordens'} neste ponto.</b> Clique para ver.`:''))
-    .bindPopup(()=>[point,...together.filter(other=>other!==point)].map(other=>details(other).popup).join('<hr>')+place,{maxWidth:360,maxHeight:380}).addTo(layer.current);
+   const marker=position?L.marker([point.lat,point.lng],{icon:L.divIcon({className:'map-route-number',html:String(position),iconSize:[26,26],iconAnchor:[13,13]})}):L.circleMarker([point.lat,point.lng],{radius:7,weight:2,color:'#ffffff',fillColor:colors[point.team]||'#475569',fillOpacity:.9});
+   marker.bindTooltip(()=>details(point)+place+(others?`<br><b>Mais ${others} ${others===1?'ordem':'ordens'} neste ponto.</b> Clique para ver.`:''))
+    .bindPopup(()=>[point,...together.filter(other=>other!==point)].map(other=>details(other)).join('<hr>')+place,{maxWidth:360,maxHeight:380}).addTo(layer.current);
    if(search.trim()&&visible.length===1)window.setTimeout(()=>marker.openPopup(),300);
   }}
   tags.current?.set(mode==='heat'?[]:[...visible.map(point=>({lat:point.lat,lng:point.lng,color:colors[point.team]||'#475569',lines:[geoText(point.geo)]})),...(near?.items||[]).map(item=>({lat:item.lat,lng:item.lng,color:'#111827',lines:[geoText(item.geo)]}))]);
   if(fitNext.current&&visible.length){fitNext.current=false;map.current.fitBounds(L.latLngBounds(visible.map(point=>[point.lat,point.lng] as [number,number])),{padding:[30,30],maxZoom:search.trim()?18:14});}
- },[data,sigaFilter,onlyPhotos,search,mode,route,mapZoom,near,picked,teams.join()]);
- // Sem coordenada não há ponto: seguem a pesquisa, mas não os filtros do SIGA.
+ },[data,search,mode,route,mapZoom,near,picked,teams.join()]);
+ // Sem coordenada não há ponto: seguem só a pesquisa.
  useEffect(()=>{lost.current?.set((data?.no_gps||[]).filter(item=>item.order.includes(search.trim())).map(item=>({order:item.order,geo:item.geo,detail:[item.team,item.description,item.al&&'AL '+item.al].filter(Boolean).join(' · ')})))},[data,search]);
  const upcoming=range.start>=dateKey(new Date()),nearReady=nearOn&&!!team&&upcoming&&mode!=='heat';
- // A lista muda quando a programação da equipe muda, não a cada atualização do SIGA.
+ // A lista muda quando a programação da equipe muda, não a cada atualização do mapa.
  const stops=data?data.points.map(point=>point.id).join(','):null;
  useEffect(()=>{
   setNearError('');if(!nearReady||stops===null){setNear(null);return}
@@ -198,9 +179,6 @@ export default function MapView({teams,initialDate,initialTeam,canPlan=false,sub
   }catch(failure){setNearError(failure instanceof Error?failure.message:'Não foi possível programar.')}finally{setNearBusy(false)}
  }
  const shownTeams=[...new Set(data?.points.map(point=>point.team)||[])].sort();
- const photoTotal=data?.points.filter(point=>point.photos?.length).length||0,divergentTotal=data?.points.filter(divergent).length||0;
- const siga=data?.siga_synced_at?new Date(data.siga_synced_at):null,sigaOld=!!siga&&siga.toDateString()!==new Date().toDateString();
- const sigaTime=siga?.toLocaleString('pt-BR',sigaOld?{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'}:{hour:'2-digit',minute:'2-digit'});
  return <div className="intelligence-page">
   <section className="panel">
    <Fold title={`Filtros · ${br(range.start)}${team?' · '+team:''}`}>
@@ -208,9 +186,7 @@ export default function MapView({teams,initialDate,initialTeam,canPlan=false,sub
     <label>Data<input type="date" value={range.start} onChange={event=>setRange({start:event.target.value,end:event.target.value})}/></label>
     <label>Pesquisar ordem<input type="search" inputMode="numeric" placeholder={mobile?'Ex.: 6001310442':'Pesquisar ordem'} value={search} onChange={event=>{fitNext.current=true;setMode(previous=>previous==='route'?'points':previous);setSearch(event.target.value.replace(/\D/g,''))}}/></label>
     <label>Equipe<select value={team} onChange={event=>setTeam(event.target.value)}><option value="">Todas</option>{teams.map(code=><option key={code} value={code}>{code}</option>)}</select></label>
-    <label>Status no SIGA<select value={sigaFilter} onChange={event=>{fitNext.current=true;setMode(previous=>previous==='route'?'points':previous);setSigaFilter(event.target.value)}}><option value="">Todos</option><option value="concluido">Somente concluídas</option><option value="divergente">Concluídas sem retorno Executado</option><option value="sem-foto">Concluídas sem foto</option><option value="andamento">Iniciadas ou em deslocamento</option><option value="pendente">Pendentes</option><option value="problema">Canceladas ou não concluídas</option><option value="sem">Sem dado do SIGA</option></select></label>
     <div className="map-checks">
-      <label className="map-check"><input type="checkbox" checked={onlyPhotos} onChange={event=>{fitNext.current=true;setMode(previous=>previous==='route'?'points':previous);setOnlyPhotos(event.target.checked)}}/> Somente com fotos</label>
       <label className="map-check" title={!team?'Escolha uma equipe':!upcoming?'Escolha hoje ou uma data futura':undefined}><input type="checkbox" checked={nearOn&&!!team&&upcoming} disabled={!team||!upcoming} onChange={event=>setNearOn(event.target.checked)}/> Pendências perto da equipe</label>
     </div>
     {nearReady&&<label>Até<select value={radius} onChange={event=>setRadius(event.target.value)}><option value="0.5">500 m</option><option value="1">1 km</option><option value="2">2 km</option><option value="5">5 km</option></select></label>}
@@ -219,14 +195,13 @@ export default function MapView({teams,initialDate,initialTeam,canPlan=false,sub
    </Fold>
    {error&&<p role="alert" className="warning">{error}</p>}
    {tileError&&<p role="status" className="map-tile-notice">Alguns trechos do mapa de ruas não carregaram.</p>}
-   {data&&search.trim()&&!data.points.some(matches)&&!data.no_gps.some(item=>item.order.includes(search.trim()))&&<p role="status" className="warning">Nenhuma ordem com "{search.trim()}" programada em {br(range.start)}{sigaFilter||onlyPhotos?' com os filtros escolhidos':''}. Confira a data.</p>}
+   {data&&search.trim()&&!data.points.some(matches)&&!data.no_gps.some(item=>item.order.includes(search.trim()))&&<p role="status" className="warning">Nenhuma ordem com "{search.trim()}" programada em {br(range.start)}. Confira a data.</p>}
    <div className="map-summary">
-    {data&&<><b>{sigaFilter||onlyPhotos||search.trim()?data.points.filter(matches).length+' de ':''}{data.points.length} {data.points.length===1?'serviço':'serviços'} no mapa</b>{data.missing?<span>{data.missing} SEM GPS</span>:null}{photoTotal>0&&<span>{photoTotal} com fotos do SIGA</span>}{divergentTotal>0&&<span>{divergentTotal} {divergentTotal===1?'divergência':'divergências'} de retorno</span>}
-    <span className={sigaOld?'map-siga-old':undefined}>{!data.siga_synced_at?'O SIGA ainda não enviou dados':sigaOld?'SIGA sem atualizar desde '+sigaTime:'SIGA atualizado hoje às '+sigaTime}</span><a className="map-siga-link" href="https://equatorialenergia.fs.ocs.oraclecloud.com/" target="_blank" rel="noopener noreferrer">Abrir SIGA <ExternalLink size={13} aria-hidden="true"/></a></>}
-    <details className="map-legends"><summary>Legenda</summary>
-     <div className="map-legend"><b>Status no SIGA</b><span><i style={{background:'#fff',border:'3px solid #16a34a'}}/>Concluído</span><span><i style={{background:'#fff',border:'3px solid #f59e0b'}}/>Iniciado ou em deslocamento</span><span><i style={{background:'#fff',border:'3px solid #dc2626'}}/>Cancelado ou não concluído</span><span><i style={{background:'#fff',border:'1px solid #94a3b8'}}/>Pendente ou sem dado</span></div>
-     {shownTeams.length>0&&<div className="map-legend"><b>Equipes</b>{shownTeams.map(code=><span key={code}><i style={{background:colors[code]||'#475569'}}/>{code}</span>)}</div>}
-    </details>
+    {data&&<><b>{search.trim()?data.points.filter(matches).length+' de ':''}{data.points.length} {data.points.length===1?'serviço':'serviços'} no mapa</b>{data.missing?<span>{data.missing} SEM GPS</span>:null}
+<a className="map-siga-link" href="https://equatorialenergia.fs.ocs.oraclecloud.com/" target="_blank" rel="noopener noreferrer">Abrir SIGA <ExternalLink size={13} aria-hidden="true"/></a></>}
+    {shownTeams.length>0&&<details className="map-legends"><summary>Legenda</summary>
+     <div className="map-legend"><b>Equipes</b>{shownTeams.map(code=><span key={code}><i style={{background:colors[code]||'#475569'}}/>{code}</span>)}</div>
+    </details>}
     <div className="calendar-view-switch map-style-switch" aria-label="Camadas de serviços"><button type="button" aria-pressed={mode==='points'} onClick={()=>setMode('points')}><MapIcon size={15}/> Pontos</button><button type="button" aria-pressed={mode==='heat'} onClick={()=>setMode('heat')}><Activity size={15}/> Mapa de calor</button><button type="button" aria-pressed={mode==='route'} disabled={!team||routeBusy} onClick={()=>void suggestRoute()}><Route size={15}/> {routeBusy?'Calculando…':'Sugerir rota'}</button></div>
    </div>
    {routeMessage&&<p role="status" className="notice">{routeMessage}</p>}
@@ -241,12 +216,5 @@ export default function MapView({teams,initialDate,initialTeam,canPlan=false,sub
    {mode==='route'&&route&&<div className="map-route-summary"><b>Sequência sugerida</b><span>{route.located} com localização · {route.missing} sem coordenadas</span><span>{route.before_km} km → {route.after_km} km (linha reta)</span>{canPlan&&<button type="button" className="primary" disabled={routeBusy||route.located<2} onClick={()=>void saveRoute()}><Save size={14}/> Salvar sequência</button>}</div>}
   </section>
   <section className="panel map-panel" data-map-mode={mode}><div ref={element} className="services-map" role="region" aria-label="Mapa de serviços"/><NetworkLayer map={board}/></section>
-  {viewer&&<div className="photo-viewer" role="dialog" aria-modal="true" aria-label="Foto do SIGA" onClick={()=>setViewer(null)}>
-   <div className="photo-viewer-box" onClick={event=>event.stopPropagation()}>
-    <div className="photo-viewer-head"><b>{viewer.title}</b><span>Foto {viewer.index+1} de {viewer.photos.length}</span><button type="button" onClick={()=>setViewer(null)} aria-label="Fechar">✕</button></div>
-    <img src={viewer.photos[viewer.index]} alt={`Foto ${viewer.index+1} do SIGA`}/>
-    {viewer.photos.length>1&&<div className="photo-viewer-nav"><button type="button" onClick={()=>setViewer(previous=>previous&&{...previous,index:(previous.index+previous.photos.length-1)%previous.photos.length})}>‹ Anterior</button><a href={viewer.photos[viewer.index]} target="_blank" rel="noopener">Abrir em tamanho original</a><button type="button" onClick={()=>setViewer(previous=>previous&&{...previous,index:(previous.index+1)%previous.photos.length})}>Próxima ›</button></div>}
-   </div>
-  </div>}
  </div>;
 }

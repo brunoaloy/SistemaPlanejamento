@@ -4,7 +4,7 @@ import './operations.css';
 
 type Event = {checked_at:string; state?:string; status?:string};
 type Dashboard = {
-  daily?:{date:string;login:boolean;base:string|null;siga:{synced_at:string;received:number}|null;
+  daily?:{date:string;login:boolean;base:string|null;
     recurring:{module:string;kind:string;total:number}[];
     backup:{verified?:string;same_drive?:boolean;warning:string;running?:boolean;phase?:string}};
   metrics:Record<string,number>;
@@ -62,7 +62,6 @@ function DailyHealth({data}:{data:Dashboard}){
   ['Contas conectadas',String(data.security?.sessions.length??'—')],
   ['ZIP verificado',copy.verified?fmtDate(copy.verified):'Sem confirmação'],
   ['Última importação da base',day.base?fmtDate(day.base):'Sem registro'],
-  ['Último envio SIGA',day.siga?fmtDate(day.siga.synced_at):'Sem registro'],
   ['Relatos em aberto',String(data.metrics.feedback)]
  ];
  return <section className="panel daily-health">

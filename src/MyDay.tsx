@@ -7,7 +7,7 @@ import {teamKind,teamLetter} from './teamKinds';
 import Efficiency,{efficiencyAlert,type EfficiencyData} from './Efficiency';
 import SheetCheck,{sheetTotal,type SheetSummary} from './SheetCheck';
 
-type Missing={id:number;execution_order:string;team_code:string;scheduled_date:string;days_late:number;siga_status:string;description:string};
+type Missing={id:number;execution_order:string;team_code:string;scheduled_date:string;days_late:number;description:string};
 type Row={team:string;today:number;returned:number;next:number;week:number;week_returned:number;off:string;next_off:string;shutdown:boolean;next_shutdown:boolean;goal_cents?:number|null;cents?:number};
 type WeatherDay={min:number;max:number;kind:keyof typeof SKY;when:string[];periods:Record<string,string>};
 type Weather={city:string;today:WeatherDay;tomorrow:WeatherDay|null};
@@ -15,7 +15,7 @@ type Overview={efficiency?:EfficiencyData|null;value?:{cents:number;unpriced:num
 type MyDayData=Overview&{
  backup_warning?:string;login_ready?:boolean;sheet_check?:SheetSummary|null;
  plan:PlannerDayData|null;
- missing_total:number;missing_siga_done:number;missing_since:string;missing:Missing[];next_total:number;tickets:number|null;extra_today:number;
+ missing_total:number;missing_since:string;missing:Missing[];next_total:number;tickets:number|null;extra_today:number;
 };
 type PlannerData=Overview&PlannerDayData;
 const number=new Intl.NumberFormat('pt-BR');
@@ -91,7 +91,7 @@ export default function MyDay({canPlan,canReturn,chatUnread,editorOpen,onNavigat
  const todo=[
   ...(data?.backup_warning?[{title:'Conferir backup',text:data.backup_warning,link:'Abrir central',action:()=>onNavigate('Central operacional')}]:[]),
   ...(data?.login_ready===false?[{title:'O login parou de funcionar',text:'Ninguém consegue entrar. Reinicie o servidor.',link:'Abrir central',action:()=>onNavigate('Central operacional')}]:[]),
-  ...(data?.missing_total?[{title:plural(data.missing_total,'retorno atrasado','retornos atrasados'),text:canReturn&&data.missing[0]?'OS '+data.missing[0].execution_order+' · '+data.missing[0].team_code+' · '+br(data.missing[0].scheduled_date):data.missing_siga_done?plural(data.missing_siga_done,'já concluído no SIGA','já concluídos no SIGA'):'Desde '+br(data.missing_since),link:canReturn&&data.missing[0]?'Registrar retorno':'Ver retornos',action:()=>canReturn&&data.missing[0]?onReturn(data.missing[0].id):onNavigate('Pendências')}]:[]),
+  ...(data?.missing_total?[{title:plural(data.missing_total,'retorno atrasado','retornos atrasados'),text:canReturn&&data.missing[0]?'OS '+data.missing[0].execution_order+' · '+data.missing[0].team_code+' · '+br(data.missing[0].scheduled_date):'Desde '+br(data.missing_since),link:canReturn&&data.missing[0]?'Registrar retorno':'Ver retornos',action:()=>canReturn&&data.missing[0]?onReturn(data.missing[0].id):onNavigate('Pendências')}]:[]),
   ...(uncovered?[{title:plural(uncovered,'circuito da meta sem programação','circuitos da meta sem programação'),text:'Meta de eficiência do mês',link:canPlan?'Programar':'Ver meta',action:showEfficiency}]:[]),
   ...(unregistered?[{title:plural(unregistered,'defeito da meta a cadastrar','defeitos da meta a cadastrar'),text:'Estão na lista e não estão na Base de Dados',link:'Ver quais',action:showEfficiency}]:[]),
   ...(result.received?[{title:plural(result.received,'ordem recebida','ordens recebidas'),text:'Voltaram das equipes V e P para você resolver',link:'Ver recebidas',action:onHandoffs}]:[]),
@@ -138,7 +138,7 @@ export default function MyDay({canPlan,canReturn,chatUnread,editorOpen,onNavigat
    </aside>
   </div>
   {data&&data.missing.length>0&&<Fold title="Retornos pendentes"><section className="day-returns"><div className="day-title"><h2>Retornos pendentes</h2>{data.missing_total>data.missing.length&&<button type="button" className="day-link" onClick={()=>onNavigate('Pendências')}>Ver todos os {number.format(data.missing_total)} <ArrowRight size={15}/></button>}</div>
-   <ul>{data.missing.map(item=><li key={item.id}><b>{item.execution_order}</b><span className="day-pill" data-kind={teamLetter(item.team_code)}>{item.team_code||'Sem equipe'}</span><span className="day-service">{item.description||'Sem descrição'}{item.siga_status==='concluído'&&<em>Concluído no SIGA</em>}</span><time dateTime={item.scheduled_date} data-late={item.days_late>3||undefined}>{br(item.scheduled_date)}</time>
+   <ul>{data.missing.map(item=><li key={item.id}><b>{item.execution_order}</b><span className="day-pill" data-kind={teamLetter(item.team_code)}>{item.team_code||'Sem equipe'}</span><span className="day-service">{item.description||'Sem descrição'}</span><time dateTime={item.scheduled_date} data-late={item.days_late>3||undefined}>{br(item.scheduled_date)}</time>
     <button type="button" className="day-link" onClick={()=>canReturn?onReturn(item.id):onOpenOrder(item.id)}>{canReturn?'Registrar retorno':'Abrir ordem'} <ArrowRight size={15}/></button></li>)}</ul></section></Fold>}
   {plan&&plan.schedule.length>0&&<Fold title="Próximos dias"><section><h2>Próximos dias</h2><PlannerDay data={{...plan,unscheduled:0}} onOpenDay={onOpenDay} onOpenPending={()=>onNavigate('Pendências')}/></section></Fold>}
   {sheet!==undefined&&<Fold title="Conferência com a planilha"><SheetCheck onHistory={onHistory}/></Fold>}

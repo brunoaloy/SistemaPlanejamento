@@ -261,11 +261,7 @@ def daily_health(c):
  since=(day-datetime.timedelta(days=6)).isoformat()
  repeated=[dict(r) for r in c.execute("""SELECT module,kind,COUNT(*) AS total FROM user_feedback
   WHERE created_at>=? GROUP BY module,kind HAVING COUNT(*)>1 ORDER BY total DESC,module LIMIT 6""",(since,))]
- sync=None
- if c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='siga_sync'").fetchone():
-  row=c.execute("SELECT synced_at,received FROM siga_sync WHERE id=1").fetchone()
-  if row: sync=dict(row)
- return {'date':day.isoformat(),'backup':backup_health(),'recurring':repeated,'siga':sync,
+ return {'date':day.isoformat(),'backup':backup_health(),'recurring':repeated,
          'base':c.execute('SELECT MAX(applied_at) FROM google_import_receipts').fetchone()[0],
          'login':login_ready()}
 
@@ -2582,13 +2578,8 @@ def parse_coordinate(value,limit):
  except ValueError: return None
  return number if number and -limit<=number<=limit else None
 
-SIGA_KEY_FILE=DATA_DIR/'siga_integracao.key'
-
-def siga_key():
- if not SIGA_KEY_FILE.is_file(): SIGA_KEY_FILE.write_text(secrets.token_urlsafe(32),encoding='utf-8')
- return SIGA_KEY_FILE.read_text(encoding='utf-8').strip()
-
 def ensure_siga_tables(c):
+ # A integração com o SIGA foi retirada em 29/12/2026. As tabelas guardam o que já tinha chegado: histórico das ordens e backup das fotos.
  c.execute('''CREATE TABLE IF NOT EXISTS siga_activities(aid TEXT PRIMARY KEY,execution_order TEXT NOT NULL,team_code TEXT NOT NULL DEFAULT '',
   activity_date TEXT NOT NULL,status TEXT NOT NULL DEFAULT '',start_time TEXT NOT NULL DEFAULT '',end_time TEXT NOT NULL DEFAULT '',
   lat REAL,lng REAL,updated_at TEXT NOT NULL)''')
@@ -2817,28 +2808,20 @@ def chat_command(c,user,text):
  return f'Não conheço o comando /{name}. Digite /ajuda para ver a lista.'
 
 def missing_returns(c):
- """Serviços vencidos sem retorno, com a situação do SIGA só para consulta (nada é gravado)."""
- ensure_siga_tables(c)
+ """Serviços vencidos sem retorno, só para consulta (nada é gravado)."""
  today=datetime.date.today()
  rows=c.execute('SELECT p.id,p.execution_order,p.team_code,p.scheduled_date FROM program_services p WHERE '
   +PENDING_FILTERS['overdue']+" ORDER BY p.scheduled_date DESC,p.team_code,p.sequence_no",(today.isoformat(),)).fetchall()
  orders=json.dumps(sorted({r['execution_order'] for r in rows}))
- siga={}
- for r in c.execute('SELECT execution_order,activity_date,status FROM siga_activities WHERE execution_order IN (SELECT value FROM json_each(?)) ORDER BY activity_date,updated_at',(orders,)):
-  siga.setdefault(r['execution_order'],[]).append(r)
  newer={}
  for r in c.execute('SELECT execution_order,MAX(scheduled_date) AS day FROM program_services WHERE execution_order IN (SELECT value FROM json_each(?)) GROUP BY execution_order',(orders,)):
   newer[r['execution_order']]=r['day']
  items=[]
  for r in rows:
   valid=plausible_schedule_date(r['scheduled_date'])
-  # Vale a atividade mais recente do SIGA a partir do dia programado.
-  match=next((s for s in reversed(siga.get(r['execution_order'],[])) if valid and s['activity_date']>=r['scheduled_date']),None)
   items.append({**dict(r),'valid_date':valid,'days_late':(today-datetime.date.fromisoformat(r['scheduled_date'])).days if valid else None,
-   'siga_status':match['status'] if match else '','siga_date':match['activity_date'] if match else '',
    'newer_date':newer[r['execution_order']] if newer[r['execution_order']]>r['scheduled_date'] else ''})
- sync=c.execute('SELECT synced_at FROM siga_sync WHERE id=1').fetchone()
- return {'items':items,'siga_synced_at':sync['synced_at'] if sync else ''}
+ return {'items':items}
 
 def ensure_finance(c):
  c.execute('''CREATE TABLE IF NOT EXISTS finance_closings(id INTEGER PRIMARY KEY AUTOINCREMENT,kind TEXT NOT NULL CHECK(kind IN ('program','extra')),source_id INTEGER NOT NULL,
@@ -3358,9 +3341,6 @@ def my_day(c,user):
  while following.weekday()>4: following+=datetime.timedelta(days=1)
  day,next_day=today.isoformat(),following.isoformat()
  missing=[item for item in missing_returns(c)['items'] if item['valid_date'] and allowed(item['team_code'])]
- done=sum(item['siga_status']=='concluído' for item in missing)
- # Primeiro o que o SIGA já dá como concluído; dentro de cada parte, o mais recente antes.
- missing.sort(key=lambda item:item['siga_status']!='concluído')
  teams={}; next_teams={}
  for row in c.execute("SELECT team_code,scheduled_date,TRIM(COALESCE(status,''))<>'' AS returned FROM program_services WHERE scheduled_date IN (?,?) AND TRIM(team_code)<>''",(day,next_day)):
   if not allowed(row['team_code']): continue
@@ -3384,7 +3364,7 @@ def my_day(c,user):
  for item in missing[:7]: item['description']=(sources.get(item['execution_order']) or {}).get('DESCRIÇÃO DA AÇÃO P/ DEF') or ''
  overview=team_overview(c,user)
  return {**overview,**({'efficiency':efficiency_month(c,user)} if user.get('profile')!='finance' else {}),**({'login_ready':login_ready(),'backup_warning':backup_health()['warning'],'sheet_check':sheet_check_summary(c) if sheet_check_active() else None} if user.get('role')=='admin' else {}),'missing_since':min((item['scheduled_date'] for item in missing),default=''),
-  'plan':supervisor_schedule(c,user) if scoped else None,'today':day,'missing_total':len(missing),'missing_siga_done':done,'missing':missing[:7],
+  'plan':supervisor_schedule(c,user) if scoped else None,'today':day,'missing_total':len(missing),'missing':missing[:7],
   'teams':[{'team':team,'total':values[0],'returned':values[1]} for team,values in sorted(teams.items(),key=lambda pair:(order.get(pair[0],999),pair[0]))],
   'extra_today':extra_today,'next_date':next_day,'next_total':sum(next_teams.values()),
   'next_empty':[team for team in PRIMARY_TEAMS if allowed(team) and team not in next_teams and team not in next_shutdown and team not in off.get(next_day,{})],
@@ -3405,88 +3385,7 @@ def daily_returns_notice(c):
  teams={}
  for item in items: teams[item['team_code'] or 'Sem equipe']=teams.get(item['team_code'] or 'Sem equipe',0)+1
  top=', '.join(f'{team}: {total}' for team,total in sorted(teams.items(),key=lambda pair:(-pair[1],pair[0]))[:5])
- done=sum(item['siga_status']=='concluído' for item in items)
- chat_notice(c,f"Retornos faltando: {len(items)}. Equipes com mais: {top}."+(f' No SIGA, {done} já constam como concluídos.' if done else '')+' Confira na aba Retornos.')
-
-SIGA_PHOTO_DIR=DATA_DIR/'fotos_siga'
-SIGA_PHOTO_MAX=10*1024*1024
-# Desligado: o SIGA encerra a sessão (SESSION_DESTROYED) quando a sincronização é repetida pela extensão.
-SIGA_AUTO_FETCH=False
-
-def siga_pending(c,limit=20):
- """Atividades concluídas no SIGA cujas fotos ainda não foram buscadas (ou sem fotos há mais de 2 h, nos últimos 2 dias)."""
- if not SIGA_AUTO_FETCH: return []
- today=datetime.date.today()
- recheck=(datetime.datetime.now()-datetime.timedelta(hours=2)).isoformat(timespec='seconds')
- rows=c.execute('''SELECT a.aid,a.activity_date,a.execution_order FROM siga_activities a LEFT JOIN siga_photo_checks k ON k.aid=a.aid
-  WHERE a.status='concluído' AND a.activity_date>=? AND (k.aid IS NULL OR (k.found=0 AND k.checked_at<? AND a.activity_date>=?))
-  ORDER BY k.aid IS NOT NULL,a.activity_date DESC,a.aid LIMIT ?''',
-  ((today-datetime.timedelta(days=30)).isoformat(),recheck,(today-datetime.timedelta(days=2)).isoformat(),limit)).fetchall()
- return [{'aid':r['aid'],'date':r['activity_date'],'order':r['execution_order']} for r in rows]
-
-def siga_photo_status(c):
- today=datetime.date.today().isoformat()
- sync=c.execute('SELECT synced_at,received,captured_at FROM siga_sync WHERE id=1').fetchone()
- photos=c.execute("SELECT COUNT(*) n,COALESCE(SUM(size),0) bytes,MAX(created_at) last,SUM(created_at>=?) today FROM siga_photos",(today,)).fetchone()
- cutoff=(datetime.date.today()-datetime.timedelta(days=30)).isoformat()
- counts=c.execute('''SELECT COUNT(*) total,
-  SUM(status='concluído') concluded,
-  SUM(status='concluído' AND NOT EXISTS (SELECT 1 FROM siga_photos f WHERE f.aid=a.aid)) missing_photos,
-  SUM(status='concluído' AND EXISTS (SELECT 1 FROM program_services p WHERE p.execution_order=a.execution_order AND p.team_code=a.team_code AND p.scheduled_date=a.activity_date AND p.status<>'Executado')) divergence
-  FROM siga_activities a WHERE activity_date>=?''',(cutoff,)).fetchone()
- return {'list_synced_at':sync['synced_at'] if sync else None,'list_captured_at':sync['captured_at'] if sync else None,'list_received':sync['received'] if sync else 0,
-  'recent_activities':counts['total'],'recent_concluded':counts['concluded'] or 0,'recent_missing_photos':counts['missing_photos'] or 0,'recent_divergences':counts['divergence'] or 0,
-  'photos':photos['n'],'photos_today':photos['today'] or 0,'photos_mb':round(photos['bytes']/1048576,1),'last_photo_at':photos['last'],
-  'auto_fetch':SIGA_AUTO_FETCH,'pending':len(siga_pending(c,1000)),'checked':c.execute('SELECT COUNT(*) FROM siga_photo_checks').fetchone()[0]}
-
-def mark_siga_checked(c,p):
- aid=str(p.get('aid') or '').strip(); found=p.get('found')
- if not re.fullmatch(r'\d{1,15}',aid) or type(found) is not int or not 0<=found<=100: raise InvalidRequest('Verificação inválida.')
- c.execute('''INSERT INTO siga_photo_checks(aid,checked_at,found) VALUES(?,?,?) ON CONFLICT(aid) DO UPDATE SET
-  checked_at=excluded.checked_at,found=MAX(siga_photo_checks.found,excluded.found)''',(aid,datetime.datetime.now().isoformat(timespec='seconds'),found))
-
-def save_siga_photo(c,p):
- aid=str(p.get('aid') or '').strip(); file_id=str(p.get('file_id') or '').strip()
- if not re.fullmatch(r'\d{1,15}',aid) or not re.fullmatch(r'\d{1,20}',file_id): raise InvalidRequest('Foto inválida.')
- if c.execute('SELECT 1 FROM siga_photos WHERE file_id=?',(file_id,)).fetchone(): return False
- try:
-  image=base64.b64decode(str(p.get('image') or ''),validate=True)
-  thumb=base64.b64decode(str(p.get('thumb') or ''),validate=True)
- except ValueError: raise InvalidRequest('Imagem inválida.') from None
- if not image.startswith(b'\xff\xd8') or len(image)>SIGA_PHOTO_MAX: raise InvalidRequest('A foto deve ser JPEG de até 10 MB.')
- if thumb and (not thumb.startswith(b'\xff\xd8') or len(thumb)>400000): raise InvalidRequest('Miniatura inválida.')
- SIGA_PHOTO_DIR.mkdir(exist_ok=True)
- (SIGA_PHOTO_DIR/f'{file_id}.jpg').write_bytes(image)
- if thumb: (SIGA_PHOTO_DIR/f'{file_id}_mini.jpg').write_bytes(thumb)
- c.execute('INSERT INTO siga_photos(file_id,aid,form_label,name,size,created_at) VALUES(?,?,?,?,?,?)',
-  (file_id,aid,str(p.get('form') or '')[:60],str(p.get('name') or '')[:120],len(image),datetime.datetime.now().isoformat(timespec='seconds')))
- return True
-
-def save_siga_activities(c,items,captured_at=None):
- if not isinstance(items,list) or len(items)>3000: raise InvalidRequest('Lista de atividades inválida.')
- ensure_siga_tables(c)
- now=datetime.datetime.now().isoformat(timespec='seconds'); saved=0
- utc_now=datetime.datetime.now(datetime.timezone.utc)
- if captured_at:
-  try: captured=datetime.datetime.fromisoformat(str(captured_at).replace('Z','+00:00'))
-  except ValueError: raise InvalidRequest('Horário de captura inválido.') from None
-  if captured.tzinfo is None or captured>utc_now+datetime.timedelta(minutes=5): raise InvalidRequest('Horário de captura inválido.')
-  capture=captured.astimezone(datetime.timezone.utc).isoformat(timespec='milliseconds')
- else: capture=utc_now.isoformat(timespec='milliseconds')
- for item in items:
-  if not isinstance(item,dict): continue
-  text=lambda key,size=40: str(item.get(key) or '').strip()[:size]
-  aid=text('aid'); order=text('order'); day=text('date',10)
-  if not re.fullmatch(r'\d{1,15}',aid) or not re.fullmatch(r'\d{6,15}',order) or not re.fullmatch(r'\d{4}-\d{2}-\d{2}',day): continue
-  cursor=c.execute('''INSERT INTO siga_activities(aid,execution_order,team_code,activity_date,status,start_time,end_time,lat,lng,updated_at,captured_at)
-   VALUES(?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(aid) DO UPDATE SET execution_order=excluded.execution_order,team_code=excluded.team_code,
-   activity_date=excluded.activity_date,status=excluded.status,start_time=excluded.start_time,end_time=excluded.end_time,
-   lat=excluded.lat,lng=excluded.lng,updated_at=excluded.updated_at,captured_at=excluded.captured_at
-   WHERE excluded.captured_at>=siga_activities.captured_at''',
-   (aid,order,text('team').upper(),day,text('status'),text('start',5),text('end',5),parse_coordinate(item.get('lat'),90),parse_coordinate(item.get('lng'),180),now,capture))
-  saved+=cursor.rowcount
- c.execute('INSERT INTO siga_sync(id,synced_at,received,captured_at) VALUES(1,?,?,?) ON CONFLICT(id) DO UPDATE SET synced_at=excluded.synced_at,received=excluded.received,captured_at=excluded.captured_at WHERE excluded.captured_at>=siga_sync.captured_at',(now,saved,capture))
- return saved
+ chat_notice(c,f"Retornos faltando: {len(items)}. Equipes com mais: {top}."+' Confira na aba Retornos.')
 
 def map_services(c,start,end,team,user=None):
  first=datetime.date.fromisoformat(start); last=datetime.date.fromisoformat(end)
@@ -3498,28 +3397,14 @@ def map_services(c,start,end,team,user=None):
   sql+=' AND team_code IN (SELECT value FROM json_each(?))'; params.append(json.dumps(user['team_codes']))
  rows=c.execute(sql+' ORDER BY scheduled_date,team_code,sequence_no',params).fetchall()
  sources=latest_service_payloads(c,(row['execution_order'] for row in rows))
- siga={}
- for r in c.execute('SELECT aid,execution_order,activity_date,status,start_time,end_time,team_code FROM siga_activities WHERE activity_date BETWEEN ? AND ? ORDER BY updated_at DESC,aid DESC',(start,end)):
-  siga.setdefault((r['execution_order'],r['activity_date'],r['team_code'].strip().upper()),[]).append(dict(r))
- photos={}; seen=set()
- for r in c.execute('''SELECT f.aid,f.file_id,f.form_label,f.name,f.size FROM siga_photos f JOIN siga_activities a ON a.aid=f.aid
-  WHERE a.activity_date BETWEEN ? AND ? ORDER BY f.form_label DESC,f.file_id''',(start,end)):
-  if (r['aid'],r['name'],r['size']) in seen: continue  # a mesma foto enviada em mais de um formulário
-  seen.add((r['aid'],r['name'],r['size']))
-  photos.setdefault(r['aid'],[]).append({'id':r['file_id'],'form':'Inicial' if 'Inicial' in r['form_label'] else 'Final' if 'Final' in r['form_label'] else ''})
- sync=c.execute('SELECT synced_at FROM siga_sync WHERE id=1').fetchone()
  points=[]; lost=[]; kml=kml_points(c,{order:source for order,source in sources.items() if not coordinates(source)})
  for row in rows:
   source=sources.get(row['execution_order']) or {}
   mapped=row['execution_order'] in kml; lat,lng=kml.get(row['execution_order']) or coordinates(source) or (None,None)
   if lat is None: lost.append({'order':row['execution_order'],'team':row['team_code'],'date':row['scheduled_date'],'geo':pole_label(source),'al':source.get('AL') or '','description':source.get('DESCRIÇÃO DA AÇÃO P/ DEF') or ''}); continue
-  activities=siga.get((row['execution_order'],row['scheduled_date'],row['team_code'].strip().upper()),[])
-  activity=activities[0] if activities else {}
-  activity_photos=[photo for item in activities for photo in photos.get(item['aid'],[])]
   points.append({'id':row['id'],'order':row['execution_order'],'team':row['team_code'],'date':row['scheduled_date'],'status':row['status'] or '',
-   'description':source.get('DESCRIÇÃO DA AÇÃO P/ DEF') or '','al':source.get('AL') or '','geo':pole_label(source,mapped),'lat':lat,'lng':lng,
-   'siga_status':activity.get('status') or '','siga_start':activity.get('start_time') or '','siga_end':activity.get('end_time') or '','siga_team':activity.get('team_code') or '','siga_activity_count':len(activities),'photos':activity_photos})
- return {'start':start,'end':end,'points':points,'total':len(rows),'missing':len(lost),'no_gps':lost,'siga_synced_at':sync['synced_at'] if sync else None}
+   'description':source.get('DESCRIÇÃO DA AÇÃO P/ DEF') or '','al':source.get('AL') or '','geo':pole_label(source,mapped),'lat':lat,'lng':lng})
+ return {'start':start,'end':end,'points':points,'total':len(rows),'missing':len(lost),'no_gps':lost}
 
 _network_labels={'key':None,'spots':{}}
 _network_labels_lock=threading.Lock()
@@ -3929,7 +3814,7 @@ class Handler(BaseHTTPRequestHandler):
     or (profile=='supervisor' and path in PROFILE_SUPERVISOR_READ)
     or (profile in ('planner','supervisor') and path=='/api/efficiency')
     or (profile=='supervisor' and self.user['can_export'] and self.user['can_view_values'] and path=='/api/services/export')
-    or bool(re.fullmatch(r'/api/program-services/[0-9]+',path)) or bool(re.fullmatch(r'/api/siga/photos/[0-9]+',path)) or bool(re.fullmatch(r'/api/(avatars|report-images)/[0-9]{1,9}',path)))
+    or bool(re.fullmatch(r'/api/program-services/[0-9]+',path)) or bool(re.fullmatch(r'/api/(avatars|report-images)/[0-9]{1,9}',path)))
   elif method=='POST':
    allowed=(path in ('/api/feedback','/api/account/tutorial','/api/account/avatar','/api/presence/offline','/api/auth/change-password','/api/program-services/selection')
     or (profile=='finance' and path in ('/api/finance/close','/api/finance/services','/api/finance/services/remove'))
@@ -4005,11 +3890,6 @@ class Handler(BaseHTTPRequestHandler):
  def _get(self):
   path=urlparse(self.path).path; q=parse_qs(urlparse(self.path).query)
   if not path.startswith('/api/'): return self._static()
-  if path in ('/api/integrations/siga/pending','/api/integrations/siga/status'):
-   if not hmac.compare_digest(self.headers.get('X-Integracao-Chave',''),siga_key()):
-    return send(self,401,{'error':'Chave de integração inválida.'})
-   with database() as c:
-    return send(self,200,{'items':siga_pending(c)} if path.endswith('/pending') else siga_photo_status(c))
   if path=='/api/version': return send(self,200,{'version':WEB_VERSION,'restart_in':restart_in()})
   if path=='/api/health':
    health={'ok':True,'login':login_ready(),'storage':'local','database':DB.name}
@@ -4047,9 +3927,6 @@ class Handler(BaseHTTPRequestHandler):
    try:
     with database() as c: return send(self,200,route_preview(c,team,date))
    except ValueError as error: return send(self,400,{'error':str(error)})
-  if path=='/api/admin/siga/status':
-   if not self._require_admin(): return
-   with database() as c: return send(self,200,siga_photo_status(c))
   if path=='/api/admin/chat/unread':
    if not self._require_admin(): return
    with database() as c: return send(self,200,chat_unread(c,self.user['id']))
@@ -4071,8 +3948,6 @@ class Handler(BaseHTTPRequestHandler):
    return self._get_report_images_by_id(path)
   if re.fullmatch(r'/api/avatars/[0-9]{1,9}',path):
    return self._get_avatars_by_id(path)
-  if re.fullmatch(r'/api/siga/photos/[0-9]+',path):
-   return self._get_siga_photos_by_id(path, q)
   if path=='/api/planner-handoffs':
    with database() as c:
     if q.get('count',[''])[0]=='1':
@@ -4265,25 +4140,6 @@ class Handler(BaseHTTPRequestHandler):
   self.send_header('Content-Type','image/jpeg')
   self.send_header('Content-Length',str(len(image)))
   self.send_header('Cache-Control','private, max-age=604800')
-  self.end_headers()
-  self.wfile.write(image); return
-
- def _get_siga_photos_by_id(self, path, q):
-  file_id=path.rsplit('/',1)[1]
-  with database() as c:
-   associated=c.execute('SELECT a.team_code FROM siga_photos f JOIN siga_activities a ON a.aid=f.aid WHERE f.file_id=?',(file_id,)).fetchone()
-  if not associated: return send(self,404,{'error':'Foto não encontrada.'})
-  if self.user.get('profile') in ('planner','supervisor') and associated['team_code'] not in self.user['team_codes']:
-   return send(self,403,{'error':'Foto de equipe não vinculada à conta.'})
-  photo=SIGA_PHOTO_DIR/(file_id+'.jpg')
-  mini=SIGA_PHOTO_DIR/(path.rsplit('/',1)[1]+'_mini.jpg')
-  if q.get('mini',[''])[0]=='1' and mini.is_file(): photo=mini
-  if not photo.is_file(): return send(self,404,{'error':'Foto não encontrada.'})
-  image=photo.read_bytes()
-  self.send_response(200)
-  self.send_header('Content-Type','image/jpeg')
-  self.send_header('Content-Length',str(len(image)))
-  self.send_header('Cache-Control','private, max-age=86400')
   self.end_headers()
   self.wfile.write(image); return
 
@@ -4795,8 +4651,6 @@ class Handler(BaseHTTPRequestHandler):
 
  def do_POST(self):
   path=urlparse(self.path).path
-  if path in ('/api/integrations/siga','/api/integrations/siga/photos','/api/integrations/siga/checked'):
-   return self._post_siga_integration(path)
   if not self._valid_origin(): return
   try:
    p=self._json()
@@ -4934,21 +4788,6 @@ class Handler(BaseHTTPRequestHandler):
     return self._post_program_services(p)
    return send(self,404,{'error':'Rota não encontrada.'})
   except InvalidRequest as e: return send(self,400,{'error':str(e)})
-  except Exception: return self._internal_error()
-
- def _post_siga_integration(self, path):
-  if not hmac.compare_digest(self.headers.get('X-Integracao-Chave',''),siga_key()):
-   return send(self,401,{'error':'Chave de integração inválida.'})
-  try:
-   p=self._json()
-   with database() as c:
-    c.execute('BEGIN IMMEDIATE')
-    # Só responde depois de sair do bloco, com a gravação concluída.
-    if path.endswith('/photos'): result={'ok':True,'saved':save_siga_photo(c,p)}
-    elif path.endswith('/checked'): mark_siga_checked(c,p); result={'ok':True}
-    else: result={'ok':True,'saved':save_siga_activities(c,p.get('activities'),p.get('captured_at'))}
-   return send(self,200,result)
-  except InvalidRequest as error: return send(self,400,{'error':str(error)})
   except Exception: return self._internal_error()
 
  def _post_auth_setup(self, p):
