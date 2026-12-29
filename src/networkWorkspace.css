@@ -286,3 +286,31 @@
 .shell .svc-table td.svc-return { min-width:150px; max-width:280px; }
 .shell .svc-table td.svc-si { min-width:112px; overflow-wrap:break-word; word-break:normal; }
 .shell .svc-table td.svc-name { min-width:150px; }
+
+/* Ordem em foco: uma escala só. Título 15, dados 14, etiquetas 13. */
+@media (min-width:641px) {
+  .shell.shell .order-focus .focus-all { font-size:14px; }
+  .shell.shell .focus-row b { font-size:15px; line-height:1.4; }
+  .shell.shell .focus-row small { margin-top:3px; font-size:14px; line-height:1.45; }
+  .shell.shell .focus-row .focus-end small { color:var(--text); font-weight:500; }
+  .shell.shell .focus-row .field-return[data-compact] { gap:2px; margin-top:8px; font-size:14px; line-height:1.45; }
+  .shell.shell .focus-row .field-return[data-compact] b { font-size:13px; font-weight:600; color:var(--text); }
+  .shell.shell .order-focus :is(.svc-status,.focus-shutdown) { font-size:13px; }
+  .shell.shell .focus-content :is(dl > div,.field-return,.field-return b,.focus-actions button,.focus-return) { font-size:14px; line-height:1.45; }
+  .shell.shell .svc-filters .planner-filter { font-size:14px; }
+}
+@media (min-width:1500px) {
+  .shell .page-header-slot :is(.svc-tabs button,.svc-head-actions > button,.layout-switch button) { font-size:14px; }
+}
+@media (min-width:1800px) {
+  .shell.shell .focus-row b { font-size:16px; }
+  .shell.shell .order-focus :is(.focus-all,.focus-row small,.focus-row .field-return[data-compact],.focus-content dl > div,.focus-content .field-return,.focus-actions button,.focus-return) { font-size:15px; }
+  .shell.shell .order-focus .field-return b { font-size:14px; }
+  .shell.shell .focus-title > span { font-size:15px; }
+}
+.shell.shell .focus-row .field-return[data-compact] q { color:var(--muted); }
+.focus-list { scrollbar-width:thin; scrollbar-color:var(--border) transparent; }
+.shell.shell .svc-status[data-status="A programar"]::before { background:currentColor; opacity:.55; }
+/* O contorno do teclado fica na linha inteira, sem encostar no texto. */
+.shell.shell .focus-row button:focus-visible { outline:none; }
+.focus-row:has(button:focus-visible) { outline:2px solid var(--focus-ring); outline-offset:-2px; }

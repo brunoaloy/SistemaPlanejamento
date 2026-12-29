@@ -243,7 +243,7 @@ body, .shell { background:var(--page-background); }
 .shell .svc-table:not(.svc-table-all) td:is(.svc-name,.svc-si) { white-space:normal !important; }
 
 /* Algarismos de largura fixa alargam o hífen (RS - OSO). Só ficam onde há coluna de números. */
-.shell.shell :is(.order-focus,.overview,.overview-team-column,.team-code,.coast-prefix,.meeting-controls > div,.cadastro-table table,.extra-panel table,.db-table table) { font-variant-numeric:normal; }
+.shell.shell :is(.order-focus,.overview,.overview-team-column,.team-code,.coast-prefix,.meeting-controls > div,.cadastro-table table,.extra-panel table,.db-table table,.svc-table table) { font-variant-numeric:normal; }
 .shell.shell .overview .overview-metric strong { font-variant-numeric:tabular-nums; }
 .shell .eff-name { white-space:nowrap; }
 .shell .feedback-list-tools button { min-height:36px; padding:0 12px; }
