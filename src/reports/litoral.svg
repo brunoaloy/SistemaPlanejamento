@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 360" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+<defs>
+<radialGradient id="sun" cx=".83" cy=".58" r=".59">
+<stop stop-color="#f5b777"/>
+<stop offset=".27" stop-color="#78b5b2"/>
+<stop offset=".65" stop-color="#11647a"/>
+<stop offset="1" stop-color="#0a354c"/>
+</radialGradient>
+<linearGradient id="sea" x2="0" y2="1">
+<stop stop-color="#95cbbe"/>
+<stop offset="1" stop-color="#166377"/>
+</linearGradient>
+</defs>
+<path fill="url(#sun)" d="M0 0h640v360H0z"/>
+<circle cx="527" cy="189" r="45" fill="#ffe6aa"/>
+<path d="M316 251 380 221 402 222 454 198 485 204 517 215 545 209 601 168 624 165 640 156V285H286Z" fill="#4b8e96"/>
+<path d="m370 234 37-14 32 2 42 11 51 2 50-18 31-26 27-5v74H365Z" fill="#286d7f"/>
+<path d="M315 245H640V360H320Z" fill="url(#sea)"/>
+<path d="M482 252h85m-73 5h32m-26 7h47m-57 5h24m8 3h16m-38 6h44m-55 9h33m-24 9h18m7 6h15m-46 6h16" stroke="#ffe2a1" stroke-width="2.3" stroke-linecap="round"/>
+<path d="M640 205 604 226 582 232 551 244 577 249 616 254 573 267 587 270 640 267Z" fill="#0b5268"/>
+<path d="M640 280q-30 0-49 16t-58 22l-53 13-45 12 205-2Z" fill="#0c445a"/>
+<path d="M0 200q105 4 163 19t120-2q46-14 97 2l44 14 57 27-64 5 81 17-100 24-70 54H0Z" fill="#0d465c"/>
+<path d="M0 0h133q81 234 214 256l108 21-71 10 97 24-53 49H0Z" fill="#0a354c"/>
+<path d="M0 309q110-28 272-20t193 44q67 8 102-10t73-15v52H0Z" fill="#072a40"/>
+<g fill="none" stroke="#06293b" stroke-linecap="round" stroke-linejoin="round">
+<path stroke-width="3" d="M350 291 384 91h10l34 203M361 232h55l-53-39h47l-40-34h35l-30-31h27l-15-25M363 236l60 36h-70l61-37M361 234l48-42m-40 1 34-35m-27 0 22-30M375 99l14-24 15 24ZM345 121l44-24 44 24ZM351 151l38-22 38 22ZM354 121v11m70-11v11m-64 19v10m57-10v10M377 96v12m25-12v12"/>
+<path stroke-width="1.6" d="M402 108q131 46 276-61M424 132q115 51 258-49M417 161q117 56 262-42M184-18q99 127 193 126M137-24q116 145 217 156M121-20q123 157 239 181"/>
+<path d="M536 88q7-4 11 3 2-7 11-8m3-7q5-2 8 2 3-5 8-5m-67 29q6-2 9 3 3-6 8-6" stroke-width="1.7"/>
+</g>
+</svg>

@@ -16,4 +16,5 @@ import './compactTop.css';
 import "./mobile/mobile.css";
 import "./planning/weekBoard.css";
 import "./planning/coastalWeek.css";
+import "./reports/meeting.css";
 ReactDOM.createRoot(document.getElementById("root")!).render(<React.StrictMode><App/></React.StrictMode>);

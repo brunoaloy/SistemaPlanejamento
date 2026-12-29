@@ -220,3 +220,56 @@ test('filtro mostra e pesquisa datas como dia/mês/ano', async () => {
   assert.equal(optionMatches('2026-05-29', '05/2026'), true);
   assert.equal(optionMatches('2026-05-29', '30/05'), false);
 });
+
+const { meetingSlides, allSections } = await vite.ssrLoadModule('/src/reports/meeting.ts');
+
+function reportFixture() {
+  const totals = {
+    scheduled: 9, executed: 5, no_return: 3, reschedule: 0, not_executed: 1, executed_ups: 2,
+    ups: 5, price_cents: 10000, executed_price_cents: 7500, executed_without_total: 0,
+    extra: 3, extra_executed: 1, extra_pending: 1,
+  };
+  return {
+    totals, start: '2026-12-28', end: '2027-01-03', week: 53,
+    plan: { as_of: '2026-12-29', total: 50, executed: 25, period_total: 8, period_executed: 5,
+      period_no_return: 2, period_reschedule: 0, period_not_executed: 1 },
+    teams: Array.from({length: 9}, (_, i) => ({
+      ...totals, team: 'T' + i, scheduled: 1, executed: +(i < 5), extra: i ? 0 : 3,
+    })),
+    reasons: [{label: 'Chuva', count: 1}],
+    extra_items: ['Pendente', 'Executado', 'Reprogramada'].map(status => ({
+      team: 'T0', status, occurrence: 'Evento', description: 'Substituir poste',
+    })),
+  };
+}
+
+test('roteiro pagina equipes e omite valores e motivos a pedido', () => {
+  const d = reportFixture();
+  const deck = meetingSlides(d, allSections.filter(k => !['finance', 'reasons'].includes(k)));
+  assert.deepEqual(deck.filter(s => s.group === 'teams').map(s => s.rows.length), [7, 2]);
+  assert.doesNotMatch(JSON.stringify(deck), /Chuva|R\$|Valor produzido/);
+  assert.match(JSON.stringify(meetingSlides(d, ['finance'])), /R\$/);
+  assert.deepEqual(meetingSlides(d, []), []);
+});
+
+test('roteiro distingue OS do plano, programações e ocorrências extras concluídas', () => {
+  const [plan, overview, extra, attended] = meetingSlides(reportFixture(), ['plan', 'overview', 'extras']);
+  assert.deepEqual(plan.bars.map(b => b.ratio), [0.5, 0.625]);
+  assert.deepEqual(overview.facts[0], ['Programadas', '9']);
+  assert.deepEqual(extra.rows, [['T0', '3', '1', '1', '1']]);
+  assert.equal(attended.bars[0].value, '1');
+  assert.equal(attended.bars[0].name, 'Evento');
+});
+
+test('roteiro de dia sem atividade não cria resultados nem percentuais fictícios', () => {
+  const d = reportFixture();
+  d.end = d.start;
+  d.teams = d.reasons = d.extra_items = [];
+  for (const key in d.totals) d.totals[key] = 0;
+  for (const key in d.plan) if (key !== 'as_of') d.plan[key] = 0;
+  const pages = meetingSlides(d, allSections);
+  assert.equal(pages[0].title, 'Fechamento diário');
+  assert.ok(pages[1].bars.every(x => x.ratio === 0 && x.value.endsWith('—')));
+  assert.doesNotMatch(JSON.stringify(pages), /NaN|Infinity|undefined/);
+  assert.deepEqual(pages.find(s => s.group === 'extras').rows, []);
+});

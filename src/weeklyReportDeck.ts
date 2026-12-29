@@ -1,7 +1,8 @@
 import PptxGenJS from 'pptxgenjs';
+import { period, reportTitle, type Slide } from './reports/meeting';
 import { goalPercent, goalStatus } from './teamGoals';
-import { executionRate, reportDate, reportMoney, reportNumber, productionHeadings, productionRow, reportSector } from './WeeklyReports';
-import type { WeeklyMetrics, WeeklyReport } from './WeeklyReports';
+import { executionRate, reportDate, reportMoney, reportNumber, productionHeadings, productionRow, reportSector } from './reports/report';
+import type { WeeklyMetrics, WeeklyReport } from './reports/report';
 
 const blue = '0B4F6C';
 const ink = '1F2937';
@@ -264,4 +265,61 @@ export function buildWeeklyDeck(report:WeeklyReport,art:Artwork){
   metric(closing,'UPS programadas',format(totals.ups),.62,5.95,2.65,1.00,['06473F',white],true);
   metric(closing,'Serviços executados',format(totals.executed),3.44,5.95,2.65,1.00,['06473F',white],true);
   return deck;
+}
+
+// A arte é local. O PPTX recebe uma imagem incorporada e texto editável.
+async function litoralCover(){
+ const image=new Image();
+ image.src=new URL('./reports/litoral.svg',import.meta.url).href;
+ await image.decode();
+ const canvas=document.createElement('canvas');
+ canvas.width=1600;
+ canvas.height=900;
+ canvas.getContext('2d')!.drawImage(image,0,0,canvas.width,canvas.height);
+ return canvas.toDataURL('image/png');
+}
+
+export async function buildMeetingDeck(report:WeeklyReport,pages:Slide[]){
+ const deck=new PptxGenJS();
+ deck.layout='LAYOUT_WIDE';
+ deck.author='Sistema de Planejamento';
+ deck.title=reportTitle(report)+' · '+period(report);
+ for(const page of pages){
+  const s=deck.addSlide();
+  const cover=page.group==='cover';
+  s.background={color:cover?'0B3448':'F3F7FA'};
+  function label(value:string,x:number,y:number,w:number,h:number,size:number,bold=false,color=ink){
+   s.addText(value,{x,y,w,h,fontFace:body,fontSize:size,bold,color,margin:0,fit:'shrink'});
+  }
+  if(cover){
+   s.addImage({data:await litoralCover(),x:0,y:0,w:13.3333,h:7.5});
+   label('LITORAL NORTE',.8,.8,5,.5,17,true,white);
+   s.addText(page.title.replace(' ','\n'),{x:.8,y:1.95,w:6.1,h:2.7,fontFace:serif,fontSize:55,color:white,margin:0,fit:'shrink'});
+   label(page.note,.8,4.8,7,.6,20,true,white);
+   label('Manutenção · '+report.teams.filter(x=>x.extra||x.scheduled).length+' equipes com atividade',.8,6,6,.5,15,false,white);
+   continue;
+  }
+  label('LITORAL NORTE   /   '+period(report),.65,.36,12,.42,14,true,blue);
+  label(page.title,.65,.9,12,.64,30,true);
+  if(page.rows?.length&&page.columns){
+   const widths=page.columns.map(()=>12/page.columns!.length);
+   table(s,page.columns,page.rows,widths,.65,1.9,.53,15);
+  }
+  page.facts?.forEach(([name,value],idx)=>{
+   const x=.7+idx%2*6.05,y=2.2+Math.floor(idx/2)*1.95;
+   label(name,x,y,5.8,.4,18,false,muted);
+   label(value,x,y+.5,5.8,.72,31,true,blue);
+  });
+  page.bars?.forEach((bar,i)=>{
+   const y=page.bars!.length<=2?2.5+i*1.55:1.8+i*.88;
+   label(abbreviate(bar.name,56),.65,y,7.55,.42,16,true);
+   label(bar.value,8.32,y,4.4,.42,16,true,blue);
+   const rect=(w:number,color:string)=>s.addShape(deck.ShapeType.rect,{x:.65,y:y+.5,w,h:.12,fill:{color},line:{transparency:100}});
+   rect(12,'DDE7EF');
+   if(bar.ratio>0)rect(Math.min(1,bar.ratio)*12,'137D75');
+  });
+  if(!page.rows?.length&&!page.facts?.length&&!page.bars?.length)label('Nenhum registro neste período.',.65,3,12,.65,20);
+  label(page.note,.65,6.42,12,.75,14,false,muted);
+ }
+ return deck;
 }
