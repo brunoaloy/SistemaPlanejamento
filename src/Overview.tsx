@@ -1,4 +1,5 @@
 import { Fragment, useEffect, useState } from 'react';
+import { useKept } from './shared/keep';
 import { ArrowRight, ChevronLeft, ChevronRight, CalendarDays, CircleCheck, Layers, Wallet } from 'lucide-react';
 import './overview.css';
 
@@ -131,11 +132,11 @@ function TeamValuesTable({ data, selectedDay }: { data:OverviewData; selectedDay
 }
 
 export default function Overview({ onTeam, onOpenCalendar, onOpenPending, onOpenReports }: { onTeam: (team:string,days:string[]) => void; onOpenCalendar: (date: string) => void; onOpenPending: () => void; onOpenReports: (date:string) => void }) {
-  const [selectedDay, setSelectedDay] = useState(() => dateKey(new Date()));
+  const [selectedDay, setSelectedDay] = useKept('visao.dia', () => dateKey(new Date()));
   const [result, setResult] = useState<{ date: string; data: OverviewData } | null>(null);
   const [error, setError] = useState('');
   const [retry, setRetry] = useState(0);
-  const [teamPeriod,setTeamPeriod] = useState<'week'|'day'>('day');
+  const [teamPeriod,setTeamPeriod] = useKept<'week'|'day'>('visao.periodo','day');
   const data = result?.date === selectedDay ? result.data : null;
 
   useEffect(() => {

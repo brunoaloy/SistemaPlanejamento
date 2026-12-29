@@ -1,3 +1,4 @@
+import { useChange, useKept } from './shared/keep';
 import {useEffect,useMemo,useState} from 'react';
 import SheetNotice from './SheetNotice';
 import {Download,Plus,RotateCcw,Search} from 'lucide-react';
@@ -55,15 +56,15 @@ async function post(url:string,body:object){
 
 // Fechamento: confere o valor das ordens executadas e guarda o que foi fechado.
 export default function FinanceClosing({admin,allowExport,onNotice}:{admin:boolean;allowExport:boolean;onNotice:(text:string)=>void}){
- const [period,setPeriod]=useState<Period>('month');
- const [dates,setDates]=useState(()=>periodDates('month'));
- const [team,setTeam]=useState('');
- const [query,setQuery]=useState('');
- const [tab,setTab]=useState<Tab>('ready');
- const [page,setPage]=useState(0);
- const [day,setDay]=useState('');
- const [reason,setReason]=useState('');
- const [sort,setSort]=useState<Sort>('date');
+ const [period,setPeriod]=useKept<Period>('fechamento.period','month');
+ const [dates,setDates]=useKept('fechamento.dates',()=>periodDates('month'));
+ const [team,setTeam]=useKept('fechamento.team','');
+ const [query,setQuery]=useKept('fechamento.query','');
+ const [tab,setTab]=useKept<Tab>('fechamento.tab','ready');
+ const [page,setPage]=useKept('fechamento.page',0);
+ const [day,setDay]=useKept('fechamento.day','');
+ const [reason,setReason]=useKept('fechamento.reason','');
+ const [sort,setSort]=useKept<Sort>('fechamento.sort','date');
  const [data,setData]=useState<Closing|null>(null);
  const [error,setError]=useState('');
  const [revision,setRevision]=useState(0);
@@ -86,9 +87,9 @@ export default function FinanceClosing({admin,allowExport,onNotice}:{admin:boole
   })();
   return ()=>controller.abort();
  },[dates,revision]);
- useEffect(()=>{setSelected(new Set());setPage(0)},[dates,team,query,tab,day,reason]);
- useEffect(()=>{setDay('')},[dates]);
- useEffect(()=>{setReason('')},[tab]);
+ useChange(()=>{setSelected(new Set());setPage(0)},[dates,team,query,tab,day,reason]);
+ useChange(()=>{setDay('')},[dates]);
+ useChange(()=>{setReason('')},[tab]);
 
  const teams=useMemo(()=>[...new Set([...(data?.open||[]),...(data?.closed||[]),...(data?.sheet||[])].flatMap(item=>item.team.split(', ')).filter(Boolean))].sort(),[data]);
  const view=useMemo(()=>{

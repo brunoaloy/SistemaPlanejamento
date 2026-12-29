@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef, useMemo, Fragment } from 'react';
+import { keptValue, useKeep } from '../shared/keep';
 import { type TableDensity } from '../shared/appearance';
 import { API } from '../shared/api';
 import { baseVisibleHeaders, filterTitle, databaseColumnClass, isServiceDescription } from './columns';
@@ -93,6 +94,14 @@ function baseSummary(
   };
 }
 
+type BasePoint = {
+  viewMode: string;
+  filters: Record<string, string[] | string>;
+  draft: Record<string, string[]>;
+  quickSearch: string;
+  page: number;
+  pageSize: number;
+};
 export function DatabaseView({
   operatorName,
   onNotice,
@@ -224,14 +233,19 @@ export function DatabaseView({
       if (listRequest.current === request) setLoading(false);
     }
   }
+  const basePoint = useRef(keptValue<BasePoint>('base'));
+  useKeep('base', { viewMode, filters, draft, quickSearch, page, pageSize });
   useEffect(() => {
+    // Depois de uma atualização, volta com a pesquisa, os filtros e a página de antes.
+    const kept = basePoint.current?.viewMode === viewMode ? basePoint.current : null;
+    basePoint.current = undefined;
     setRows([]);
     setTotal(0);
-    setPage(0);
-    setFilters({});
-    setDraft({});
-    setQuickSearch('');
-    void load(0, {});
+    setPage(kept?.page || 0);
+    setFilters(kept?.filters || {});
+    setDraft(kept?.draft || {});
+    setQuickSearch(kept?.quickSearch || '');
+    void load(kept?.page || 0, kept?.filters || {}, kept?.pageSize || pageSize);
     clearFilterOptions();
     return () => {
       listRequest.current?.abort();

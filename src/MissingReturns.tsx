@@ -1,3 +1,4 @@
+import { useKept } from './shared/keep';
 import {useEffect,useState} from 'react';
 import {br} from './calendarDates';
 
@@ -11,9 +12,9 @@ const matches=(item:Item,filter:Filter)=>filter==='invalid'?!item.valid_date:ite
 export default function MissingReturns({visible,editorOpen,onOpenOrder,onReturn,onCount}:{onReturn:(id:number)=>void;visible:boolean;editorOpen:boolean;onOpenOrder:(id:number)=>void;onCount:(total:number)=>void}){
  const [items,setItems]=useState<Item[]|null>(null);
  const [error,setError]=useState('');
- const [filter,setFilter]=useState<Filter>('all');
- const [team,setTeam]=useState('');
- const [limit,setLimit]=useState(PAGE);
+ const [filter,setFilter]=useKept<Filter>('retornos.filter','all');
+ const [team,setTeam]=useKept('retornos.team','');
+ const [limit,setLimit]=useKept('retornos.limit',PAGE);
  // Recarrega a cada minuto e quando o cadastro é fechado, para o retorno lançado sair da lista.
  useEffect(()=>{
   if(editorOpen)return;

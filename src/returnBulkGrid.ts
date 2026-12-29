@@ -32,3 +32,31 @@ export function parseReturnBulkGrid(raw: string): string[][] {
 export function serializeReturnBulkGrid(rows: string[][]): string {
  return rows.map(row => row.map(cell => /["\t\r\n]/.test(cell) ? '"' + cell.replace(/"/g, '""') + '"' : cell).join('\t')).join('\n');
 }
+
+/** Texto colado sobre uma observação já escrita: soma, sem apagar nem repetir. */
+export function joinObservation(old: string, added: string): string {
+ const before = old.trim(), next = added.trim();
+ if (!before || !next) return next || old;
+ if (before.toLowerCase().includes(next.toLowerCase())) return old;
+ if (next.toLowerCase().includes(before.toLowerCase())) return next;
+ return before + ' - ' + next;
+}
+
+/** Cola um bloco do Excel na grade. Status e motivo são trocados; a observação é preservada. */
+export function pasteReturnGrid(matrix: string[][], cells: string[][], startRow: number, startCol: number) {
+ const next = matrix.map(row => [...row]);
+ let kept = 0;
+ cells.forEach((row, ri) => row.forEach((value, ci) => {
+  const target = next[startRow + ri], col = startCol + ci, old = target[col];
+  target[col] = col === 2 ? joinObservation(old, value) : value;
+  if (col === 2 && old.trim() && target[col] !== value) kept++;
+ }));
+ return { matrix: next, kept };
+}
+
+/** Colagem de um valor só na observação: entra onde está o cursor. */
+export function insertObservation(old: string, added: string, start: number, end: number) {
+ const text = added.replace(/[\r\n]+$/, '').replace(/\s*\n\s*/g, ' '), before = old.slice(0, start), after = old.slice(end);
+ const lead = before && !/\s$/.test(before) && !after ? ' ' : '';
+ return { value: before + lead + text + after, caret: (before + lead + text).length };
+}

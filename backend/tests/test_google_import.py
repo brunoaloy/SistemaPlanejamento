@@ -1,6 +1,7 @@
 import importlib.util
 import json
 import shutil
+import sys
 import unittest
 from calendar import monthrange
 from concurrent.futures import ThreadPoolExecutor
@@ -1557,6 +1558,28 @@ class GoogleImportTest(unittest.TestCase):
         # sair da lista de online ao fechar a página
         self.assertEqual(self.call("/presence/offline","usuario",{})[0],200)
         self.assertNotIn("Usuário",[p["role"] for p in self.call("/admin/notifications","admin-a")[1]["online"]])
+
+    def test_bulk_return_selection_brings_recorded_observation(self):
+        team = self.app.PRIMARY_TEAMS[0]
+        with closing(self.app.connect()) as db, db:
+            pid = db.execute("INSERT INTO program_services(execution_order,team_code,scheduled_date,status,reason,observation,created_at,updated_at) VALUES('6001000009',?,'2026-12-21','Reprogramar','Chuva','Voltar com o caminhão','2026-12-20','2026-12-20')", (team,)).lastrowid
+        status, data = self.call("/program-services/selection", "admin-a", {"ids": [pid]})
+        row = data["services"][0]
+        self.assertEqual((status, row["status"], row["reason"], row["observation"]), (200, "Reprogramar", "Chuva", "Voltar com o caminhão"))
+
+    def test_pause_always_warns_people_first(self):
+        tools = str(Path(__file__).resolve().parents[2] / "ferramentas")
+        with patch.object(sys, "path", [tools, *sys.path]):
+            import controle_servidor as control
+        with TemporaryDirectory() as folder:
+            data = Path(folder); notice = data / "aviso_reinicio.json"
+            for answers, waits, warned, cancelled in (([None, 30, 0], 2, True, False), ([20, 0], 1, False, False), ([0], 0, False, False), ([None, None], 1, True, True)):
+                notice.unlink(missing_ok=True); replies = iter(answers)
+                with patch.object(control, "server_ready", return_value=True), patch.object(control, "notice_left", side_effect=lambda port: next(replies)), \
+                        patch.object(control.time, "sleep") as sleep, patch("builtins.print"):
+                    if cancelled: self.assertRaises(RuntimeError, control.warn_before_pause, data, 1)
+                    else: control.warn_before_pause(data, 1)
+                self.assertEqual((sleep.call_count, notice.is_file()), (waits, warned))
 
     def test_siga_integration_was_removed_and_kept_history(self):
         team = self.app.PRIMARY_TEAMS[0]

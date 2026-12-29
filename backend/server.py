@@ -5072,7 +5072,7 @@ class Handler(BaseHTTPRequestHandler):
   if not isinstance(ids,list) or not ids or any(type(value) is not int or not 0<value<2**63 for value in ids):
    return send(self,400,{'error':'Seleção de programações inválida.'})
   with database() as c:
-   rows=c.execute('''SELECT p.id,p.execution_order,p.scheduled_date,p.revision,p.team_code,p.authorization,p.shutdown_mode,p.support_teams
+   rows=c.execute('''SELECT p.id,p.execution_order,p.scheduled_date,p.revision,p.team_code,p.authorization,p.shutdown_mode,p.support_teams,p.status,p.reason,p.observation
       FROM json_each(?) selected JOIN program_services p ON p.id=selected.value ORDER BY selected.key''',(json.dumps(ids),)).fetchall()
   if len(rows)!=len(ids): return send(self,409,{'error':'A seleção mudou. Atualize a lista e tente novamente.'})
   return send(self,200,{'services':[dict(row) for row in rows]},compress=True)

@@ -1,3 +1,4 @@
+import { useKept } from './shared/keep';
 import {useState} from 'react';
 import MapView from './MapView';
 import AreaMap from './AreaMap';
@@ -6,7 +7,7 @@ import HeaderSlot from './HeaderSlot';
 import type {Submit} from './SmartPlanning';
 
 export default function MapSection({teams,initialDate,initialTeam,canPlan,submit,onChanged,onSchedule}:{teams:string[];initialDate?:string;initialTeam?:string;canPlan:boolean;submit:Submit;onChanged:()=>void;onSchedule:(orders:string[])=>void}){
- const [view,setView]=useState<'day'|'areas'|'extras'>('day');
+ const [view,setView]=useKept<'day'|'areas'|'extras'>('mapa.view','day');
  return <>
   <HeaderSlot><nav className="svc-tabs map-tabs" aria-label="Visão do mapa">
    <button type="button" aria-pressed={view==='day'} onClick={()=>setView('day')}>Serviços do dia</button>

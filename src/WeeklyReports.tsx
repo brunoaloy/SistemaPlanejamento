@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { useKept } from './shared/keep';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { iso, monday, todayISO } from './calendarDates';
 import ReasonReport from './ReasonReport';
@@ -26,9 +27,9 @@ function move(day: string, step: number) {
 }
 
 export default function WeeklyReports({ initialWeek, allowExport = true, revision, onOpenOrder }: Props) {
-  const [mode, setMode] = useState<(typeof modes)[number]>('Semanal');
-  const [week, setWeek] = useState(initialWeek);
-  const [day, setDay] = useState(todayISO);
+  const [mode, setMode] = useKept<(typeof modes)[number]>('relatorios.modo', 'Semanal');
+  const [week, setWeek] = useKept('relatorios.semana', initialWeek);
+  const [day, setDay] = useKept('relatorios.dia', todayISO);
   const [result, setResult] = useState<{ id: string; data?: WeeklyReport | DailyResult; error?: string }>();
   const [retry, setRetry] = useState(0);
   const daily = mode === 'Diário',

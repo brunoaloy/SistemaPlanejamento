@@ -114,4 +114,7 @@ export type BulkProgramTarget = Pick<
   | 'authorization'
   | 'shutdown_mode'
   | 'support_teams'
+  | 'status'
+  | 'reason'
+  | 'observation'
 >;

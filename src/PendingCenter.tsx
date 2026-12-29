@@ -1,3 +1,4 @@
+import { useKept } from './shared/keep';
 import {useEffect,useState} from 'react';
 import {Search,RefreshCw,ArrowUpRight,ClipboardList,Filter} from 'lucide-react';
 import {br} from './calendarDates';
@@ -19,15 +20,15 @@ const defaults:Filters={category:'overdue',team:'',q:'',limit:25};
 
 export default function PendingCenter({userId,canViewValues,teams,onOpenOrder,onReturn,editorOpen}:{onReturn?:(id:number)=>void;editorOpen:boolean;userId:number;canViewValues:boolean;teams:string[];onOpenOrder:(id:number)=>void}){
  const storageKey='planejamento.pending.'+userId;
- const [draft,setDraft]=useState<Filters>(()=>{
+ const [draft,setDraft]=useKept<Filters>('pendencias.draft',()=>{
   try{
    const value=JSON.parse(localStorage.getItem(storageKey)||'null');
    if(value&&categories.some(item=>item.id===value.category)&&[10,25,50,100].includes(value.limit)&&typeof value.team==='string'&&typeof value.q==='string')return {...value,category:value.category==='unpriced'&&!canViewValues?'overdue':value.category};
   }catch{}
   return defaults;
  });
- const [filters,setFilters]=useState(draft);
- const [page,setPage]=useState(0);
+ const [filters,setFilters]=useKept('pendencias.filters',draft);
+ const [page,setPage]=useKept('pendencias.page',0);
  const [revision,setRevision]=useState(0);
  const [result,setResult]=useState<Result|null>(null);
  const [counts,setCounts]=useState<Partial<Record<Category,number>>>({});

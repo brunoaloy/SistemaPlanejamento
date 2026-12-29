@@ -78,9 +78,22 @@ body { font-size:15px; }
 .workspace-dialog-heading > button svg { width:18px; height:18px; }
 
 /* Faixa do sistema: atualização, manutenção e falta de conexão */
-.system-bar { position:fixed; top:12px; left:50%; z-index:3000; transform:translateX(-50%); display:flex; align-items:center; gap:10px; width:max-content; max-width:calc(100vw - 32px); padding:10px 16px; border-radius:10px; background:#1d4f91; color:#fff; font-size:14px; box-shadow:0 8px 26px rgba(15,23,42,.28); }
+.system-bar { position:fixed; top:12px; left:50%; z-index:20001; transform:translateX(-50%); display:flex; align-items:center; gap:10px; width:max-content; max-width:calc(100vw - 32px); padding:10px 16px; border-radius:10px; background:#1d4f91; color:#fff; font-size:14px; box-shadow:0 8px 26px rgba(15,23,42,.28); }
 .system-bar[data-tone=warning] { background:#8a4b08; }
 .system-bar[data-tone=offline] { background:#38424f; }
+.system-bar[data-tone=ok] { background:#166534; }
+.update-card { position:fixed; inset:auto auto 16px 16px; margin:0; z-index:20000; box-sizing:border-box; display:grid; grid-template-columns:1fr auto; gap:8px 14px; width:min(390px,calc(100vw - 32px)); padding:18px; border:1px solid var(--border); border-top:4px solid var(--accent); border-radius:12px; background:var(--surface); color:var(--text); font-size:14px; line-height:1.45; box-shadow:0 14px 40px rgba(15,23,42,.32); }
+@media (max-width:767px) { .update-card { inset:12px 16px auto; } }
+.update-card[data-tone=warning] { border-top-color:#d97706; }
+.update-card h2 { display:flex; align-items:center; gap:8px; margin:0; color:var(--text); font-size:17px; }
+.update-card h2 svg { flex:none; } .update-card[data-tone=warning] h2 svg { color:#d97706; }
+.update-card > :is(p,div) { grid-column:1/-1; margin:0; }
+.update-card .update-clock { font-size:21px; line-height:1.2; font-variant-numeric:tabular-nums; }
+.update-card .update-state { display:flex; align-items:center; gap:7px; padding:7px 10px; border-radius:8px; background:var(--surface-muted); font-weight:600; }
+.update-card .update-state[data-pending] { background:var(--warning-bg); color:var(--warning-text); }
+.update-card > div { display:flex; flex-wrap:wrap; justify-content:flex-end; gap:8px; }
+.update-card button { min-height:38px; padding:0 15px; border:1px solid var(--border); border-radius:8px; background:var(--surface); color:var(--text); font:inherit; font-weight:600; cursor:pointer; }
+.update-card button.primary { border-color:transparent; background:#1f5fd6; color:#fff; }
 .system-bar svg { flex:none; }
 .system-bar b { font-variant-numeric:tabular-nums; }
 .system-bar button { flex:none; padding:6px 12px; border:1px solid rgba(255,255,255,.55); border-radius:7px; background:transparent; color:#fff; font:inherit; font-size:13px; font-weight:600; cursor:pointer; }

@@ -1,3 +1,4 @@
+import { useKept } from './shared/keep';
 import {useEffect,useRef,useState} from 'react';
 import {Bot,Camera,ClipboardCheck,ClipboardList,EyeOff,MessageSquare,Send,Volume2,VolumeX} from 'lucide-react';
 import {playChatSound} from './ChatNotifier';
@@ -42,7 +43,7 @@ function LongText({text,limit,onOrder}:{text:string;limit:number;onOrder:(order:
 }
 
 export default function AdminChat({onOrder,onOpenReports,onOpenOrder,onReturn,sound,onSound,onPhoto,editorOpen=false,online:appOnline}:{onOrder:(order:string)=>void;sound:boolean;onSound:(on:boolean)=>void;onPhoto:()=>void;onOpenReports?:()=>void;onReturn:(id:number)=>void;onOpenOrder:(id:number)=>void;editorOpen?:boolean;online?:Person[]}){
- const [channel,setChannel]=useState<Channel>('talk');
+ const [channel,setChannel]=useKept<Channel>('chat.channel','talk');
  const [unread,setUnread]=useState<Record<Channel,number>>({tickets:0,talk:0});
  const [commands,setCommands]=useState<Command[]>([]);
  const [picked,setPicked]=useState(0);
@@ -50,7 +51,7 @@ export default function AdminChat({onOrder,onOpenReports,onOpenOrder,onReturn,so
  const [replies,setReplies]=useState<Message[]>([]);
  const opened=useRef(false);
  const box=useRef<HTMLTextAreaElement>(null);
- const [panel,setPanel]=useState<'tickets'|'returns'>('returns');
+ const [panel,setPanel]=useKept<'tickets'|'returns'>('chat.panel','returns');
  const [missing,setMissing]=useState<number|null>(null);
  const [messages,setMessages]=useState<Message[]>([]);
  const [tickets,setTickets]=useState<Record<number,Ticket>>({});
@@ -67,7 +68,7 @@ export default function AdminChat({onOrder,onOpenReports,onOpenOrder,onReturn,so
  // Resposta sendo escrita para fechar um chamado; "place" separa o cartão do chat do quadro ao lado.
  const [answer,setAnswer]=useState<{place:string;id:number;text:string}|null>(null);
  const [board,setBoard]=useState<BoardItem[]>([]);
- const [filter,setFilter]=useState<'active'|'mine'|'resolved'|'all'>('active');
+ const [filter,setFilter]=useKept<'active'|'mine'|'resolved'|'all'>('chat.filter','active');
  const last=useRef(0);
  const since=useRef('');
  const list=useRef<HTMLDivElement>(null);

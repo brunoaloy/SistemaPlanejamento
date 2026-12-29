@@ -99,6 +99,39 @@ def show_access(admin_flag):
     print(f"Acesso: {mode}.")
 
 
+def announce(data, minutes):
+    now = time.time()
+    notice = data / "aviso_reinicio.json"
+    temp = notice.with_suffix(".tmp")
+    temp.write_text(json.dumps({"created": now, "at": now + minutes * 60}), encoding="utf-8")
+    temp.replace(notice)
+
+
+def notice_left(port):
+    """Segundos do aviso que as pessoas estão vendo, ou None quando ninguém foi avisado."""
+    with LOCAL_HTTP.open(f"http://127.0.0.1:{port}/api/version", timeout=3) as response:
+        return json.load(response).get("restart_in")
+
+
+def warn_before_pause(data, port):
+    """Nenhuma pausa pega as pessoas de surpresa: sem aviso valendo, avisa e espera 1 minuto."""
+    if not server_ready(port):
+        return
+    try:
+        left = notice_left(port)
+        if left is None:
+            announce(data, 1)
+            left = 60
+            print("Ninguém tinha sido avisado. Aviso enviado: pausa em 1 minuto. Use --agora só em emergência.", flush=True)
+        while left:
+            time.sleep(min(left, 5))
+            left = notice_left(port)
+    except (OSError, URLError, ValueError):
+        return  # O servidor parou de responder: não há a quem avisar.
+    if left is None:
+        raise RuntimeError("O aviso foi cancelado durante a espera. O servidor continua no ar.")
+
+
 def show_status(info, data, port, pause_flag, admin_flag):
     if pause_flag.is_file():
         description = "pausa registrada, mas a porta ainda esta em uso" if port_open(port) else "em manutencao; use I para retomar"
@@ -135,6 +168,7 @@ def run():
     parser.add_argument("--task", default="Sistema de Planejamento V1.1.44")
     parser.add_argument("--monitor-task", default="Monitor do Sistema de Planejamento")
     parser.add_argument("--minutos", type=int, default=2, help="com Avisar: minutos até o reinício; 0 cancela")
+    parser.add_argument("--agora", action="store_true", help="com Pausar: não avisa nem espera; só para emergência")
     parser.add_argument("--port", type=int, default=8766, metavar="PORTA")
     args = parser.parse_args()
     if not 1 <= args.port <= 65535:
@@ -149,6 +183,9 @@ def run():
     if args.action == "Status":
         show_status(info, data, args.port, pause_flag, admin_flag)
         return
+    # A espera fica fora da trava, para o aviso poder ser cancelado com Avisar --minutos 0.
+    if args.action == "Pausar" and not args.agora:
+        warn_before_pause(data, args.port)
     with control_lock(data / "controle.lock"):
         if args.action == "Pausar":
             pause_flag.touch(exist_ok=True)
@@ -170,10 +207,7 @@ def run():
                 raise RuntimeError("Informe de 0 a 60 minutos.")
             notice = data / "aviso_reinicio.json"
             if args.minutos:
-                now = time.time()
-                temp = notice.with_suffix(".tmp")
-                temp.write_text(json.dumps({"created": now, "at": now + args.minutos * 60}), encoding="utf-8")
-                temp.replace(notice)
+                announce(data, args.minutos)
                 print(f"Aviso enviado: reinicio em {args.minutos} min.")
             else:
                 notice.unlink(missing_ok=True)

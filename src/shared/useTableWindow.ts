@@ -1,9 +1,15 @@
-import { useState, useEffect } from 'react';
+import { useEffect, useRef } from 'react';
+import { useKept } from './keep';
 
-export function useTableWindow<T>(rows: T[], resetKey: string) {
-  const [page, setPage] = useState(0),
-    [pageSize, setPageSize] = useState(25);
-  useEffect(() => setPage(0), [resetKey]);
+export function useTableWindow<T>(rows: T[], resetKey: string, keep = '') {
+  const [page, setPage] = useKept(keep && keep + '.page', 0),
+    [pageSize, setPageSize] = useKept(keep && keep + '.size', 25);
+  const lastKey = useRef(resetKey);
+  useEffect(() => {
+    if (lastKey.current === resetKey) return;
+    lastKey.current = resetKey;
+    setPage(0);
+  }, [resetKey]);
   const current = Math.min(page, Math.max(0, Math.ceil(rows.length / pageSize) - 1));
   const visible = rows.slice(current * pageSize, (current + 1) * pageSize);
   return {

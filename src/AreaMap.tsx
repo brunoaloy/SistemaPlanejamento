@@ -1,3 +1,4 @@
+import { useKept } from './shared/keep';
 import {useEffect,useMemo,useRef,useState} from 'react';
 import L from 'leaflet';
 import {closeMap} from './closeMap';
@@ -27,7 +28,7 @@ function Bar({counts}:{counts:number[]}){const total=counts.reduce((sum,value)=>
 
 export default function AreaMap({canPlan,onSchedule}:{canPlan:boolean;onSchedule:(orders:string[])=>void}){
  const [data,setData]=useState<Data|null>(null),[error,setError]=useState(''),[revision,setRevision]=useState(0);
- const [shown,setShown]=useState([true,true,true]),[type,setType]=useState(''),[owner,setOwner]=useState(''),[area,setArea]=useState<number|null>(null),[chosen,setChosen]=useState<string[]>([]),[notice,setNotice]=useState('');
+ const [shown,setShown]=useKept('mapa.area.shown',[true,true,true]),[type,setType]=useKept('mapa.area.type',''),[owner,setOwner]=useKept('mapa.area.owner',''),[area,setArea]=useKept<number|null>('mapa.area.area',null),[chosen,setChosen]=useKept<string[]>('mapa.area.chosen',[]),[notice,setNotice]=useState('');
  const [board,setBoard]=useState<L.Map|null>(null);
  const element=useRef<HTMLDivElement>(null),map=useRef<L.Map|null>(null),layer=useRef<L.LayerGroup|null>(null),tags=useRef<ReturnType<typeof orderTags>|null>(null),lost=useRef<ReturnType<typeof noGpsBox>|null>(null);
  useEffect(()=>{

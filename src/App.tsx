@@ -66,6 +66,7 @@ import { WorkspaceTools, AccountMenu } from './WorkspaceTools';
 import OperationsCenter from './OperationsCenter';
 import { ActivityCenter, OrderTimeline } from './ActivityCenter';
 import AdminChat from './AdminChat';
+import { claimPoint, keptValue, restoreScroll, savePoint, useKeep, useKept } from './shared/keep';
 import UpdateWatcher, { savedScreen, saveScreen, isUpdating } from './UpdateWatcher';
 import { programSheetActive } from './launch';
 import MyDay, { greeting, todayLabel } from './MyDay';
@@ -81,7 +82,9 @@ import ChatNotifier from './ChatNotifier';
 import { FeedbackButton, FeedbackAdmin, MyFeedback } from './Feedback';
 import { useState, useEffect, useRef, useMemo, Fragment } from 'react';
 import {
+  insertObservation,
   parseReturnBulkGrid,
+  pasteReturnGrid,
   serializeReturnBulkGrid,
   normalizeReturnBulkStatus,
   RETURN_BULK_STATUSES,
@@ -159,7 +162,7 @@ import { BulkAuditDialog } from './planning/BulkAuditDialog';
 export default function App(){
  const [authMode,setAuthMode]=useState<AuthMode>('loading'),[currentUser,setCurrentUser]=useState<AuthUser|null>(null);
  const accountId=currentUser?.id??null;
- const [cadastroView,setCadastroView]=useState<'todos'|'pendentes'|'repasses'>('todos');
+ const [cadastroView,setCadastroView]=useKept<'todos'|'pendentes'|'repasses'>('cadastro.aba','todos');
  const [bulkAuditOpen,setBulkAuditOpen]=useState(false);
  const [timelineOrder,setTimelineOrder]=useState('');
  const [programSheetSyncOpen,setProgramSheetSyncOpen]=useState(false);
@@ -200,17 +203,18 @@ export default function App(){
  function applySavedFilters(){if(!savedCadastroFilters)return;setSearch(savedCadastroFilters.search);setTeamFilter(savedCadastroFilters.team);setDateFilter(savedCadastroFilters.date);setStatusFilter(savedCadastroFilters.status);setOriginFilter(savedCadastroFilters.origin);setCadastroPage(0);}
  // Limpa os filtros quando entra outra conta; a mesma conta mantém os seus ao recarregar.
  const filterOwner=useRef(saved.user??null);
- useEffect(()=>{if(!accountId||filterOwner.current===accountId)return;filterOwner.current=accountId;setTeamFilter([]);setDateFilter([]);setStatusFilter([]);setOriginFilter([]);setSearch('');setReturnBulkSelectedIds([])},[accountId]);
+ useEffect(()=>{if(!accountId||filterOwner.current===accountId)return;filterOwner.current=accountId;setTeamFilter([]);setDateFilter([]);setStatusFilter([]);setOriginFilter([]);setSearch('');setReturnBulkSelectedIds([]);
+  setCadastroView('todos');setPlannerScope('mine');setPlannerFilter('');setExtraToSchedule(false);setExtraSearch('');setExtraLocalityFilter('');setExtraTeamFilter('');setExtraStatusFilter('');setExtraMonthFilter('');setExtraDateFilter('');setUnavailFilter(noUnavailabilityFilter);setMapSelection(undefined)},[accountId]);
 
  const [draggedProgram,setDraggedProgram]=useState<number|null>(null);
  const [routeRevisions,setRouteRevisions]=useState<Record<string,number>>({});
  const [routeBusy,setRouteBusy]=useState(false);
  const canReturn=!!currentUser&&(!currentUser.profile||currentUser.profile==='supervisor'&&!!currentUser.write_modules?.includes('returns'));
  const ownGroup=plannerGroup(currentUser);
- // O Calendário do programador abre só com as equipes dele; "Todas" vale até sair ou recarregar.
- const [calendarAll,setCalendarAll]=useState(false),ownTeams=currentUser?.team_codes||[];
- useEffect(()=>setCalendarAll(false),[currentUser?.id]);
- const [plannerScope,setPlannerScope]=useState<'mine'|'all'>('mine'),[plannerFilter,setPlannerFilter]=useState('');
+ // O Calendário do programador abre só com as equipes dele; "Todas" vale até sair da conta.
+ const [calendarAll,setCalendarAll]=useKept('calendario.todas',false),ownTeams=currentUser?.team_codes||[];
+ useEffect(()=>{if(accountId&&saved.user!==accountId)setCalendarAll(false)},[accountId]);
+ const [plannerScope,setPlannerScope]=useKept<'mine'|'all'>('cadastro.equipes','mine'),[plannerFilter,setPlannerFilter]=useKept('cadastro.programador','');
  const [cadastroCounts,setCadastroCounts]=useState<{owner:number;scope:string;pending?:number;waiting?:number;returned?:number}|null>(null);
  const counts=cadastroCounts?.owner===currentUser?.id&&cadastroCounts?.scope===plannerScope?cadastroCounts:null;
  const canExtra=!!currentUser&&(!currentUser.profile||['planner','supervisor'].includes(currentUser.profile)&&!!currentUser.write_modules?.includes('extra_demands'));
@@ -218,7 +222,7 @@ export default function App(){
  // Programador e supervisor só mexem nas equipes vinculadas à conta; o servidor confere de novo.
  const ownsTeam=(code:string)=>!currentUser?.profile||!!currentUser.team_codes?.includes(code);
  const extraTeams=PRIMARY.filter(code=>!currentUser?.profile||currentUser.team_codes?.includes(code));
- const [extraToSchedule,setExtraToSchedule]=useState(false);
+ const [extraToSchedule,setExtraToSchedule]=useKept('extras.programar',false);
  const canPlan=!!currentUser&&(!currentUser.profile||['planner','supervisor'].includes(currentUser.profile)&&!!currentUser.write_modules?.includes('planning'));
  const [calendarCell,setCalendarCell]=useState<{team:string;date:string}|null>(null); const [calendarOrder,setCalendarOrder]=useState<number[]>([]); const [routePositionDraft,setRoutePositionDraft]=useState<Record<number,string>>({}); const [orderSaving,setOrderSaving]=useState(false); const [copyNotice,setCopyNotice]=useState(''),[manualCopyText,setManualCopyText]=useState('');
  const calendarPanelRef=useRef<HTMLElement>(null);
@@ -229,7 +233,7 @@ export default function App(){
  const [capacityLimit,setCapacityLimit]=useAccountPreference('planejamento.capacity-limit',10,(value):value is number=>typeof value==='number'&&Number.isInteger(value)&&value>=1&&value<=100,accountId);
  const [showCapacity,setShowCapacity]=useAccountPreference('planejamento.calendar-capacity',true,(value):value is boolean=>typeof value==='boolean',accountId);
  const [goalFloor,setGoalFloor]=useAccountPreference('planejamento.goal-floor',80,(value):value is number=>typeof value==='number'&&Number.isInteger(value)&&value>=1&&value<=100,accountId);
- const [mapSelection,setMapSelection]=useState<{date:string;team:string}|undefined>();
+ const [mapSelection,setMapSelection]=useKept<{date:string;team:string}|undefined>('mapa.escolha',undefined);
  useEffect(()=>{
   if(calendarCell)calendarPanelRef.current?.focus({preventScroll:window.innerWidth>1100});
  },[calendarCell]);
@@ -242,7 +246,7 @@ export default function App(){
  // Ao recarregar (pela atualização ou F5), a pessoa volta para a mesma tela e filtros.
  const screenNow=useRef<Parameters<typeof saveScreen>[0]>(null);
  screenNow.current=currentUser?{user:currentUser.id,section,search,team:teamFilter,date:dateFilter,status:statusFilter,origin:originFilter,week:week.toISOString(),anchor:calendarAnchor.toISOString()}:null;
- useEffect(()=>{const keep=()=>saveScreen(screenNow.current);window.addEventListener('pagehide',keep);return ()=>window.removeEventListener('pagehide',keep)},[]);
+ useEffect(()=>{const keep=()=>{saveScreen(screenNow.current);if(screenNow.current)savePoint(screenNow.current.user)};window.addEventListener('pagehide',keep);return ()=>window.removeEventListener('pagehide',keep)},[]);
  function openCalendarDay(day:string){const selected=new Date(`${day}T12:00:00`);setWeek(monday(selected));setCalendarAnchor(selected);setCalendarPeriod('week');setSection('Calendário')}
  function openMapForDay(date:string,teamCode=''){
   if(!allowCalendarClose())return;
@@ -272,9 +276,9 @@ export default function App(){
  const [supportTeams,setSupportTeams]=useState<string[]>([]);
  const [bulkSupportTeams,setBulkSupportTeams]=useState<string[]>([]);
  const [os,setOs]=useState(''),[team,setTeam]=useState(PRIMARY[0]),[date,setDate]=useState(''),[auth,setAuth]=useState(''),[status,setStatus]=useState(''),[reason,setReason]=useState(''),[obs,setObs]=useState(''),[lookup,setLookup]=useState<any>(null),[lookupMsg,setLookupMsg]=useState('');
- const [extraEditing,setExtraEditing]=useState<ExtraDemand|null>(null),[extraSearch,setExtraSearch]=useState(''),[extraLocalityFilter,setExtraLocalityFilter]=useState(''),[extraTeamFilter,setExtraTeamFilter]=useState(''),[extraStatusFilter,setExtraStatusFilter]=useState(''),[extraMonthFilter,setExtraMonthFilter]=useState(''),[extraDateFilter,setExtraDateFilter]=useState(''),[extraSelectedIds,setExtraSelectedIds]=useState<number[]>([]),[extraBulkTeam,setExtraBulkTeam]=useState(''),[extraBulkDate,setExtraBulkDate]=useState(''),[extraBulkSchedule,setExtraBulkSchedule]=useState(''),[extraBulkStatus,setExtraBulkStatus]=useState(''),[extraBulkSI,setExtraBulkSI]=useState(''),[extraBulkOpen,setExtraBulkOpen]=useState(false),[extraBulkOccurrence,setExtraBulkOccurrence]=useState(''),[extraBulkRows,setExtraBulkRows]=useState<any[]>([]),[extraBulkBusy,setExtraBulkBusy]=useState(false),[extraForm,setExtraForm]=useState<any>({locality:'',occurrence:'',nds:'',team_code:'',scheduled_date:'',completion_date:'',execution_order:'',al:'',component_no:'',busbar:'',anomaly_description:'',defect_qty:'',si:'',reason_observation:'ACIONAMENTO EMERGENCIAL',status:'Pendente',month:''}),[extraCityDraft,setExtraCityDraft]=useState(''); const [extraOpen,setExtraOpen]=useState(false); const [unavailOpen,setUnavailOpen]=useState(false),[unavailEditing,setUnavailEditing]=useState<Unavailability[]|null>(null),[unavailStart,setUnavailStart]=useState(''),[unavailEnd,setUnavailEnd]=useState(''),[unavailTeams,setUnavailTeams]=useState<string[]>([]),[unavailType,setUnavailType]=useState('Folga'),[unavailDescription,setUnavailDescription]=useState('Turno Inteiro'),[unavailObservation,setUnavailObservation]=useState('');
+ const [extraEditing,setExtraEditing]=useState<ExtraDemand|null>(null),[extraSearch,setExtraSearch]=useKept('extras.busca',''),[extraLocalityFilter,setExtraLocalityFilter]=useKept('extras.cidade',''),[extraTeamFilter,setExtraTeamFilter]=useKept('extras.equipe',''),[extraStatusFilter,setExtraStatusFilter]=useKept('extras.status',''),[extraMonthFilter,setExtraMonthFilter]=useKept('extras.mes',''),[extraDateFilter,setExtraDateFilter]=useKept('extras.data',''),[extraSelectedIds,setExtraSelectedIds]=useState<number[]>([]),[extraBulkTeam,setExtraBulkTeam]=useState(''),[extraBulkDate,setExtraBulkDate]=useState(''),[extraBulkSchedule,setExtraBulkSchedule]=useState(''),[extraBulkStatus,setExtraBulkStatus]=useState(''),[extraBulkSI,setExtraBulkSI]=useState(''),[extraBulkOpen,setExtraBulkOpen]=useState(false),[extraBulkOccurrence,setExtraBulkOccurrence]=useState(''),[extraBulkRows,setExtraBulkRows]=useState<any[]>([]),[extraBulkBusy,setExtraBulkBusy]=useState(false),[extraForm,setExtraForm]=useState<any>({locality:'',occurrence:'',nds:'',team_code:'',scheduled_date:'',completion_date:'',execution_order:'',al:'',component_no:'',busbar:'',anomaly_description:'',defect_qty:'',si:'',reason_observation:'ACIONAMENTO EMERGENCIAL',status:'Pendente',month:''}),[extraCityDraft,setExtraCityDraft]=useState(''); const [extraOpen,setExtraOpen]=useState(false); const [unavailOpen,setUnavailOpen]=useState(false),[unavailEditing,setUnavailEditing]=useState<Unavailability[]|null>(null),[unavailStart,setUnavailStart]=useState(''),[unavailEnd,setUnavailEnd]=useState(''),[unavailTeams,setUnavailTeams]=useState<string[]>([]),[unavailType,setUnavailType]=useState('Folga'),[unavailDescription,setUnavailDescription]=useState('Turno Inteiro'),[unavailObservation,setUnavailObservation]=useState('');
  const [returning,setReturning]=useState<Program|null>(null),[returnStatus,setReturnStatus]=useState(''),[returnReason,setReturnReason]=useState(''),[returnObs,setReturnObs]=useState('');
- const [returnBulkOpen,setReturnBulkOpen]=useState(false),[returnBulkSelectedIds,setReturnBulkSelectedIds]=useState<number[]>([]),[returnBulkPaste,setReturnBulkPaste]=useState(''),[returnBulkBusy,setReturnBulkBusy]=useState(false);
+ const [returnBulkOpen,setReturnBulkOpen]=useState(false),[returnBulkSelectedIds,setReturnBulkSelectedIds]=useKept<number[]>('cadastro.marcadas',[]),[returnBulkPaste,setReturnBulkPaste]=useState(''),[returnBulkStart,setReturnBulkStart]=useState(''),[returnBulkBusy,setReturnBulkBusy]=useState(false);
  const [importData,setImportData]=useState<{name:string;sheet:string;rows:ImportedRow[];headers:string[];count:number}|null>(null); const fileRef=useRef<HTMLInputElement>(null);
  const dates=useMemo(()=>Array.from({length:7},(_,i)=>{const d=new Date(week);d.setDate(d.getDate()+i);return d}),[week]);
  const calendarDates=useMemo(()=>{
@@ -482,9 +486,9 @@ setProgramConflict(false);setModalDirty(false);setEditing(p);setOs(p.execution_o
  useEffect(()=>{
   if(!returnBulkOpen)return;
   const ids=returnBulkTargets.map(target=>target.id).join();
-  if(returnBulkPaste.trim())setReturnDraft({at:Date.now(),targets:returnBulkTargets.map(({id,revision})=>({id,revision})),paste:returnBulkPaste});
+  if(returnBulkPaste.trim()&&returnBulkPaste!==returnBulkStart)setReturnDraft({at:Date.now(),targets:returnBulkTargets.map(({id,revision})=>({id,revision})),paste:returnBulkPaste});
   else setReturnDraft(old=>old&&old.targets.map(target=>target.id).join()===ids?null:old);
- },[returnBulkOpen,returnBulkPaste,returnBulkTargets]);
+ },[returnBulkOpen,returnBulkPaste,returnBulkStart,returnBulkTargets]);
  function openBulkLaunch(draft:BulkDraft|null){
   setBulkRestoredAt(draft?.at||0);setBulkDuplicates(0);
   setBulkTeam(draft&&teams.some(item=>item.code===draft.team)?draft.team:extraTeams[0]||PRIMARY[0]);setBulkDate(draft?.date||'');
@@ -651,13 +655,20 @@ setProgramConflict(false);setModalDirty(false);setEditing(p);setOs(p.execution_o
   const matrix=buildReturnBulkMatrix();
   const cells=parseReturnBulkGrid(text);
   if(!cells.length)return;
+  if(startCol===2&&cells.length===1&&cells[0].length===1){
+   const input=target as HTMLInputElement,old=matrix[startRow][2];
+   const {value,caret}=insertObservation(old,cells[0][0],input.selectionStart??old.length,input.selectionEnd??old.length);
+   updateReturnBulkCell(startRow,2,value);
+   requestAnimationFrame(()=>input.setSelectionRange(caret,caret));
+   return;
+  }
   if(cells.length>matrix.length-startRow||cells.some(row=>row.length>3-startCol)){
    setReturnBulkGridFeedback('A colagem não cabe a partir desta célula. No Excel, copie apenas as linhas das ordens selecionadas e as colunas correspondentes.');
    return;
   }
-  cells.forEach((row,ri)=>row.forEach((value,ci)=>{matrix[startRow+ri][startCol+ci]=value}));
-  setReturnBulkGridFeedback('');
-  setReturnBulkPaste(serializeReturnBulkGrid(matrix));
+  const pasted=pasteReturnGrid(matrix,cells,startRow,startCol);
+  setReturnBulkGridFeedback(pasted.kept?`${pasted.kept} ${pasted.kept===1?'observação já tinha texto e foi mantida':'observações já tinham texto e foram mantidas'}; o que você colou entrou depois.`:'');
+  setReturnBulkPaste(serializeReturnBulkGrid(pasted.matrix));
  }
  function updateReturnBulkCell(row:number,col:number,value:string){
   const matrix=buildReturnBulkMatrix();
@@ -690,7 +701,8 @@ setProgramConflict(false);setModalDirty(false);setEditing(p);setOs(p.execution_o
   const selector=`[data-grid-row="${nextRow}"][data-grid-col="${nextCol}"]`;
   const next=e.currentTarget.closest('.return-bulk-grid-wrap')?.querySelector<HTMLInputElement>(selector);
   next?.focus();
-  next?.select();
+  // Na observação o cursor vai para o fim: com o texto selecionado, digitar ou colar apagaria tudo.
+  if(nextCol===2)next?.setSelectionRange(next.value.length,next.value.length);else next?.select();
  }
  async function saveReturnBulk(){
   if(!operatorName){setSection('Configurações');setNotice('Configure primeiro o nome do programador.');return}
@@ -732,10 +744,10 @@ setProgramConflict(false);setModalDirty(false);setEditing(p);setOs(p.execution_o
   const today=todayISO(),past=(group:Unavailability[])=>group[0].end_date<today;
   return Array.from(groups.values()).sort((a,b)=>Number(past(a))-Number(past(b))||(past(a)?b[0].end_date.localeCompare(a[0].end_date):a[0].start_date.localeCompare(b[0].start_date)));
  },[unavailabilities]);
- const [unavailFilter,setUnavailFilter]=useState(noUnavailabilityFilter);
+ const [unavailFilter,setUnavailFilter]=useKept('indisponibilidades',noUnavailabilityFilter);
  const shownUnavailabilities=useMemo(()=>groupedUnavailabilities.filter(group=>matchesUnavailability(group,unavailFilter,todayISO())),[groupedUnavailabilities,unavailFilter]);
- const unavailabilityWindow=useTableWindow(shownUnavailabilities,JSON.stringify(unavailFilter));
- const extraWindow=useTableWindow(filteredExtraDemands,JSON.stringify([extraToSchedule,extraSearch,extraLocalityFilter,extraTeamFilter,extraStatusFilter,extraMonthFilter,extraDateFilter]));
+ const unavailabilityWindow=useTableWindow(shownUnavailabilities,JSON.stringify(unavailFilter),'indisponibilidades');
+ const extraWindow=useTableWindow(filteredExtraDemands,JSON.stringify([extraToSchedule,extraSearch,extraLocalityFilter,extraTeamFilter,extraStatusFilter,extraMonthFilter,extraDateFilter]),'extras');
  const extraMonths:string[]=Array.from(new Set<string>(extraDemands.map(x=>x.month).filter((v):v is string=>Boolean(v)))).sort((a,b)=>a.localeCompare(b,'pt-BR'));
  async function exportExtraExcel(){if(currentUser?.profile&&!currentUser.can_export){setNotice('Seu perfil não permite exportar.');return}try{const rows=filteredExtraDemands.map(({id,created_by,created_at,updated_at,...x})=>({'Localidade':x.locality,'Ocorrência':x.occurrence,'NDS':x.nds,'Nome Equipe':x.team_code,'Data de Programação':x.scheduled_date?br(x.scheduled_date):'','Data de Conclusão':x.completion_date?br(x.completion_date):'','Ordem Serviço':x.execution_order,'AL':x.al,'Nº Comp':x.component_no,'Barramento':x.busbar,'Descrição Anomalia':x.anomaly_description,'Qtd_def':x.defect_qty,'SI':x.si,'Motivo / Observação':x.reason_observation,'Status':x.status,'Mês':x.month}));if(!rows.length){setNotice('Não há demandas para exportar com os filtros atuais.');return}const XLSX=await import('xlsx');const ws=XLSX.utils.json_to_sheet(rows);const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,ws,'Demandas Extras');XLSX.writeFile(wb,`Demandas_Extras_${new Date().toISOString().slice(0,10)}.xlsx`);setNotice(`${rows.length} demanda(s) extra(s) exportada(s) para Excel.`)}catch(error){setNotice(error instanceof Error?error.message:'Falha ao exportar demandas.')}}
  const extraBulkOriginals=useRef(new Map<number, ExtraDemand>());
@@ -752,7 +764,7 @@ setProgramConflict(false);setModalDirty(false);setEditing(p);setOs(p.execution_o
  function closeBulkReturn(){
   if(returnBulkBusy)return;
   setReturnBulkOpen(false);
-  if(returnBulkPaste.trim())setNotice('Rascunho guardado. Para continuar, clique em Continuar retorno.');
+  if(returnBulkPaste.trim()&&returnBulkPaste!==returnBulkStart)setNotice('Rascunho guardado. Para continuar, clique em Continuar retorno.');
  }
  function requestModalClose(close:()=>void){if(modalDirty&&!window.confirm('Existem alterações não salvas. Deseja sair sem salvar?'))return;setModalDirty(false);close()}
  function toggleExtraBulkSelection(id:number,checked:boolean){setExtraSelectedIds(old=>checked?[...new Set([...old,id])]:old.filter(x=>x!==id))}
@@ -928,7 +940,25 @@ setProgramConflict(false);setModalDirty(false);setEditing(p);setOs(p.execution_o
  const uniqueOrigins=cadastroResult?.data.options.origin??[];
  const uniqueTeams=cadastroResult?.data.options.team_code??[];
 
- useEffect(()=>{setCadastroPage(0)},[cadastroCriteria]);
+ const pagePoint=useRef(keptValue<{criteria:string;page:number}>('cadastro.pagina'));
+ useKeep('cadastro.pagina',{criteria:cadastroCriteria,page:cadastroPage});
+ useEffect(()=>{const kept=pagePoint.current;if(kept?.criteria===cadastroCriteria){pagePoint.current=undefined;setCadastroPage(kept.page)}else setCadastroPage(0)},[cadastroCriteria]);
+ // Janela que estava aberta quando a página se atualizou: abre de novo, com os dados atuais.
+ const openPoint=useRef(keptValue<{user:number;cell:{team:string;date:string}|null;program:number|null;returning:number|null}>('janela'));
+ useKeep('janela',currentUser&&{user:currentUser.id,cell:calendarCell,program:showAdd&&editing?editing.id:null,returning:returning?.id??null});
+ useEffect(()=>{
+  const open=openPoint.current;
+  if(!open||authMode!=='app'||!currentUser||!operatorName)return;
+  if(open.user!==currentUser.id){openPoint.current=undefined;return}
+  if(open.cell&&section==='Calendário'){
+   if(calendarData.start!==calendarStart||calendarData.end!==calendarEnd)return;
+   openCalendarCell(open.cell.team,open.cell.date);
+  }
+  openPoint.current=undefined;
+  if(open.returning)void openReturnById(open.returning);
+  else if(open.program)void openProgramById(open.program);
+ },[authMode,currentUser,operatorName,section,calendarData,calendarStart,calendarEnd]);
+ useEffect(()=>{if(authMode==='app'&&accountId)return restoreScroll()},[authMode,accountId]);
  useEffect(()=>{
   if(!cadastroActive)return;
   const request=new AbortController();
@@ -962,7 +992,9 @@ setProgramConflict(false);setModalDirty(false);setEditing(p);setOs(p.execution_o
    if(!response.ok)throw Error(draft?'Alguma ordem deste rascunho não existe mais. Descarte o rascunho e selecione as ordens de novo.':data.error||'Falha ao consultar as programações selecionadas.');
    const targets:BulkProgramTarget[]=data.services,before=new Map(draft?.targets.map(target=>[target.id,target.revision]));
    const changed=draft?targets.filter(target=>before.get(target.id)!==target.revision).map(target=>target.execution_order):[];
-   setReturnBulkTargets(targets);setReturnBulkPaste(draft?.paste||'');
+   setReturnBulkTargets(targets);   // Ordem que já tem retorno ou observação abre com o que está gravado, para confirmar sem apagar.
+   const recorded=targets.some(target=>target.status||target.reason||target.observation)?serializeReturnBulkGrid(targets.map(target=>[target.status||'',target.reason||'',target.observation||''])):'';
+   setReturnBulkStart(recorded);setReturnBulkPaste(draft?.paste??recorded);
    setReturnBulkGridFeedback(draft?`Rascunho de ${draftTime(draft.at)} recuperado.${changed.length?` Mudaram desde então, confira antes de confirmar: ${changed.slice(0,8).join(', ')}${changed.length>8?` e mais ${changed.length-8}`:''}.`:''}`:'');
    setReturnBulkOpen(true);
   }catch(error){setNotice(error instanceof Error?error.message:'Falha ao abrir o retorno em massa.')}
@@ -990,6 +1022,7 @@ setProgramConflict(false);setModalDirty(false);setEditing(p);setOs(p.execution_o
   finally{setBusy(false);}
   if(removing)await removeProgramming(removing);
  }
+ if(currentUser)claimPoint(currentUser.id);
  const updateWatcher=<UpdateWatcher section={section} busy={busy||modalDirty||routeDirty||orderSaving||returnBulkOpen||!!importData} onBack={()=>{if(currentUser)void refresh()}}/>;
  if(authMode!=='app'||!currentUser)return <>{updateWatcher}<NetworkLogin themeControl={themeControl}><AuthScreen mode={authMode} setMode={setAuthMode} onAuthenticated={handleAuthenticated}/></NetworkLogin></>;
  const navigation={

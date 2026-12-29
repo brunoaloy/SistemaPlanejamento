@@ -1,3 +1,4 @@
+import { useKept } from './shared/keep';
 import {useEffect,useMemo,useState} from 'react';
 import SheetNotice from './SheetNotice';
 import {ExternalLink,RefreshCw} from 'lucide-react';
@@ -30,9 +31,9 @@ function periodDates(period:Period){
 // Produção lançada na planilha de medição, sempre do período atual, ao lado do que consta executado no sistema.
 export default function ProductionSheet({calendarTeams}:{calendarTeams:string[]}){
  const [result,setResult]=useState<ProductionResult|null>(null);
- const [period,setPeriod]=useState<Period>('month');
- const [dates,setDates]=useState(()=>periodDates('month'));
- const [team,setTeam]=useState('');
+ const [period,setPeriod]=useKept<Period>('producao.period','month');
+ const [dates,setDates]=useKept('producao.dates',()=>periodDates('month'));
+ const [team,setTeam]=useKept('producao.team','');
  const [refresh,setRefresh]=useState(0);
  const [error,setError]=useState('');
  const [loading,setLoading]=useState(true);

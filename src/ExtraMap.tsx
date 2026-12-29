@@ -1,3 +1,4 @@
+import { useKept } from './shared/keep';
 import {useEffect,useMemo,useRef,useState} from 'react';
 import L from 'leaflet';
 import {Activity,Map as MapIcon,RefreshCw} from 'lucide-react';
@@ -22,7 +23,7 @@ const card=(item:ExtraPoint)=>`<b>${escape(item.anomaly_description||'Sem descri
 /** Demandas extras no mapa: o que falta fazer e onde a rede mais dá problema. */
 export default function ExtraMap(){
  const [items,setItems]=useState<ExtraPoint[]|null>(null),[error,setError]=useState(''),[revision,setRevision]=useState(0),[noSheet,setNoSheet]=useState(false);
- const [history,setHistory]=useState(false),[heat,setHeat]=useState(true),[days,setDays]=useState('0'),[kind,setKind]=useState(''),[feeder,setFeeder]=useState(''),[zoom,setZoom]=useState(9);
+ const [history,setHistory]=useKept('mapa.extras.history',false),[heat,setHeat]=useKept('mapa.extras.heat',true),[days,setDays]=useKept('mapa.extras.days','0'),[kind,setKind]=useKept('mapa.extras.kind',''),[feeder,setFeeder]=useKept('mapa.extras.feeder',''),[zoom,setZoom]=useState(9);
  const [board,setBoard]=useState<L.Map|null>(null);
  const element=useRef<HTMLDivElement>(null),map=useRef<L.Map|null>(null),layer=useRef<L.LayerGroup|null>(null),tags=useRef<ReturnType<typeof orderTags>|null>(null),lost=useRef<ReturnType<typeof noGpsBox>|null>(null);
  useEffect(()=>{

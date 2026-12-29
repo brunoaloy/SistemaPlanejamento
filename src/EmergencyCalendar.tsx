@@ -1,4 +1,5 @@
 
+import { useKept } from './shared/keep';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import SheetNotice from './SheetNotice';
 import { ChevronLeft, ChevronRight, RefreshCw, Search, X } from 'lucide-react';
@@ -59,8 +60,8 @@ function EmergencyDetails({cell,onClose}:{cell:Cell;onClose:()=>void}){
 
 export default function EmergencyCalendar(){
   const [week,setWeek]=useState(()=>monday(new Date()));
-  const [query,setQuery]=useState('');
-  const [status,setStatus]=useState('');
+  const [query,setQuery]=useKept('emergencia.query','');
+  const [status,setStatus]=useKept('emergencia.status','');
   const [reload,setReload]=useState(0);
   const [result,setResult]=useState<{start:string;data:WeekData}|null>(null);
   const [error,setError]=useState('');

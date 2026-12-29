@@ -1,3 +1,4 @@
+import { useKept } from './shared/keep';
 import {useEffect,useRef,useState} from 'react';
 import L from 'leaflet';
 import NetworkLayer from './NetworkLayer';
@@ -23,18 +24,18 @@ type MapMode='points'|'heat'|'route';
 
 export default function MapView({teams,initialDate,initialTeam,canPlan=false,submit,onChanged}:{teams:string[];initialDate?:string;initialTeam?:string;canPlan?:boolean;submit?:Submit;onChanged?:()=>void}){
  const mobile=useMobile();
- const [range,setRange]=useState(()=>{const day=initialDate||dateKey(new Date());return {start:day,end:day}});
- const [mode,setMode]=useState<MapMode>('points');
+ const [range,setRange]=useKept('mapa.dia.range',()=>{const day=initialDate||dateKey(new Date());return {start:day,end:day}});
+ const [mode,setMode]=useKept<MapMode>('mapa.dia.mode','points');
  const [route,setRoute]=useState<RoutePreview|null>(null);
  const [routeBusy,setRouteBusy]=useState(false);
  const [routeMessage,setRouteMessage]=useState('');
  const [mapZoom,setMapZoom]=useState(9);
  const [tileError,setTileError]=useState(false);
- const [search,setSearch]=useState('');
+ const [search,setSearch]=useKept('mapa.dia.search','');
  const matches=(point:Point)=>!search.trim()||point.order.includes(search.trim());
- const [team,setTeam]=useState(initialTeam||'');
+ const [team,setTeam]=useKept('mapa.dia.team',initialTeam||'');
  const [data,setData]=useState<MapData|null>(null);
- const [nearOn,setNearOn]=useState(false),[radius,setRadius]=useState('1'),[near,setNear]=useState<NearData|null>(null),[nearBusy,setNearBusy]=useState(false),[nearError,setNearError]=useState(''),[picked,setPicked]=useState<Set<string>>(new Set());
+ const [nearOn,setNearOn]=useKept('mapa.dia.nearOn',false),[radius,setRadius]=useKept('mapa.dia.radius','1'),[near,setNear]=useState<NearData|null>(null),[nearBusy,setNearBusy]=useState(false),[nearError,setNearError]=useState(''),[picked,setPicked]=useState<Set<string>>(new Set());
  const [error,setError]=useState('');
  const [loading,setLoading]=useState(false);
  const element=useRef<HTMLDivElement>(null);

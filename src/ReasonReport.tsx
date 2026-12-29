@@ -1,4 +1,5 @@
 import {useEffect,useState} from 'react';
+import { useKept } from './shared/keep';
 
 type Report={lost:number;scheduled:number;executed:number;teams:{team:string;scheduled:number;executed:number;lost:number}[];
  reasons:{key:string;reason:string;total:number;teams:Record<string,number>}[];previous:{lost:number;scheduled:number;reasons:Record<string,number>}};
@@ -7,7 +8,7 @@ const currentMonth=()=>{const now=new Date();return now.getFullYear()+'-'+String
 
 // Por que os serviços não saíram: motivos do mês por equipe, comparados com o mês anterior.
 export default function ReasonReport({revision}:{revision:number}){
- const [month,setMonth]=useState(currentMonth),[result,setResult]=useState<{month:string;data:Report}|null>(null),[error,setError]=useState('');
+ const [month,setMonth]=useKept('motivos.mes',currentMonth),[result,setResult]=useState<{month:string;data:Report}|null>(null),[error,setError]=useState('');
  useEffect(()=>{
   const controller=new AbortController();setError('');
   fetch('/api/reports/reasons?month='+month,{signal:controller.signal}).then(async response=>{const data=await response.json();if(!response.ok)throw Error(data.error||'Falha ao consultar os motivos.');setResult({month,data})})

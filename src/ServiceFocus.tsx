@@ -1,4 +1,5 @@
-import {useEffect,useRef,useState} from 'react';
+import {useEffect,useRef} from 'react';
+import { useKept } from './shared/keep';
 import {PoleLink,usePoints} from './mobile/PoleLink';
 import {useMobile} from './mobile/useMobile';
 import {ArrowLeft, ClipboardCheck, History, Pencil, Trash2, Zap} from 'lucide-react';
@@ -39,8 +40,8 @@ function orderPrice(p:Program){
 
 export default function ServiceFocus(props:Props){
   const {rows,selected,busy,showValues}=props;
-  const [pick,setPick]=useState<number|null>(null);
-  const [inspect,setInspect]=useState(false);
+  const [pick,setPick]=useKept<number|null>('foco.ordem',null);
+  const [inspect,setInspect]=useKept('foco.detalhe',false);
   const mobile=useMobile(),listScroll=useRef(0);
   // No celular o detalhe ocupa o lugar da lista: abre no começo e volta ao mesmo ponto.
   useEffect(()=>{if(mobile&&inspect)document.getElementById('focus-order')?.scrollIntoView({block:'start'})},[mobile,inspect]);
