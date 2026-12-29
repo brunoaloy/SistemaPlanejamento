@@ -11,6 +11,7 @@ export type ReasonPick = {
   reasons: string[];
   /** Relatório do mês: conta também as reprogramadas e cada motivo em separado. */
   monthly?: boolean;
+  packs?: string[];
 };
 type Item = {
   id: number;
@@ -48,6 +49,7 @@ export default function ReasonOrders({
     const controller = new AbortController();
     const query = new URLSearchParams({ start: pick.start, end: pick.end });
     if (pick.monthly) query.set('monthly', '1');
+    for (const pack of pick.packs ?? []) query.append('pack', pack);
     for (const reason of pick.reasons) query.append('reason', reason);
     fetch('/api/reports/reason-orders?' + query, { signal: controller.signal })
       .then(async response => {
@@ -86,7 +88,9 @@ export default function ReasonOrders({
               ' · ' +
                 (orders < items.length ? items.length + ' programações de ' : '') +
                 plural(orders, 'ordem', 'ordens') +
-                (repeated ? ' · ' + plural(repeated, 'já programada', 'já programadas') + ' mais de uma vez' : '')}
+                (repeated
+                  ? ' · ' + plural(repeated, 'já programada', 'já programadas') + ' mais de uma vez'
+                  : '')}
           </p>
         </div>
         <button type="button" aria-label="Fechar janela" onClick={onClose}>

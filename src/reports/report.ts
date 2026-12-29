@@ -46,6 +46,9 @@ export type WeeklyReport = {
     description: string;
     occurrence: string;
   }[];
+  /** Pacotes da base (Pacote/Mês) e os escolhidos no filtro; vazio = todos. */
+  packages?: string[];
+  packs?: string[];
   undated: { open: number; executed: number; months?: Record<string, number> };
   days: (WeeklyMetrics & { date: string })[];
   reasons: { label: string; count: number }[];

@@ -273,3 +273,10 @@ test('roteiro de dia sem atividade não cria resultados nem percentuais fictíci
   assert.doesNotMatch(JSON.stringify(pages), /NaN|Infinity|undefined/);
   assert.deepEqual(pages.find(s => s.group === 'extras').rows, []);
 });
+
+test('filtro de pacote aparece no período e tira as extras do roteiro', () => {
+  const pages = meetingSlides({ ...reportFixture(), packs: ['PLANO_OUTUBRO'] }, allSections);
+  assert.match(pages[0].note, /\nPLANO OUTUBRO$/);
+  assert.ok(pages.every(page => page.group !== 'extras'));
+  assert.match(meetingSlides({ ...reportFixture(), packs: ['A', 'B', 'C'] }, allSections)[0].note, /3 pacotes$/);
+});

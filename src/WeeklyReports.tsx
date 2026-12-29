@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { useKept } from './shared/keep';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { iso, monday, todayISO } from './calendarDates';
+import { SearchableMultiFilter } from './shared/Filters';
 import ReasonReport from './ReasonReport';
 import DailyTable from './reports/DailyTable';
 import MeetingRoom from './reports/MeetingRoom';
@@ -31,17 +32,17 @@ export default function WeeklyReports({ initialWeek, allowExport = true, revisio
   const [week, setWeek] = useKept('relatorios.semana', initialWeek);
   const [day, setDay] = useKept('relatorios.dia', todayISO);
   const [result, setResult] = useState<{ id: string; data?: WeeklyReport | DailyResult; error?: string }>();
+  const [packs, setPacks] = useKept<string[]>('relatorios.pacotes', []);
+  const [packages, setPackages] = useState<string[]>([]);
   const [retry, setRetry] = useState(0);
   const daily = mode === 'Diário',
     monthly = mode === 'Motivos do mês';
   const chosen = daily ? day : week;
   const start = daily ? day : iso(monday(new Date(week + 'T12:00:00')));
   const end = daily ? day : move(start, 6);
-  const path = monthly
-    ? ''
-    : daily
-      ? 'daily?' + new URLSearchParams({ date: day })
-      : 'weekly?' + new URLSearchParams({ start, end });
+  const query = new URLSearchParams(daily ? { date: day } : { start, end });
+  for (const pack of packs) query.append('pack', pack);
+  const path = monthly ? '' : (daily ? 'daily?' : 'weekly?') + query;
   const id = [path, retry, revision].join('/');
   const current = result?.id === id ? result : null;
   const report = current?.data || null;
@@ -55,7 +56,9 @@ export default function WeeklyReports({ initialWeek, allowExport = true, revisio
         if (!response.ok) throw Error(data.error || 'Falha ao consultar o relatório.');
         if (!data.plan || !data.extra_items || data.start !== start || data.end !== end)
           throw Error('Relatório incompleto. Atualize a página.');
-        if (!controller.signal.aborted) setResult({ id, data });
+        if (controller.signal.aborted) return;
+        setPackages(data.packages ?? []);
+        setResult({ id, data });
       } catch (error) {
         if (!controller.signal.aborted)
           setResult({
@@ -94,6 +97,24 @@ export default function WeeklyReports({ initialWeek, allowExport = true, revisio
       </button>
     </div>
   );
+  const filter = (
+    <div className="meeting-packs">
+      <SearchableMultiFilter
+        label="Pacote / mês"
+        value={packs}
+        options={Array.from(new Set([...packages, ...packs]))}
+        onChange={setPacks}
+      />
+      {packs.length > 0 && (
+        <div>
+          <span>{packs.join(', ')}</span>
+          <button type="button" onClick={() => setPacks([])}>
+            Limpar
+          </button>
+        </div>
+      )}
+    </div>
+  );
   const status = current?.error ? (
     <div role="alert">
       {current.error}{' '}
@@ -114,13 +135,20 @@ export default function WeeklyReports({ initialWeek, allowExport = true, revisio
         ))}
       </div>
       {monthly ? (
-        <ReasonReport revision={revision} onOpenOrder={onOpenOrder} />
+        <ReasonReport
+          revision={revision}
+          onOpenOrder={onOpenOrder}
+          packs={packs}
+          filter={filter}
+          onPackages={setPackages}
+        />
       ) : (
         <>
           <MeetingRoom
             report={report}
             daily={daily}
             dates={dates}
+            packs={filter}
             status={status}
             allowExport={allowExport}
             onOpenOrder={onOpenOrder}

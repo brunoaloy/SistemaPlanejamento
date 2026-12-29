@@ -295,7 +295,7 @@ export async function buildMeetingDeck(report:WeeklyReport,pages:Slide[]){
    s.addImage({data:await litoralCover(),x:0,y:0,w:13.3333,h:7.5});
    label('LITORAL NORTE',.8,.8,5,.5,17,true,white);
    s.addText(page.title.replace(' ','\n'),{x:.8,y:1.95,w:6.1,h:2.7,fontFace:serif,fontSize:55,color:white,margin:0,fit:'shrink'});
-   label(page.note,.8,4.8,7,.6,20,true,white);
+   label(page.note,.8,4.8,7,page.note.includes('\n')?.9:.6,20,true,white);
    label('Manutenção · '+report.teams.filter(x=>x.extra||x.scheduled).length+' equipes com atividade',.8,6,6,.5,15,false,white);
    continue;
   }

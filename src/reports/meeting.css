@@ -426,6 +426,7 @@
   margin-top: 4cqi;
 }
 .slide-cover .slide-date {
+  white-space: pre-line;
   font-size: 2.56cqi;
   font-weight: 580;
 }
@@ -673,4 +674,44 @@ body:has(.meeting-player[open]) {
 }
 .shell .meeting .meeting-tools button.meeting-start:disabled {
   opacity: 0.62;
+}
+/* Filtro de pacote (Pacote/Mês da Base de Dados) */
+.shell .meeting .meeting-packs .searchable-multi {
+  min-width: 0;
+  font-size: 13px;
+}
+.shell .meeting .meeting-packs .searchable-select-trigger {
+  width: 100%;
+  min-height: 38px;
+}
+.shell .meeting .meeting-packs .searchable-select-menu {
+  width: 100%;
+  min-width: 230px;
+}
+.shell .meeting .meeting-packs .searchable-select-options label {
+  flex-direction: row;
+  justify-content: flex-start;
+}
+.meeting-packs > div:last-child:not(.searchable-multi) {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 5px;
+  color: var(--muted);
+  font-size: 13px;
+}
+.meeting-packs > div > span {
+  overflow-wrap: anywhere;
+}
+.shell .meeting .meeting-packs > div > button:not(.searchable-select-trigger) {
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent-text);
+  font-size: 13px;
+}
+.reason-report .weekly-report-toolbar .meeting-packs {
+  min-width: 240px;
 }

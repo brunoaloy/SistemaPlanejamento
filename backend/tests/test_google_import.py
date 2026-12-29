@@ -1574,6 +1574,33 @@ class GoogleImportTest(unittest.TestCase):
             report = app.weekly_report(db, "2026-12-21", "2026-12-27")
         self.assertEqual({item["label"]: item["count"] for item in report["reasons"]}, {"Movido emergencial": 2, "Poste podre": 2, "Figueira": 2, "Motivo não informado": 1})
 
+    def test_reports_filter_by_package(self):
+        team = self.app.PRIMARY_TEAMS[0]
+        with closing(self.app.connect()) as db, db:
+            db.execute("PRAGMA foreign_keys=OFF")
+            for row, (order, pack, status) in enumerate((("9401", "PLANO_A", "Executado"), ("9402", "PLANO_A", "Não executado"), ("9403", "PLANO_B", "Não executado")), 9401):
+                source = json.dumps({"Pacote_Mês": pack, "ORIGEM": "PLANO DE MANUTENÇÃO"})
+                db.execute("INSERT INTO services(batch_id,source_row,source_payload,execution_order,imported_at) VALUES(1,?,?,?,'2025-05-01')", (row, source, order))
+                db.execute("INSERT INTO program_services(execution_order,origin,team_code,scheduled_date,status,reason,created_at,updated_at) VALUES(?,'PLANO DE MANUTENÇÃO',?,'2025-05-06',?,?,'x','x')", (order, team, status, "Fio 6" if status != "Executado" else ""))
+        self.assertEqual(self.call("/extra-demands", "admin-a", {"team_code": team, "completion_date": "2025-05-06", "status": "Executado", "anomaly_description": "Poste"})[0], 201)
+        def totals(*packs):
+            found = []
+            for path in ("daily?date=2025-05-06", "weekly?start=2025-05-05&end=2025-05-11"):
+                report = self.call("/reports/" + path + "".join("&pack=" + pack for pack in packs), "admin-a")[1]
+                self.assertEqual(report["packages"][:2], ["PLANO_A", "PLANO_B"])
+                found.append((report["totals"]["scheduled"], report["totals"]["executed"], report["totals"]["extra"], report["plan"]["period_total"]))
+            self.assertEqual(found[0], found[1])
+            return found[0]
+        self.assertEqual([totals(), totals("PLANO_A"), totals("PLANO_B"), totals("PLANO_A", "PLANO_B"), totals("NADA")],
+                         [(3, 1, 1, 3), (2, 1, 0, 2), (1, 0, 0, 1), (3, 1, 0, 3), (0, 0, 0, 0)])
+        plan = self.call("/reports/daily?date=2025-05-06&pack=PLANO_A", "admin-a")[1]["plan"]
+        self.assertEqual((plan["total"], plan["executed"]), (2, 1))
+        month = self.call("/reports/reasons?month=2025-05&pack=PLANO_B", "admin-a")[1]
+        self.assertEqual((month["scheduled"], month["lost"]), (1, 1))
+        items = self.call("/reports/reason-orders?start=2025-05-06&end=2025-05-06&reason=Fio+6&pack=PLANO_B", "admin-a")[1]["items"]
+        self.assertEqual([item["order"] for item in items], ["9403"])
+        self.assertEqual(self.call("/reports/daily?date=2025-05-06&pack=" + "x" * 90, "admin-a")[0], 400)
+
     def test_reason_opens_the_orders_counted_in_the_report(self):
         team, other = self.app.PRIMARY_TEAMS[:2]
         source = json.dumps({"DESCRIÇÃO DA AÇÃO P/ DEF": "Substituir poste", "PRIO DEF": "P1", "Pacote_Mês": "PLANO_MARÇO", "AL": "OSO1-12"})

@@ -31,10 +31,15 @@ export const rate = (n: number, total: number) =>
       })
     : '—';
 export const teamName = (name: string) => name.replace(/^RS-OSO-/, '') || 'Sem equipe';
-export const period = (d: WeeklyReport) =>
+export const packLabel = (packs?: string[]) =>
+  !packs?.length ? '' : packs.length > 2 ? packs.length + ' pacotes' : packs.join(' + ').replace(/_/g, ' ');
+const dates = (d: WeeklyReport) =>
   d.start === d.end
     ? reportDate(d.start)
     : 'Semana ' + d.week + ' · ' + reportDate(d.start) + ' a ' + reportDate(d.end);
+export const period = (d: WeeklyReport) =>
+  dates(d) +
+  (d.packs?.length ? ' · ' + (d.packs.length > 1 ? d.packs.length + ' pacotes' : packLabel(d.packs)) : '');
 export const reportTitle = (d: WeeklyReport) =>
   d.start === d.end ? 'Fechamento diário' : 'Check-out semanal';
 export const rescheduledCount = (d: WeeklyReport) =>
@@ -47,7 +52,8 @@ export function meetingSlides(d: WeeklyReport, selected: Section[]): Slide[] {
     showMoney = selected.includes('finance');
   const deck: Slide[] = [];
   function put(page: Slide) {
-    if (selected.includes(page.group)) deck.push(page);
+    // Extra não tem pacote: com o filtro, a seção sai do roteiro.
+    if (selected.includes(page.group) && !(d.packs?.length && page.group === 'extras')) deck.push(page);
   }
   function pages(slide: Slide, rows: string[][]) {
     const size = 7,
@@ -63,13 +69,13 @@ export function meetingSlides(d: WeeklyReport, selected: Section[]): Slide[] {
         rows: rows.slice(i, i + size),
       });
   }
-  put({ group: 'cover', title: reportTitle(d), note: period(d) });
+  put({ group: 'cover', title: reportTitle(d), note: dates(d) + (d.packs?.length ? '\n' + packLabel(d.packs) : '') });
   put({
     group: 'plan',
     title: 'Execução do plano de manutenção',
     bars: [
       {
-        name: 'Plano atual',
+        name: d.packs?.length ? 'Pacote na base atual' : 'Plano atual',
         value: num(p.executed) + ' de ' + num(p.total) + ' · ' + rate(p.executed, p.total),
         ratio: p.executed / (p.total || 1),
       },

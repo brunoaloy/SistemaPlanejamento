@@ -81,7 +81,7 @@ export default function DailyTable({
       : [];
 
   function teamRow(team: string, metrics: WeeklyMetrics, total = false) {
-    const target = total ? undefined : report?.goals.find(goal => goal.team === team)?.target_cents;
+    const target = total || report?.packs?.length ? undefined : report?.goals.find(goal => goal.team === team)?.target_cents;
     const key = total ? null : team;
     return (
       <tr key={team}>

@@ -1,6 +1,6 @@
 import { useMemo, useRef, useState, type ReactNode } from 'react';
 import { ChevronLeft, ChevronRight, Download, ListVideo, Play, X, Maximize } from 'lucide-react';
-import { allSections, meetingSlides, period, sections, type Section, type Slide } from './meeting';
+import { allSections, meetingSlides, packLabel, period, sections, type Section, type Slide } from './meeting';
 import type { WeeklyReport } from './report';
 import SlideView from './SlideView';
 import ReasonOrders, { type ReasonPick } from './ReasonOrders';
@@ -33,15 +33,24 @@ function Controls({ page, pages, jump }: { page: number; pages: Slide[]; jump: (
 type Props = {
   report: WeeklyReport | null;
   dates: ReactNode;
+  packs: ReactNode;
   status: ReactNode;
   allowExport: boolean;
   daily: boolean;
   onOpenOrder: (id: number) => void;
 };
-export default function MeetingRoom({ report, dates, status, allowExport, daily, onOpenOrder }: Props) {
+export default function MeetingRoom({
+  report,
+  dates,
+  packs,
+  status,
+  allowExport,
+  daily,
+  onOpenOrder,
+}: Props) {
   const [pick, setPick] = useState<ReasonPick | null>(null);
   const choose = (from: WeeklyReport) => (title: string, reasons: string[]) =>
-    setPick({ title, reasons, start: from.start, end: from.end });
+    setPick({ title, reasons, start: from.start, end: from.end, packs: from.packs });
   const [selected, setSelected] = useState<Section[]>(allSections);
   const [preview, setPreview] = useState(0);
   const [playing, setPlaying] = useState<Screen | null>(null);
@@ -108,7 +117,12 @@ export default function MeetingRoom({ report, dates, status, allowExport, daily,
           ? library.buildDailyDeck(report)
           : library.buildWeeklyDeck(report, await library.loadCheckoutArt());
       const fileName = !original
-        ? 'Roteiro_' + report.start + '_' + report.end + '.pptx'
+        ? 'Roteiro_' +
+          report.start +
+          '_' +
+          report.end +
+          (report.packs?.length ? '_' + packLabel(report.packs).replace(/[^\p{L}\p{N}-]+/gu, '_') : '') +
+          '.pptx'
         : daily
           ? 'Resumo_Diario_' + report.start + '.pptx'
           : 'Planejamento_Semana_' + String(report.week).padStart(2, '0') + '_' + report.year + '.pptx';
@@ -138,6 +152,7 @@ export default function MeetingRoom({ report, dates, status, allowExport, daily,
             {report && <div className="meeting-hint">{period(report)}</div>}
           </div>
           {dates}
+          {packs}
           <div className="meeting-choices">
             {checkbox('finance', 'Incluir valores')}
             {checkbox('reasons', 'Motivos de não execução')}
@@ -157,7 +172,7 @@ export default function MeetingRoom({ report, dates, status, allowExport, daily,
                 <Download />
                 {saving ? 'Gerando…' : 'Baixar PowerPoint'}
               </button>
-              {selected.includes('finance') && (
+              {selected.includes('finance') && !report?.packs?.length && (
                 <button
                   type="button"
                   className="meeting-legacy"
@@ -178,7 +193,8 @@ export default function MeetingRoom({ report, dates, status, allowExport, daily,
             <ListVideo />
             Roteiro de slides{' '}
             <span>
-              {selected.length} de {allSections.length} seções · {slides.length} slides
+              {options.filter(item => selected.includes(item.group)).length} de {options.length} seções ·{' '}
+              {slides.length} slides
             </span>
           </summary>
           <div className="meeting-cards">

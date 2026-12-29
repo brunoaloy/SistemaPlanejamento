@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { RecordsPagination } from '../shared/Pagination';
 import { executionRate, reportDate, type WeeklyReport } from './report';
-import { money, num, rate, rescheduledCount } from './meeting';
+import { money, num, packLabel, rate, rescheduledCount } from './meeting';
 
 function Progress({
   label,
@@ -29,7 +29,7 @@ function Progress({
 }
 
 export default function Tracking({ report }: { report: WeeklyReport }) {
-  const { totals: t, plan: p, extra_items, undated } = report;
+  const { totals: t, plan: p, extra_items, undated, packs } = report;
   const [filter, setFilter] = useState('');
   const [team, setTeam] = useState('');
   const [page, setPage] = useState(0);
@@ -66,7 +66,7 @@ export default function Tracking({ report }: { report: WeeklyReport }) {
       </div>
       <div className="meeting-tracking">
         <section>
-          <h2>Plano de manutenção</h2>
+          <h2>Plano de manutenção{!!packs?.length && ' · ' + packLabel(packs)}</h2>
           <Progress label={'Base atual · ' + reportDate(p.as_of)} done={p.executed} total={p.total} />
           <Progress
             label={report.start === report.end ? 'Programadas no dia' : 'Programadas na semana'}
@@ -82,114 +82,125 @@ export default function Tracking({ report }: { report: WeeklyReport }) {
             período selecionado.
           </div>
         </section>
-        <section>
-          <h2>Demandas extras</h2>
-          <Progress
-            unit="demandas atendidas"
-            label="Atendidas no período"
-            done={t.extra_executed}
-            total={t.extra}
-          />
-          <div className="meeting-stats">
-            {filters.slice(1).map(([key, label, count]) => (
-              <div key={key}>
-                <strong>{count}</strong>
-                {label}
-              </div>
-            ))}
-          </div>
-          <p>
-            Atendidas pela conclusão. Pendentes e reprogramadas pela data do calendário. Contagem separada do
-            plano.
-          </p>
-          {!!(undated.open + undated.executed) && (
-            <div className="meeting-hint">
-              Fora do período por falta de data na base · {num(undated.open)} em aberto e{' '}
-              {num(undated.executed)} executadas.
-            </div>
-          )}
-        </section>
-      </div>
-      <details className="meeting-detail">
-        <summary>Ver atendimentos extras por equipe ({num(t.extra)})</summary>
-        <div className="meeting-filters">
-          <label>
-            Equipe
-            <select
-              value={team}
-              onChange={e => {
-                setTeam(e.target.value);
-                setPage(0);
-              }}
-            >
-              <option value="">Todas as equipes</option>
-              {report.teams
-                .filter(x => x.extra)
-                .map(x => (
-                  <option key={x.team}>{x.team || 'Sem equipe'}</option>
-                ))}
-            </select>
-          </label>
-          <label>
-            Situação
-            <select
-              value={filter}
-              onChange={e => {
-                setFilter(e.target.value);
-                setPage(0);
-              }}
-            >
-              {filters.map(([key, label]) => (
-                <option key={key} value={key}>
-                  {label}
-                </option>
-              ))}
-            </select>
-          </label>
-        </div>
-        {!rows.length ? (
-          <p>Nenhuma demanda extra para esta seleção.</p>
+        {packs?.length ? (
+          <section>
+            <h2>Demandas extras</h2>
+            <p>Demanda extra não tem pacote. Para ver as extras, limpe o filtro de pacote.</p>
+          </section>
         ) : (
-          <>
-            <div className="tablewrap">
-              <table aria-label="Demandas extras do período">
-                <thead>
-                  <tr>
-                    {['Data', 'Equipe', 'Ordem', 'Ocorrência', 'Serviço', 'Localidade', 'Situação'].map(h => (
-                      <th key={h}>{h}</th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody>
-                  {rows.map(x => (
-                    <tr key={x.id}>
-                      <td>{reportDate(x.date)}</td>
-                      <td>{x.team || 'Sem equipe'}</td>
-                      <td>{x.order || '—'}</td>
-                      <td>{x.occurrence || '—'}</td>
-                      <td>{x.description || '—'}</td>
-                      <td>{x.locality || '—'}</td>
-                      <td>{x.status === 'Executado' ? 'Atendida' : x.status}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-            <RecordsPagination
-              label="Atendimentos extras"
-              page={page}
-              pageSize={size}
-              onPage={setPage}
-              onPageSize={n => {
-                setSize(n);
-                setPage(0);
-              }}
-              visibleCount={rows.length}
-              total={filtered.length}
+          <section>
+            <h2>Demandas extras</h2>
+            <Progress
+              unit="demandas atendidas"
+              label="Atendidas no período"
+              done={t.extra_executed}
+              total={t.extra}
             />
-          </>
+            <div className="meeting-stats">
+              {filters.slice(1).map(([key, label, count]) => (
+                <div key={key}>
+                  <strong>{count}</strong>
+                  {label}
+                </div>
+              ))}
+            </div>
+            <p>
+              Atendidas pela conclusão. Pendentes e reprogramadas pela data do calendário. Contagem separada
+              do plano.
+            </p>
+            {!!(undated.open + undated.executed) && (
+              <div className="meeting-hint">
+                Fora do período por falta de data na base · {num(undated.open)} em aberto e{' '}
+                {num(undated.executed)} executadas.
+              </div>
+            )}
+          </section>
         )}
-      </details>
+      </div>
+      {!packs?.length && (
+        <details className="meeting-detail">
+          <summary>Ver atendimentos extras por equipe ({num(t.extra)})</summary>
+          <div className="meeting-filters">
+            <label>
+              Equipe
+              <select
+                value={team}
+                onChange={e => {
+                  setTeam(e.target.value);
+                  setPage(0);
+                }}
+              >
+                <option value="">Todas as equipes</option>
+                {report.teams
+                  .filter(x => x.extra)
+                  .map(x => (
+                    <option key={x.team}>{x.team || 'Sem equipe'}</option>
+                  ))}
+              </select>
+            </label>
+            <label>
+              Situação
+              <select
+                value={filter}
+                onChange={e => {
+                  setFilter(e.target.value);
+                  setPage(0);
+                }}
+              >
+                {filters.map(([key, label]) => (
+                  <option key={key} value={key}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+          {!rows.length ? (
+            <p>Nenhuma demanda extra para esta seleção.</p>
+          ) : (
+            <>
+              <div className="tablewrap">
+                <table aria-label="Demandas extras do período">
+                  <thead>
+                    <tr>
+                      {['Data', 'Equipe', 'Ordem', 'Ocorrência', 'Serviço', 'Localidade', 'Situação'].map(
+                        h => (
+                          <th key={h}>{h}</th>
+                        )
+                      )}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {rows.map(x => (
+                      <tr key={x.id}>
+                        <td>{reportDate(x.date)}</td>
+                        <td>{x.team || 'Sem equipe'}</td>
+                        <td>{x.order || '—'}</td>
+                        <td>{x.occurrence || '—'}</td>
+                        <td>{x.description || '—'}</td>
+                        <td>{x.locality || '—'}</td>
+                        <td>{x.status === 'Executado' ? 'Atendida' : x.status}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              <RecordsPagination
+                label="Atendimentos extras"
+                page={page}
+                pageSize={size}
+                onPage={setPage}
+                onPageSize={n => {
+                  setSize(n);
+                  setPage(0);
+                }}
+                visibleCount={rows.length}
+                total={filtered.length}
+              />
+            </>
+          )}
+        </details>
+      )}
     </>
   );
 }

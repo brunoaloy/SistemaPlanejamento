@@ -1511,10 +1511,24 @@ def reason_label(names,text):
  """Um nome só para o conjunto de motivos da ordem; `names` guarda a grafia usada para o que está fora da lista."""
  return ', '.join(names.setdefault(key,name) for key,name in sorted(reason_parts(text).items()))
 
-def reason_report(c,start,end):
+def report_packs(q):
+ """Pacotes escolhidos no relatório (coluna Pacote/Mês da Base de Dados). Vazio = todos."""
+ packs=sorted({value.strip() for value in q.get('pack',[]) if value.strip()})
+ if len(packs)>100 or any(len(value)>80 for value in packs): raise InvalidRequest('Seleção de pacotes inválida.')
+ return packs
+
+def package_filter(c,packs,rows):
+ """Programações do pacote e os pacotes da base, com os que têm serviço no período primeiro."""
+ orders=defect_index(c)[0]; pack=lambda row: orders.get(row['execution_order'].strip(),{}).get('pack','')
+ present={pack(row) for row in rows}
+ names=sorted({item['pack'] for item in orders.values() if item['pack']},key=lambda name:(name not in present,name))
+ return ([row for row in rows if pack(row) in packs] if packs else rows),names
+
+def reason_report(c,start,end,packs=()):
  """Motivos do que não foi executado, por equipe. Uma ordem com dois motivos conta nos dois."""
  names={}; counts={}; teams={}; lost=0
- for row in c.execute('SELECT team_code,status,reason FROM program_services WHERE scheduled_date BETWEEN ? AND ?',(start,end)):
+ rows,packages=package_filter(c,packs,c.execute('SELECT execution_order,team_code,status,reason FROM program_services WHERE scheduled_date BETWEEN ? AND ?',(start,end)).fetchall())
+ for row in rows:
   status=normalize_return_status(row['status']); team=row['team_code'].strip(); entry=teams.setdefault(team,{'team':team,'scheduled':0,'executed':0,'lost':0}); entry['scheduled']+=1
   if status=='Executado': entry['executed']+=1
   if status not in ('Não executado','Reprogramar'): continue
@@ -1522,16 +1536,16 @@ def reason_report(c,start,end):
   for key,name in (reason_parts(row['reason']) or {'':'Sem motivo informado'}).items():
    names.setdefault(key,name); by_team=counts.setdefault(key,{}); by_team[team]=by_team.get(team,0)+1
  position={team:index for index,team in enumerate(PRIMARY_TEAMS)}
- return {'start':start,'end':end,'lost':lost,'scheduled':sum(entry['scheduled'] for entry in teams.values()),'executed':sum(entry['executed'] for entry in teams.values()),
+ return {'start':start,'end':end,'packages':packages,'packs':list(packs),'lost':lost,'scheduled':sum(entry['scheduled'] for entry in teams.values()),'executed':sum(entry['executed'] for entry in teams.values()),
   'teams':sorted(teams.values(),key=lambda entry:(position.get(entry['team'],999),entry['team'])),
   'reasons':sorted(({'key':key,'reason':names[key],'total':sum(by_team.values()),'teams':by_team} for key,by_team in counts.items()),key=lambda item:(-item['total'],item['reason']))}
 
-def reason_orders(c,start,end,reasons,monthly):
+def reason_orders(c,start,end,reasons,monthly,packs=()):
  """Ordens por trás de um motivo, com a mesma conta do relatório de onde ele veio.
  No mês, cada motivo conta em separado e entram as reprogramadas; nos demais, vale o conjunto e só o que não foi executado."""
  chosen={frozenset(() if name in ('Motivo não informado','Sem motivo informado') else reason_parts(name)) for name in reasons}
  rows=[]
- for row in c.execute('SELECT id,TRIM(execution_order) AS execution_order,team_code,scheduled_date,status,reason FROM program_services WHERE scheduled_date BETWEEN ? AND ?',(start,end)):
+ for row in package_filter(c,packs,c.execute('SELECT id,TRIM(execution_order) AS execution_order,team_code,scheduled_date,status,reason FROM program_services WHERE scheduled_date BETWEEN ? AND ?',(start,end)).fetchall())[0]:
   status=normalize_return_status(row['status']); parts=frozenset(reason_parts(row['reason']))
   if status!='Não executado' and not (monthly and status=='Reprogramar'): continue
   if parts in chosen or monthly and any(frozenset((key,)) in chosen for key in parts): rows.append((row,status))
@@ -1570,7 +1584,7 @@ def defect_index(c):
    for row in c.execute('SELECT execution_order,source_payload FROM services ORDER BY id'):
     source=payload({'source_payload':row[1]}); order=row[0].strip()
     orders[order]={'circuit':text(source,'AL').upper(),'component':order_text(source.get('Nº COMP INSPEÇÃO')),'service':text(source,'DESCRIÇÃO DA AÇÃO P/ DEF'),'pole':text(source,'GEO ANTIGO'),
-     'type':text(source,'EQUIPE PEP').upper(),'inspection':text(source,'ORDEM DE INSPEÇÃO'),'item':text(source,'TEXTO ADICIONAL DEFEITO')}
+     'type':text(source,'EQUIPE PEP').upper(),'pack':text(source,'Pacote_Mês'),'inspection':text(source,'ORDEM DE INSPEÇÃO'),'item':text(source,'TEXTO ADICIONAL DEFEITO')}
    for order in hidden: orders.pop(order,None)
    for order,defect in orders.items(): components.setdefault((defect['circuit'],defect['component']),[]).append(order)
    _defects.update(key=key,orders=orders,components=components)
@@ -2259,7 +2273,7 @@ def siprog_week(start,end):
 def siprog_schedule_fields(row):
  return {'order':row['execution_order'],'date':row['scheduled_date'],'team':row['team_code']}
 
-def maintenance_progress(c,programs,shared):
+def maintenance_progress(c,programs,shared,packs=()):
  """Foto atual da base e recorte por data de programação. Uma OS só avança uma vez."""
  # Mesma precedência da Base de Dados: última versão elegível e retorno executado.
  done=executed_order_set(c)
@@ -2267,13 +2281,14 @@ def maintenance_progress(c,programs,shared):
  excluded={order_text(r[0]) for r in c.execute('SELECT execution_order FROM service_base_exclusions')}
  plan=set()
  for row in c.execute("""SELECT s.execution_order,json_extract(s.source_payload,'$.ORIGEM') AS origin,
-    json_extract(s.source_payload,'$.Executado') AS imported_status
+    json_extract(s.source_payload,'$.Executado') AS imported_status,json_extract(s.source_payload,'$."Pacote_Mês"') AS pack
     FROM services s JOIN (SELECT MAX(id) AS id FROM services WHERE TRIM(execution_order)<>'' GROUP BY TRIM(execution_order)) latest ON latest.id=s.id
     WHERE json_valid(s.source_payload) ORDER BY s.id DESC"""):
   order=order_text(row['execution_order'])
   if not order or order in excluded: continue
   excluded.add(order)
   if normalize_sheet_header(row['origin'])!='PLANODEMANUTENCAO': continue
+  if packs and ' '.join(str(row['pack'] or '').split()) not in packs: continue
   plan.add(order)
   if normalize_return_status(row['imported_status'])=='Executado': done.add(order)
  # As extras e o plano têm indicadores separados, nunca somamos as duas fontes.
@@ -2314,7 +2329,7 @@ def meeting_extras(c,start,end):
    records.append({**dict(row),'report_date':day})
  return records,undated,shared
 
-def weekly_report(c,start,end,include_details=False,meeting=False):
+def weekly_report(c,start,end,include_details=False,meeting=False,packs=()):
  first=datetime.date.fromisoformat(start)
  last=datetime.date.fromisoformat(end)
  dates=[(first+datetime.timedelta(days=i)).isoformat() for i in range((last-first).days+1)]
@@ -2324,7 +2339,10 @@ def weekly_report(c,start,end,include_details=False,meeting=False):
  tracking={}
  if meeting:
   extras,undated,shared=meeting_extras(c,start,end)
-  tracking={'plan':maintenance_progress(c,programs,shared),'undated':undated,
+  programs,packages=package_filter(c,packs,programs)
+  # Demanda extra não tem pacote: com o filtro, o relatório é só das ordens do pacote.
+  if packs: extras,undated=[],{'open':0,'executed':0,'months':{}}
+  tracking={'packages':packages,'packs':list(packs),'plan':maintenance_progress(c,programs,shared,packs),'undated':undated,
    'extra_items':[{'id':r['id'],'team':r['team_code'],'date':r['report_date'],'order':r['execution_order'],
      'occurrence':r['occurrence'],'locality':r['locality'],'description':r['anomaly_description'],
      'status':r['status'] or 'Pendente'} for r in extras]}
@@ -4186,14 +4204,18 @@ class Handler(BaseHTTPRequestHandler):
     try: first=datetime.date.fromisoformat(q.get('month',[''])[0]+'-01')
     except ValueError: return send(self,400,{'error':'Informe um mês válido.'})
     last=first.replace(day=monthrange(first.year,first.month)[1]); before=first-datetime.timedelta(days=1)
-    previous=reason_report(c,before.replace(day=1).isoformat(),before.isoformat())
-    return send(self,200,{**reason_report(c,first.isoformat(),last.isoformat()),'previous':{'lost':previous['lost'],'scheduled':previous['scheduled'],'reasons':{item['key']:item['total'] for item in previous['reasons']}}})
+    try: packs=report_packs(q)
+    except InvalidRequest as error: return send(self,400,{'error':str(error)})
+    previous=reason_report(c,before.replace(day=1).isoformat(),before.isoformat(),packs)
+    return send(self,200,{**reason_report(c,first.isoformat(),last.isoformat(),packs),'previous':{'lost':previous['lost'],'scheduled':previous['scheduled'],'reasons':{item['key']:item['total'] for item in previous['reasons']}}})
    elif path=='/api/reports/reason-orders':
     try: first,last=(datetime.date.fromisoformat(q.get(name,[''])[0]) for name in ('start','end'))
     except ValueError: return send(self,400,{'error':'Informe um período válido.'})
+    try: packs=report_packs(q)
+    except InvalidRequest as error: return send(self,400,{'error':str(error)})
     reasons=q.get('reason',[])
     if not 0<=(last-first).days<=92 or not 1<=len(reasons)<=300: return send(self,400,{'error':'Informe o motivo e um período de até 92 dias.'})
-    return send(self,200,{'items':reason_orders(c,first.isoformat(),last.isoformat(),reasons,q.get('monthly',[''])[0]=='1')})
+    return send(self,200,{'items':reason_orders(c,first.isoformat(),last.isoformat(),reasons,q.get('monthly',[''])[0]=='1',packs)})
    elif path=='/api/reports/weekly':
     return self._get_reports_weekly(c, q)
    elif path=='/api/overview':
@@ -4575,18 +4597,21 @@ class Handler(BaseHTTPRequestHandler):
    date=datetime.date.fromisoformat(q.get('date',[None])[0]).isoformat()
   except (TypeError,ValueError):
    return send(self,400,{'error':'Informe uma data válida para o resumo diário.'})
+  try: packs=report_packs(q)
+  except InvalidRequest as error: return send(self,400,{'error':str(error)})
   c.execute('BEGIN')
-  return send(self,200,weekly_report(c,date,date,include_details=True,meeting=True))
+  return send(self,200,weekly_report(c,date,date,include_details=True,meeting=True,packs=packs))
 
  def _get_reports_weekly(self, c, q):
   try:
    start,end=siprog_week(q.get('start',[None])[0],q.get('end',[None])[0])
    if datetime.date.fromisoformat(start).weekday()!=0:
     raise InvalidRequest('A semana do relatório deve iniciar na segunda-feira.')
+   packs=report_packs(q)
   except InvalidRequest as error:
    return send(self,400,{'error':str(error)})
   c.execute('BEGIN')
-  return send(self,200,weekly_report(c,start,end,meeting=True))
+  return send(self,200,weekly_report(c,start,end,meeting=True,packs=packs))
 
  def _get_overview(self, c, q):
   try:
