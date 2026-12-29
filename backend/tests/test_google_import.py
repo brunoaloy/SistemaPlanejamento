@@ -13,7 +13,7 @@ from tempfile import TemporaryDirectory
 from threading import Barrier, Thread
 from unittest.mock import patch
 from urllib.error import HTTPError
-from urllib.parse import quote
+from urllib.parse import quote, urlencode
 from urllib.request import Request, urlopen
 
 
@@ -1573,6 +1573,33 @@ class GoogleImportTest(unittest.TestCase):
                 db.execute("INSERT INTO program_services(execution_order,team_code,scheduled_date,status,reason,created_at,updated_at) VALUES(?,?,'2026-12-21','Não executado',?,'2026-12-20','2026-12-20')", (str(6001000031 + index), team, reason))
             report = app.weekly_report(db, "2026-12-21", "2026-12-27")
         self.assertEqual({item["label"]: item["count"] for item in report["reasons"]}, {"Movido emergencial": 2, "Poste podre": 2, "Figueira": 2, "Motivo não informado": 1})
+
+    def test_reason_opens_the_orders_counted_in_the_report(self):
+        team, other = self.app.PRIMARY_TEAMS[:2]
+        source = json.dumps({"DESCRIÇÃO DA AÇÃO P/ DEF": "Substituir poste", "PRIO DEF": "P1", "Pacote_Mês": "PLANO_MARÇO", "AL": "OSO1-12"})
+        rows = [("9301", team, "2025-03-03", "Reprogramar", "Sem acesso"), ("9301", team, "2025-03-10", "Não executado", "POSTE PODRE, Fio 6"),
+                ("9301", other, "2025-03-10", "Não executado", "Poste podre"), ("9301", team, "2025-04-01", "Executado", ""),
+                ("9302", team, "2025-03-11", "Não executado", ""), ("9302", team, "2099-01-05", "", "")]
+        with closing(self.app.connect()) as db, db:
+            db.execute("PRAGMA foreign_keys=OFF")
+            db.execute("INSERT INTO services(batch_id,source_row,source_payload,execution_order,imported_at) VALUES(1,9301,?,'9301','2025-03-01')", (source,))
+            db.executemany("INSERT INTO program_services(execution_order,team_code,scheduled_date,status,reason,created_at,updated_at) VALUES(?,?,?,?,?,'x','x')", rows)
+            weekly = self.app.weekly_report(db, "2025-03-10", "2025-03-16")["reasons"]
+        def orders(query, user="admin-a"):
+            return self.call("/reports/reason-orders?" + urlencode(query, doseq=True), user)
+        week = {"start": "2025-03-10", "end": "2025-03-16"}
+        for reason in weekly:
+            self.assertEqual(len(orders({**week, "reason": reason["label"]})[1]["items"]), reason["count"], reason)
+        month = {"start": "2025-03-01", "end": "2025-03-31", "monthly": 1}
+        for reason in self.call("/reports/reasons?month=2025-03", "admin-a")[1]["reasons"]:
+            self.assertEqual(len(orders({**month, "reason": reason["reason"]})[1]["items"]), reason["total"], reason)
+        self.assertEqual(len(orders({**week, "reason": [reason["label"] for reason in weekly]})[1]["items"]), 3)
+        item = orders({**week, "reason": "Poste podre"})[1]["items"][0]
+        # Duas equipes no mesmo dia contam uma vez; a data futura não conta como já programada.
+        self.assertEqual([item[key] for key in ("order", "defect", "priority", "pack", "times", "done")], ["9301", "Substituir poste", "P1", "PLANO MARÇO", 3, "2025-04-01"])
+        item = orders({**week, "reason": "Motivo não informado"})[1]["items"][0]
+        self.assertEqual([item[key] for key in ("order", "defect", "times", "next")], ["9302", "", 1, "2099-01-05"])
+        self.assertEqual([orders({**week})[0], orders({"start": "x", "end": "", "reason": "Fio 6"})[0]], [400, 400])
 
     def test_outside_team_in_extra_demand_counts_in_report_only(self):
         self.assertEqual(self.call("/teams", "admin-a", {"code": "rs-poa-o099m"})[0], 200)

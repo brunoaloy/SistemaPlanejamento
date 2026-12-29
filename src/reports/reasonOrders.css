@@ -1,0 +1,19 @@
+.reason-orders.workspace-dialog { width:min(1040px,calc(100vw - 28px)); max-height:88dvh; padding-top:0; }
+.reason-orders .workspace-dialog-heading { position:sticky; top:0; z-index:2; margin:0 0 6px; padding:18px 0 10px; background:var(--surface); }
+.reason-orders table { width:100%; border-collapse:collapse; font-size:14px; font-variant-numeric:tabular-nums; }
+.reason-orders :is(th,td) { padding:10px 10px 10px 0; border-bottom:1px solid var(--border); text-align:left; vertical-align:top; background:none; }
+.reason-orders th { color:var(--muted); font-size:13px; font-weight:600; white-space:nowrap; }
+.reason-orders td:is(:first-child,:nth-child(5),:last-child) { white-space:nowrap; }
+.reason-orders small { display:block; margin-top:2px; color:var(--muted); font-size:13px; }
+.reason-orders b[data-repeated] { color:var(--warning-text); }
+/* Motivo que abre as ordens, em qualquer relatório */
+:is(.shell,dialog) button.reason-link { min-height:0; padding:0; border:0; border-radius:3px; background:none; color:var(--accent-text); font:inherit; font-weight:600; text-align:left; text-decoration:underline; text-underline-offset:3px; cursor:pointer; }
+:is(.shell,dialog) .slide-view button.reason-link { max-width:100%; overflow:hidden; color:inherit; font-weight:inherit; text-overflow:ellipsis; white-space:nowrap; }
+@media(max-width:700px) {
+  .reason-orders :is(table,tbody,tr) { display:block; }
+  .reason-orders thead { display:none; }
+  .reason-orders tr { padding:10px 0; border-bottom:1px solid var(--border); }
+  .reason-orders td { display:grid; grid-template-columns:112px minmax(0,1fr); padding:3px 0; border:0; white-space:normal !important; }
+  .reason-orders td::before { content:attr(data-label); color:var(--muted); font-size:13px; }
+  .reason-orders td small { grid-column:2; }
+}

@@ -151,7 +151,7 @@ PROFILE_READ={
  '/api/my-day','/api/emergency-calendar','/api/services/return-history','/api/services/timeline','/api/activities','/api/map/services','/api/map/nearby','/api/map/network','/api/operations/pending','/api/calendar/route-preview','/api/shutdowns/today','/api/map/unscheduled','/api/planner-handoffs'
 }
 PROFILE_SUPERVISOR_READ={'/api/services','/api/services/schema','/api/services/filter-options','/api/services/data','/api/elisandro','/api/elisandro/changes','/api/bulk-change-audit'}
-PROFILE_FINANCE_READ={'/api/service-prices','/api/reports/reasons','/api/reports/daily','/api/reports/weekly',
+PROFILE_FINANCE_READ={'/api/service-prices','/api/reports/reasons','/api/reports/reason-orders','/api/reports/daily','/api/reports/weekly',
  '/api/overview','/api/measurement/production','/api/measurement/budget','/api/intelligence'}
 PROFILE_PLANNING_WRITE={
  '/api/program-services','/api/program-services/bulk','/api/program-services/change-dates','/api/program-services/bulk-edit',
@@ -1525,6 +1525,29 @@ def reason_report(c,start,end):
  return {'start':start,'end':end,'lost':lost,'scheduled':sum(entry['scheduled'] for entry in teams.values()),'executed':sum(entry['executed'] for entry in teams.values()),
   'teams':sorted(teams.values(),key=lambda entry:(position.get(entry['team'],999),entry['team'])),
   'reasons':sorted(({'key':key,'reason':names[key],'total':sum(by_team.values()),'teams':by_team} for key,by_team in counts.items()),key=lambda item:(-item['total'],item['reason']))}
+
+def reason_orders(c,start,end,reasons,monthly):
+ """Ordens por trás de um motivo, com a mesma conta do relatório de onde ele veio.
+ No mês, cada motivo conta em separado e entram as reprogramadas; nos demais, vale o conjunto e só o que não foi executado."""
+ chosen={frozenset(() if name in ('Motivo não informado','Sem motivo informado') else reason_parts(name)) for name in reasons}
+ rows=[]
+ for row in c.execute('SELECT id,TRIM(execution_order) AS execution_order,team_code,scheduled_date,status,reason FROM program_services WHERE scheduled_date BETWEEN ? AND ?',(start,end)):
+  status=normalize_return_status(row['status']); parts=frozenset(reason_parts(row['reason']))
+  if status!='Não executado' and not (monthly and status=='Reprogramar'): continue
+  if parts in chosen or monthly and any(frozenset((key,)) in chosen for key in parts): rows.append((row,status))
+ orders=sorted({row['execution_order'] for row,_ in rows}); sources=latest_service_payloads(c,orders); dates={}; done={}
+ for item in c.execute("SELECT TRIM(execution_order) AS execution_order,scheduled_date,status FROM program_services WHERE scheduled_date<>'' AND TRIM(execution_order) IN (SELECT value FROM json_each(?)) ORDER BY scheduled_date",(json.dumps(orders),)):
+  dates.setdefault(item['execution_order'],{})[item['scheduled_date']]=True
+  if normalize_return_status(item['status'])=='Executado': done[item['execution_order']]=item['scheduled_date']
+ today=datetime.date.today().isoformat(); items=[]
+ for row,status in rows:
+  order=row['execution_order']; source=sources.get(order,{}); text=lambda name: '' if (value:=' '.join(str(source.get(name) or '').split())) in ('-','N/A') else value
+  # Duas equipes no mesmo dia são uma programação só.
+  past=[day for day in dates[order] if day<=max(today,row['scheduled_date'])]; ahead=[day for day in dates[order] if day not in past]
+  items.append({'id':row['id'],'order':order,'team':row['team_code'].strip(),'date':row['scheduled_date'],'status':status,'defect':text('DESCRIÇÃO DA AÇÃO P/ DEF'),
+   'place':' · '.join(value for value in (text('CONJUNTO'),text('AL'),order_text(text('Nº COMP INSPEÇÃO'))) if value),'priority':text('PRIO DEF'),'pack':text('Pacote_Mês').replace('_',' '),
+   'times':len(past),'dates':past,'next':ahead[0] if ahead else '','done':done.get(order,'')})
+ return sorted(items,key=lambda item:(-item['times'],item['date'],item['team'],item['order']))
 
 # Meta de eficiência: circuitos que faltam pouco para terminar, numa lista por mês colada pelo administrador.
 # Cada linha é um componente do circuito; os defeitos vêm da Base de Dados por circuito + componente.
@@ -4165,6 +4188,12 @@ class Handler(BaseHTTPRequestHandler):
     last=first.replace(day=monthrange(first.year,first.month)[1]); before=first-datetime.timedelta(days=1)
     previous=reason_report(c,before.replace(day=1).isoformat(),before.isoformat())
     return send(self,200,{**reason_report(c,first.isoformat(),last.isoformat()),'previous':{'lost':previous['lost'],'scheduled':previous['scheduled'],'reasons':{item['key']:item['total'] for item in previous['reasons']}}})
+   elif path=='/api/reports/reason-orders':
+    try: first,last=(datetime.date.fromisoformat(q.get(name,[''])[0]) for name in ('start','end'))
+    except ValueError: return send(self,400,{'error':'Informe um período válido.'})
+    reasons=q.get('reason',[])
+    if not 0<=(last-first).days<=92 or not 1<=len(reasons)<=300: return send(self,400,{'error':'Informe o motivo e um período de até 92 dias.'})
+    return send(self,200,{'items':reason_orders(c,first.isoformat(),last.isoformat(),reasons,q.get('monthly',[''])[0]=='1')})
    elif path=='/api/reports/weekly':
     return self._get_reports_weekly(c, q)
    elif path=='/api/overview':

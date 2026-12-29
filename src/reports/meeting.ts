@@ -17,7 +17,7 @@ export type Slide = {
   title: string;
   note: string;
   facts?: [string, string][];
-  bars?: { name: string; value: string; ratio: number }[];
+  bars?: { name: string; value: string; ratio: number; reasons?: string[] }[];
   columns?: string[];
   rows?: string[][];
 };
@@ -218,9 +218,10 @@ export function meetingSlides(d: WeeklyReport, selected: Section[]): Slide[] {
         ' em aberto sem data na base. Posição de hoje, fora da contagem do período.',
     });
   }
-  const top = d.reasons.slice(0, 4);
-  const other = d.reasons.slice(4).reduce((n, x) => n + x.count, 0);
-  if (other) top.push({ label: 'Demais motivos', count: other });
+  const top = d.reasons.slice(0, 4).map(x => ({ ...x, reasons: [x.label] }));
+  const rest = d.reasons.slice(4);
+  const other = rest.reduce((n, x) => n + x.count, 0);
+  if (other) top.push({ label: 'Demais motivos', count: other, reasons: rest.map(x => x.label) });
   put({
     group: 'reasons',
     title: 'Motivos de não execução',
@@ -228,6 +229,7 @@ export function meetingSlides(d: WeeklyReport, selected: Section[]): Slide[] {
       name: x.label,
       value: num(x.count),
       ratio: x.count / (t.not_executed || 1),
+      reasons: x.reasons,
     })),
     note:
       num(t.not_executed) + ' não executadas. Reprogramações e ordens sem retorno ficam fora deste gráfico.',

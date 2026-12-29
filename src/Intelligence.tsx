@@ -1,6 +1,7 @@
 import {useEffect,useState} from 'react';
 import {Activity,BrainCircuit,ChartNoAxesCombined,RefreshCw,ListChecks} from 'lucide-react';
 import {br} from './calendarDates';
+import ReasonOrders,{type ReasonPick} from './reports/ReasonOrders';
 import './intelligence.css';
 
 type Metrics = {scheduled:number;executed:number;not_executed:number;reschedule:number;no_return:number;overdue:number;ups:number;executed_ups:number;price_cents:number;executed_price_cents:number;executed_without_total:number;without_total:number;extra:number;extra_executed:number;extra_pending:number;shutdown:number;shutdown_executed:number};
@@ -24,7 +25,8 @@ function period(kind:'today'|'week'|'month'){
  if(kind==='month'){start.setDate(1);end.setMonth(date.getMonth()+1,0)}
  return {start:dateKey(start),end:dateKey(end)};
 }
-export function OperationalIntelligence(){
+export function OperationalIntelligence({onOpenOrder}:{onOpenOrder:(id:number)=>void}){
+ const [pick,setPick]=useState<ReasonPick|null>(null);
  const [range,setRange]=useState(()=>period('week'));
  const [report,setReport]=useState<Report|null>(null);
  const [error,setError]=useState('');
@@ -75,8 +77,9 @@ export function OperationalIntelligence(){
      <tbody>{teams.map(team=><tr key={team.team}><td><b>{team.team||'Sem equipe'}</b></td><td>{team.scheduled}</td><td>{team.executed}</td><td>{percent(team.executed,team.scheduled)}</td><td>{number.format(team.ups)}</td><td>{number.format(team.executed_ups)}</td><td>{team.shutdown} / {team.shutdown_executed}</td><td>{money(team.price_cents)}</td><td>{money(team.executed_price_cents)}{team.executed_without_total?'*':''}</td><td>{team.reference_target_cents==null?'—':money(team.reference_target_cents)}</td><td>{team.reference_target_cents?percent(team.executed_price_cents,team.reference_target_cents):'—'}</td></tr>)}</tbody>
     </table></div>
    </section>
-   <section className="panel"><h2>Motivos de não execução</h2>{report.current.reasons.length?<div className="intelligence-reasons">{report.current.reasons.slice(0,12).map(reason=><div key={reason.label}><span>{reason.label}</span><strong>{reason.count}</strong></div>)}</div>:<p>Nenhum motivo registrado no período.</p>}</section>
+   <section className="panel"><h2>Motivos de não execução</h2>{report.current.reasons.length?<div className="intelligence-reasons">{report.current.reasons.slice(0,12).map(reason=><div key={reason.label}><button type="button" className="reason-link" title={'Ver as ordens: '+reason.label} onClick={()=>setPick({title:reason.label,reasons:[reason.label],start:report.start,end:report.end})}>{reason.label}</button><strong>{reason.count}</strong></div>)}</div>:<p>Nenhum motivo registrado no período.</p>}</section>
   </>}
+  {pick&&<ReasonOrders pick={pick} onClose={()=>setPick(null)} onOpenOrder={id=>{setPick(null);onOpenOrder(id)}}/>}
  </div>;
 }
 

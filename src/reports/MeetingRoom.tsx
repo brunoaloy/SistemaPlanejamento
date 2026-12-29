@@ -3,6 +3,7 @@ import { ChevronLeft, ChevronRight, Download, ListVideo, Play, X, Maximize } fro
 import { allSections, meetingSlides, period, sections, type Section, type Slide } from './meeting';
 import type { WeeklyReport } from './report';
 import SlideView from './SlideView';
+import ReasonOrders, { type ReasonPick } from './ReasonOrders';
 
 type Screen = { report: WeeklyReport; pages: Slide[]; page: number };
 const paginate = (page: number, count: number) =>
@@ -35,8 +36,12 @@ type Props = {
   status: ReactNode;
   allowExport: boolean;
   daily: boolean;
+  onOpenOrder: (id: number) => void;
 };
-export default function MeetingRoom({ report, dates, status, allowExport, daily }: Props) {
+export default function MeetingRoom({ report, dates, status, allowExport, daily, onOpenOrder }: Props) {
+  const [pick, setPick] = useState<ReasonPick | null>(null);
+  const choose = (from: WeeklyReport) => (title: string, reasons: string[]) =>
+    setPick({ title, reasons, start: from.start, end: from.end });
   const [selected, setSelected] = useState<Section[]>(allSections);
   const [preview, setPreview] = useState(0);
   const [playing, setPlaying] = useState<Screen | null>(null);
@@ -120,7 +125,7 @@ export default function MeetingRoom({ report, dates, status, allowExport, daily 
         <div className="meeting-preview">
           {enabled ? (
             <>
-              <SlideView slide={slides[page]} report={report} />
+              <SlideView slide={slides[page]} report={report} onReason={choose(report)} />
               <Controls pages={slides} page={page} jump={setPreview} />
             </>
           ) : (
@@ -227,7 +232,11 @@ export default function MeetingRoom({ report, dates, status, allowExport, daily 
         <div className="meeting-screen">
           {playing && (
             <>
-              <SlideView slide={playing.pages[playing.page]} report={playing.report} />
+              <SlideView
+                slide={playing.pages[playing.page]}
+                report={playing.report}
+                onReason={choose(playing.report)}
+              />
               <div className="meeting-dock">
                 <Controls page={playing.page} pages={playing.pages} jump={go} />
                 <button type="button" aria-label="Tela cheia" onClick={fullscreen}>
@@ -241,6 +250,17 @@ export default function MeetingRoom({ report, dates, status, allowExport, daily 
           )}
         </div>
       </dialog>
+      {pick && (
+        <ReasonOrders
+          pick={pick}
+          onClose={() => setPick(null)}
+          onOpenOrder={id => {
+            setPick(null);
+            finish();
+            onOpenOrder(id);
+          }}
+        />
+      )}
     </div>
   );
 }

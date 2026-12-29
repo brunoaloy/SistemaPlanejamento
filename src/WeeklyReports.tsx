@@ -114,7 +114,7 @@ export default function WeeklyReports({ initialWeek, allowExport = true, revisio
         ))}
       </div>
       {monthly ? (
-        <ReasonReport revision={revision} />
+        <ReasonReport revision={revision} onOpenOrder={onOpenOrder} />
       ) : (
         <>
           <MeetingRoom
@@ -123,6 +123,7 @@ export default function WeeklyReports({ initialWeek, allowExport = true, revisio
             dates={dates}
             status={status}
             allowExport={allowExport}
+            onOpenOrder={onOpenOrder}
           />
           {report && <Tracking key={path} report={report} />}
           {daily && report && isDailyReport(report) && (

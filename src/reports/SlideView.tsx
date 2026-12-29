@@ -2,7 +2,13 @@ import { Waves } from 'lucide-react';
 import { type Slide, period } from './meeting';
 import type { WeeklyReport } from './report';
 
-export default function SlideView({ slide, report }: { slide: Slide; report: WeeklyReport }) {
+type Props = {
+  slide: Slide;
+  report: WeeklyReport;
+  /** Com ele, os motivos de não execução viram links para as ordens. */
+  onReason?: (title: string, reasons: string[]) => void;
+};
+export default function SlideView({ slide, report, onReason }: Props) {
   const cover = slide.group === 'cover';
   return (
     <div className="slide-frame">
@@ -36,7 +42,20 @@ export default function SlideView({ slide, report }: { slide: Slide; report: Wee
                 <div className="slide-bars">
                   {slide.bars.map((b, i) => (
                     <div className="slide-bar" key={i}>
-                      <div title={b.name}>{b.name}</div>
+                      <div title={b.name}>
+                        {b.reasons && onReason ? (
+                          <button
+                            type="button"
+                            className="reason-link"
+                            title={'Ver as ordens: ' + b.name}
+                            onClick={() => onReason(b.name, b.reasons!)}
+                          >
+                            {b.name}
+                          </button>
+                        ) : (
+                          b.name
+                        )}
+                      </div>
                       <div>{b.value}</div>
                       <div className="slide-track">
                         <div style={{ width: Math.min(100, b.ratio * 100) + '%' }} />
