@@ -67,6 +67,7 @@ export default function ServiceFocus(props:Props){
           </span>
           <span className="focus-end">
             <span className="svc-status" data-status={status(row)}>{status(row)}</span>
+            {row.lookup?.qtd_ups!=null&&<small>{ups.format(Number(row.lookup.qtd_ups))} UPS</small>}
             {showValues&&row.service_price&&<small>{orderPrice(row)}</small>}
           </span>
         </button>

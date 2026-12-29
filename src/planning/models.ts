@@ -96,10 +96,19 @@ export type Program = {
   program_return_history?: any[];
 };
 
+export type UpsDay = {
+  date: string;
+  team: string;
+  services: number;
+  ups: number;
+  executed_ups: number;
+  missing: number;
+};
 export type CadastroPageData = {
   planners?: { VP: string; OT: string };
   services: Program[];
   matched_ids: number[];
+  ups_days?: UpsDay[] | null;
   total: number;
   offset: number;
   options: { team_code: string[]; scheduled_date: string[]; origin: string[] };

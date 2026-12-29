@@ -16,7 +16,7 @@ import { DAYS, br } from '../calendarDates';
 import { teamKind } from '../teamKinds';
 import { useAppearancePreference } from '../shared/appearance';
 import { brlPrice } from '../shared/ServicePriceCell';
-import { brlRound } from './calendarSummary';
+import { brlRound, upsNumber } from './calendarSummary';
 import {
   allowedLoadMetric,
   loadLabel,
@@ -162,6 +162,15 @@ function Preview({
           {total.programmed}
         </b>
       </div>
+      {total.programmed > 0 && (
+        <div title={total.noUps ? total.noUps + ' sem UPS na Base de Dados, fora da soma' : undefined}>
+          <small>{showExecution ? 'UPS executadas' : 'UPS'}</small>
+          <b>
+            {showExecution && total.noUps < total.programmed ? upsNumber.format(total.executedUps) + ' de ' : ''}
+            {total.upsLabel}
+          </b>
+        </div>
+      )}
       {finance && (
         <div>
           <small>{showExecution ? 'Produzido' : 'Meta diária'}</small>
@@ -192,9 +201,10 @@ export default function WeekBoard(props: BoardProps) {
   const [coastMode, setCoastMode] = useAppearancePreference(
     'planejamento.week-coast-content',
     'values',
-    ['services', 'values'] as const,
+    ['services', 'values', 'ups'] as const,
     props.accountId
   );
+  const content = coastMode === 'values' && !canViewValues ? 'services' : coastMode;
   const finance = canViewValues && (!coast || coastMode === 'values');
   const [storedMetric, setMetric] = useAppearancePreference<LoadMetric>(
     'planejamento.week-load',
@@ -250,7 +260,7 @@ export default function WeekBoard(props: BoardProps) {
         </span>
         {!heat && (
           <>
-            <small>{[mobile ? '' : teamKind(team), sum(cells) + ' serv.'].filter(Boolean).join(' · ')}</small>
+            <small>{[mobile ? '' : teamKind(team), sum(cells) + ' serv.', upsNumber.format(cells.reduce((n, c) => n + c.total.ups, 0)) + ' UPS'].filter(Boolean).join(' · ')}</small>
             {finance && goal !== undefined && (
               <small
                 title={
@@ -277,7 +287,7 @@ export default function WeekBoard(props: BoardProps) {
       cut = shutdowns.length > 0;
     const measured = loadValue(cell, metric);
     const level = measured === null ? undefined : 12 + (maximum > 0 ? (measured / maximum) * 76 : 0) + '%';
-    const value = heat ? loadLabel(cell, metric) : finance ? loadLabel(cell, 'planned') : '';
+    const value = heat ? loadLabel(cell, metric) : coast && content === 'ups' ? total.upsLabel : finance ? loadLabel(cell, 'planned') : '';
     const actual = day <= today || total.executed > 0;
     const done = total.programmed > 0 && total.executed === total.programmed;
     const title = [
@@ -285,7 +295,8 @@ export default function WeekBoard(props: BoardProps) {
       br(day),
       filled ? count(total.programmed, 'serviço') : 'Livre',
       total.programmed && actual && count(total.executed, 'executado'),
-      total.programmed && value && (heat ? loadMetrics[metric] : 'Programado') + ' ' + value,
+      total.programmed && value && !(coast && content === 'ups') && (heat ? loadMetrics[metric] : 'Programado') + ' ' + value,
+      total.programmed && total.upsLabel + ' UPS',
       ...alerts,
       statuses(cell),
     ]
@@ -336,7 +347,7 @@ export default function WeekBoard(props: BoardProps) {
         }}
       >
         {coast ? (
-          <CoastLabel cell={cell} value={value} />
+          <CoastLabel cell={cell} value={value} unit={content === 'ups' ? ' UPS' : ''} />
         ) : heat ? (
           <span className="wb-number">
             {total.programmed
@@ -428,7 +439,8 @@ export default function WeekBoard(props: BoardProps) {
           togglePin={props.togglePin}
           canViewValues={canViewValues}
           showValues={finance}
-          setShowValues={show => setCoastMode(show ? 'values' : 'services')}
+          content={content}
+          setContent={setCoastMode}
         >
           {!selected && <Preview cell={preview} matches={matches} finance={finance} coast />}
         </CoastalWeek>

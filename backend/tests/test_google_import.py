@@ -1559,6 +1559,22 @@ class GoogleImportTest(unittest.TestCase):
         self.assertEqual(self.call("/presence/offline","usuario",{})[0],200)
         self.assertNotIn("Usuário",[p["role"] for p in self.call("/admin/notifications","admin-a")[1]["online"]])
 
+    def test_ups_by_team_and_day_in_service_list_and_calendar(self):
+        team, other = self.app.PRIMARY_TEAMS[:2]; orders = ("6001000021", "6001000022", "6001000023")
+        self.preview("ups", orders=orders)
+        for item, units in zip(self.app._google_previews["ups"]["items"], ("2,64", "3", "")): item["data"]["QTD UPS"] = units
+        self.assertEqual(self.commit("ups")[0], 200)
+        with closing(self.app.connect()) as db, db:
+            for order, code, status in ((orders[0], team, "Executado"), (orders[1], team, ""), (orders[2], team, ""), (orders[1], other, "")):
+                db.execute("INSERT INTO program_services(execution_order,team_code,scheduled_date,status,created_at,updated_at) VALUES(?,?,'2026-12-21',?,'2026-12-20','2026-12-20')", (order, code, status))
+        page = lambda filters: self.call("/program-services/page?filters=" + quote(json.dumps(filters)), "admin-a")[1]
+        self.assertIsNone(page({})["ups_days"])
+        days = {row["team"]: row for row in page({"scheduled_date": ["2026-12-21"]})["ups_days"]}
+        self.assertEqual({k: days[team][k] for k in ("date", "services", "ups", "executed_ups", "missing")}, {"date": "2026-12-21", "services": 3, "ups": 5.64, "executed_ups": 2.64, "missing": 1})
+        self.assertEqual((days[other]["ups"], days[other]["executed_ups"]), (3.0, 0.0))
+        services = self.call("/calendar?start=2026-12-21&end=2026-12-21", "admin-a")[1]["services"]
+        self.assertEqual({row["lookup"]["qtd_ups"] for row in services}, {"2.64", "3", None})
+
     def test_bulk_return_selection_brings_recorded_observation(self):
         team = self.app.PRIMARY_TEAMS[0]
         with closing(self.app.connect()) as db, db:

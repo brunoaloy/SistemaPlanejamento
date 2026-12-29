@@ -318,6 +318,9 @@
   .coast { --rail:67px;--space:5px; }
   .coast-name b,.coast-event span:first-child,.coast .wb-cell small { display:none; }
   .coast-event span+span { display:inline; }
+  /* No celular cabe um número só: com UPS escolhido, ele ocupa o lugar da quantidade. */
+  .coast[data-content=ups] .wb-cell>b,.coast[data-content=ups] .wb-cell>small>span { display:none; }
+  .coast[data-content=ups] .wb-cell>small { display:inline;font-size:11.5px;font-weight:650; }
   .shell .coast-label .coast-name { font-size:10.5px; }
   .shell .coast-label .coast-pin { flex-basis:19px; }
   .shell .coast .coast-days button { font-size:11px; }

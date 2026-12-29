@@ -7,6 +7,7 @@ export const brlRound = new Intl.NumberFormat('pt-BR', {
   currency: 'BRL',
   maximumFractionDigits: 0,
 });
+export const upsNumber = new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 2 });
 export const atNoon = (day: string) => new Date(day + 'T12:00:00');
 const capitalize = (text: string) => text[0].toUpperCase() + text.slice(1);
 export const monthTitle = (day: string) =>
@@ -26,8 +27,17 @@ export function calendarServiceTotal(programs: Program[]) {
     priced = 0,
     executed = 0,
     executedCents = 0,
-    executedExcluded = 0;
+    executedExcluded = 0,
+    ups = 0,
+    executedUps = 0,
+    noUps = 0;
   for (const program of programs) {
+    const units = program.lookup?.qtd_ups;
+    if (units == null) noUps++;
+    else {
+      ups += Number(units);
+      if (program.status?.trim() === 'Executado') executedUps += Number(units);
+    }
     const value = program.service_price?.program_cents;
     if (program.status?.trim() === 'Executado') {
       executed++;
@@ -48,6 +58,11 @@ export function calendarServiceTotal(programs: Program[]) {
     executedExcluded,
     executedPriced,
     programmed: programs.length,
+    ups,
+    executedUps,
+    noUps,
+    // O asterisco avisa que há ordem sem UPS na Base; sem nenhuma, não existe total.
+    upsLabel: noUps === programs.length ? '—' : upsNumber.format(ups) + (noUps ? '*' : ''),
     executedLabel: executedPriced ? brlPrice.format(executedCents / 100) : 'Sem valor',
   };
 }

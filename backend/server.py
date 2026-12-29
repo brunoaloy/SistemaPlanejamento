@@ -917,6 +917,24 @@ def latest_service_payloads(c,orders):
 PROGRAM_LIST_ORDER="p.scheduled_date,p.team_code,CASE WHEN p.sequence_no=0 THEN 999999 ELSE p.sequence_no END,p.updated_at DESC,p.id"
 PROGRAM_PENDING="(TRIM(p.scheduled_date)='' OR TRIM(p.team_code)='')"
 
+def source_ups(source):
+ """UPS da ordem, como na Visão Geral. Ordem sem UPS informadas não equivale a zero."""
+ raw=str(source.get('QTD UPS') or '').strip()
+ return raw.replace(',','.') if re.fullmatch(r'[0-9]+(?:[.,][0-9]+)?',raw) else None
+
+def ups_by_day(c,ids):
+ """UPS programadas e executadas de cada equipe em cada dia, só dos serviços pedidos."""
+ rows=c.execute('SELECT p.execution_order,p.team_code,p.scheduled_date,p.status FROM json_each(?) selected JOIN program_services p ON p.id=selected.value',(json.dumps(ids),)).fetchall()
+ sources=latest_service_payloads(c,(row['execution_order'] for row in rows)); days={}
+ for row in rows:
+  units=source_ups(sources.get(row['execution_order']) or {})
+  item=days.setdefault((row['scheduled_date'],row['team_code']),{'services':0,'ups':Decimal(0),'executed_ups':Decimal(0),'missing':0})
+  item['services']+=1
+  if units is None: item['missing']+=1; continue
+  item['ups']+=Decimal(units)
+  if normalize_return_status(row['status'])=='Executado': item['executed_ups']+=Decimal(units)
+ return [{'date':date,'team':team,**item,'ups':float(item['ups']),'executed_ups':float(item['executed_ups'])} for (date,team),item in sorted(days.items())]
+
 def program_summaries(c,rows,*,with_details=False):
  sources=latest_service_payloads(c,(row['execution_order'] for row in rows))
  prices=service_prices(c)
@@ -925,9 +943,6 @@ def program_summaries(c,rows,*,with_details=False):
   source=sources.get(row['execution_order'])
   lookup=program_lookup_fields(source) if source is not None else None
   if with_details and lookup is not None:
-   # Mesmo campo da Visão Geral. Ordem sem UPS informadas não equivale a zero.
-   raw=str(source.get('QTD UPS','')).strip()
-   lookup['qtd_ups']=raw.replace(',','.') if re.fullmatch(r'[0-9]+(?:[.,][0-9]+)?',raw) else None
    lookup['municipio']=str(source.get('MUNICÍPIO') or source.get('MUNICIPIO') or '').strip()
   result.append({**dict(row),'lookup':lookup,'summary':True,
    'service_price':price_for(prices,lookup.get('descricao')) if lookup else None})
@@ -1088,10 +1103,12 @@ def program_list_page(c,q,user=None):
   (json.dumps(ids[offset:offset+limit]),)).fetchall()
  options={key:[row[0] for row in c.execute(f"SELECT DISTINCT {key} FROM program_services WHERE {key}<>'' ORDER BY {key}")]
   for key in ('team_code','scheduled_date','origin')}
- return {'services':program_summaries(c,rows,with_details=True),'matched_ids':ids,'total':len(ids),'offset':offset,'options':options,'planners':planner_names(c)}
+ return {'services':program_summaries(c,rows,with_details=True),'matched_ids':ids,'total':len(ids),'offset':offset,'options':options,'planners':planner_names(c),
+  # A lista inteira tem mais de 10 mil serviços; a conta só vale a pena com filtro de data ou equipe.
+  'ups_days':ups_by_day(c,ids) if (filters.get('scheduled_date') or filters.get('team_code')) and len(ids)<=2000 else None}
 
 def program_lookup_fields(p):
- return {'al':p.get('AL'),'comp':p.get('Nº COMP INSPEÇÃO'),'geo_antigo':p.get('GEO ANTIGO'),'geo_novo':p.get('GEO NOVO'),'descricao':p.get('DESCRIÇÃO DA AÇÃO P/ DEF'),'texto_adicional_defeito':p.get('TEXTO ADICIONAL DEFEITO'),'observacoes':p.get('OBSERVAÇÕES'),'qtd_defeito':p.get('qtd_def'),'executado_origem':p.get('Executado'),'origem':p.get('ORIGEM')}
+ return {'qtd_ups':source_ups(p),'al':p.get('AL'),'comp':p.get('Nº COMP INSPEÇÃO'),'geo_antigo':p.get('GEO ANTIGO'),'geo_novo':p.get('GEO NOVO'),'descricao':p.get('DESCRIÇÃO DA AÇÃO P/ DEF'),'texto_adicional_defeito':p.get('TEXTO ADICIONAL DEFEITO'),'observacoes':p.get('OBSERVAÇÕES'),'qtd_defeito':p.get('qtd_def'),'executado_origem':p.get('Executado'),'origem':p.get('ORIGEM')}
 
 def service_lookup(c, os):
  rows=c.execute('SELECT * FROM services WHERE TRIM(execution_order)=? ORDER BY id DESC',(os,)).fetchall()

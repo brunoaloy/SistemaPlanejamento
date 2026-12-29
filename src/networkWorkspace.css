@@ -259,3 +259,17 @@
 .shell .svc-saved button {color:var(--accent-text); display:inline-flex; align-items:center; gap:5px; background:none; border:0; padding:6px; font:inherit; overflow-wrap:anywhere}
 .shell .svc-saved button:hover {background:var(--surface-hover)}
 .svc-saved input {max-width:100%; width:175px}
+/* UPS por equipe e dia: Calendário e Cadastro */
+.shell .cal-ups { display:flex; flex-wrap:wrap; align-items:baseline; gap:2px 5px; font-size:13px; }
+.shell .cal-ups small { color:inherit; font-size:12px; }
+.shell .ups-hint { margin:0 0 10px; color:var(--muted); font-size:13px; }
+.shell .ups-summary { margin:0 0 12px; padding:9px 14px; border:1px solid var(--border); border-radius:10px; background:var(--surface-muted); color:var(--text); font-size:14px; }
+.shell .ups-summary summary { cursor:pointer; }
+.shell .ups-summary summary span { margin-left:10px; color:var(--accent-text); font-weight:600; }
+.shell .ups-summary[open] summary span { display:none; }
+.shell .ups-summary > div { max-height:300px; margin-top:10px; overflow:auto; }
+.shell .ups-summary table { width:100%; border-collapse:collapse; font-size:14px; }
+.shell .ups-summary :is(th,td) { padding:7px 10px; border-bottom:1px solid var(--border); text-align:right; white-space:nowrap; }
+.shell .ups-summary :is(th,td):nth-child(-n+2) { text-align:left; }
+.shell .ups-summary th { position:sticky; top:0; background:var(--surface-muted); font-size:13px; }
+.shell .ups-summary > small { display:block; margin-top:8px; color:var(--muted); font-size:13px; }

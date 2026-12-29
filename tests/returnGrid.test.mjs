@@ -28,3 +28,15 @@ test('bloco do Excel troca status e motivo e preserva a observação', () => {
   assert.equal(kept, 1);
   assert.equal(before[0][2], 'Antiga');
 });
+
+test('UPS do dia somam o programado e o executado e avisam quando falta', async () => {
+  const { calendarServiceTotal } = await vite.ssrLoadModule('/src/planning/calendarSummary.ts');
+  const { allowedLoadMetric } = await vite.ssrLoadModule('/src/planning/calendarDay.ts');
+  const p = (qtd_ups, status = '') => ({ status, lookup: { qtd_ups } });
+  const total = calendarServiceTotal([p('2.64', 'Executado'), p('3'), p(null)]);
+  assert.equal(total.upsLabel, '5,64*');
+  assert.equal(total.executedUps, 2.64);
+  assert.equal(calendarServiceTotal([p(null)]).upsLabel, '—');
+  // UPS não é valor financeiro: aparece para todos os cargos
+  assert.equal(allowedLoadMetric('ups', false), 'ups');
+});

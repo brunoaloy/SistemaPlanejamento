@@ -64,6 +64,7 @@ export function calendarDay(data: DayData) {
 export type CalendarDay = ReturnType<typeof calendarDay>;
 export const loadMetrics = {
   services: 'Serviços',
+  ups: 'UPS',
   executed: 'Executados',
   planned: 'Programado',
   produced: 'Produzido',
@@ -71,7 +72,7 @@ export const loadMetrics = {
 };
 export type LoadMetric = keyof typeof loadMetrics;
 export function allowedLoadMetric(metric: LoadMetric, canViewValues: boolean): LoadMetric {
-  return canViewValues || metric === 'executed' ? metric : 'services';
+  return canViewValues || metric === 'executed' || metric === 'ups' ? metric : 'services';
 }
 
 // null é desconhecido ou não aplicável, diferente de uma produção conhecida de R$ 0.
@@ -81,6 +82,8 @@ export function loadValue(cell: CalendarDay, metric: LoadMetric): number | null 
   switch (metric) {
     case 'services':
       return total.programmed;
+    case 'ups':
+      return total.noUps < total.programmed ? total.ups : null;
     case 'executed':
       return day <= today || total.executed ? total.executed : null;
     case 'planned':
@@ -96,6 +99,7 @@ export function loadLabel(cell: CalendarDay, metric: LoadMetric) {
   const value = loadValue(cell, metric);
   if (value === null) return '—';
   if (metric === 'services' || metric === 'executed') return String(value);
+  if (metric === 'ups') return cell.total.upsLabel;
   const partial = metric === 'produced' ? cell.total.executedExcluded : cell.total.excluded;
   const label =
     metric === 'ratio' ? Math.floor((cell.total.cents * 100) / cell.target!) + '%' : brlRound.format(value / 100);

@@ -131,6 +131,7 @@ import {
   EMPTY_PROGRAMS,
   calendarServiceTotal,
   calendarExecutionGoal,
+  upsNumber,
   monthTitle,
   dayTitle,
   atNoon,
@@ -142,6 +143,7 @@ import { copyTextCompat, CopyIcon, SpreadsheetCopyArea } from './shared/clipboar
 import { splitTeams, needsSchedule, extraNeedsShutdown, programNeedsShutdown } from './planning/intervention';
 import { submitProgramming } from './planning/submitProgramming';
 import { useTableWindow } from './shared/useTableWindow';
+import UpsSummary from './planning/UpsSummary';
 import UnavailabilityFilters from './planning/UnavailabilityFilters';
 import { matchesUnavailability, noUnavailabilityFilter } from './planning/unavailabilityFilter';
 import { AuthScreen } from './accounts/AuthScreen';
@@ -898,7 +900,7 @@ setProgramConflict(false);setModalDirty(false);setEditing(p);setOs(p.execution_o
  });
  const agendaCell=(team:string,day:string):AgendaCell=>{
   const {total,shutdowns,extras,off,alerts}=readDay(team,day);
-  return {services:total.programmed,done:total.executed,cents:canViewCalendarValues&&total.programmed>total.excluded?brlRound.format(total.cents/100):'',
+  return {services:total.programmed,done:total.executed,ups:total.upsLabel,upsTotal:total.ups,cents:canViewCalendarValues&&total.programmed>total.excluded?brlRound.format(total.cents/100):'',
    shutdown:shutdowns.length>0,extras:extras.length,off,alert:alerts[0]||''};
  };
  const visibleIds=useMemo(()=>new Set(visible.map(p=>p.id)),[visible]);
@@ -1119,6 +1121,7 @@ setProgramConflict(false);setModalDirty(false);setEditing(p);setOs(p.execution_o
        aria-pressed={calendarCell?.team===t&&calendarCell?.date===day} onClick={()=>openCalendarCell(t,day)} aria-label={`Detalhes de ${t||'Sem equipe'} em ${br(day)}${dayShutdowns.length?', com desligamento':''}`}>
        {dayShutdowns.length>0&&<span className="cal-flag" title={dayShutdowns.map(item=>item.teams.join(', ')).join(' | ')}><Zap size={13} aria-hidden="true"/>Desligamento{shutdownTeams>1&&<small>{shutdownTeams} equipes</small>}</span>}
        {dayPrograms.length>0&&(!showMoney||calendarDisplay==='detail')&&<b className="cal-service-count">{dayPrograms.length} {dayPrograms.length===1?'serviço':'serviços'}{day<=currentDay&&<small title={`${total.executed} de ${dayPrograms.length} executados (${share}%)`}>{total.executed}/{dayPrograms.length} exec.</small>}</b>}
+       {dayPrograms.length>0&&<span className="cal-ups" title={total.noUps?`${total.noUps} sem UPS na Base de Dados, fora da soma`:undefined}><b>{total.upsLabel}</b> UPS{day<=currentDay&&total.noUps<dayPrograms.length&&<small>{upsNumber.format(total.executedUps)} exec.</small>}</span>}
        {canViewCalendarValues&&(showMoney||calendarDisplay==='detail')&&dayPrograms.length>0&&<div className="cal-financial">
         <span title={total.excluded?`${total.label} · ${total.excluded} sem valor ou por metro, fora da soma`:total.label}><small>Prog.</small><b>{total.excluded===dayPrograms.length?'—':brlRound.format(total.cents/100)}{total.excluded>0&&total.excluded<dayPrograms.length&&'*'}</b></span>
         {day<=currentDay&&<><span title={total.executedLabel}><small>Prod.</small><b>{total.executedPriced?brlRound.format(total.executedCents/100):'—'}{total.executedPriced&&total.executedExcluded>0&&'*'}</b></span>
@@ -1138,6 +1141,7 @@ setProgramConflict(false);setModalDirty(false);setEditing(p);setOs(p.execution_o
   </div></div>} {calendarCell&&<aside ref={calendarPanelRef} tabIndex={-1} className="cal-panel" aria-labelledby="calendar-dialog-title" onKeyDown={e=>{if(e.key==='Escape'){e.preventDefault();closeCalendarDialog()}}}><header><div><h2 id="calendar-dialog-title">{dayTitle(calendarCell.date)} · {calendarCell.team||'Sem equipe'}</h2><p>{teamKind(calendarCell.team)} <button type="button" className="day-link" onClick={()=>openMapForDay(calendarCell.date,calendarCell.team)}><MapPinned size={14}/> Ver no mapa</button></p></div><button type="button" className="cal-close" aria-label="Fechar detalhes do dia" onClick={closeCalendarDialog}><X size={18}/></button>
    {calendarItems.length>0&&<div className="cal-total"><p><span>Serviços do dia</span><b>{calendarTotal.executed}/{calendarItems.length} executados</b></p>
     <div className="cal-progress"><i><b style={{width:calendarTotal.executed/calendarItems.length*100+'%'}}/></i>{Math.round(calendarTotal.executed/calendarItems.length*100)}% executado</div>
+    <p title={calendarTotal.noUps?`${calendarTotal.noUps} sem UPS na Base de Dados, fora da soma`:undefined}><span>UPS do dia</span><b>{calendarTotal.noUps<calendarItems.length?`${upsNumber.format(calendarTotal.executedUps)} de ${calendarTotal.upsLabel} executadas`:'—'}</b></p>
     {canViewCalendarValues&&<><dl className="cal-totals-grid"><div><dt>Programado</dt><dd>{calendarTotal.label}</dd></div><div><dt>Produzido</dt><dd>{calendarTotal.executedLabel}</dd></div>{selectedGoal!==undefined&&<div><dt>Meta diária · {brlPrice.format(selectedGoal/100)}</dt><dd data-tone={selectedGoalStatus.tone}>{calendarTotal.executedPriced?goalPercent(calendarTotal.executedCents,selectedGoal):'—'} · {selectedGoalStatus.label}</dd></div>}</dl>{calendarTotal.excluded>0&&<small>{calendarTotal.excluded} programada(s) e {calendarTotal.executedExcluded} executada(s) sem valor total ou por metro, fora da soma.</small>}</>}</div>}</header>
    <div className="calendar-modal-body">{selectedAvailabilityConflict&&<p className="cal-conflict" role="status">Há serviços ou demandas extras no mesmo dia de folga ou indisponibilidade de turno inteiro. Confira a disponibilidade da equipe.</p>}{cellShutdowns.map((item,index)=><section key={index} className="shutdown-panel"><h3>Desligamento · {item.teams.length} {item.teams.length===1?'equipe':'equipes'}</h3><ul>{item.teams.map(code=><li key={code} data-current={code===calendarCell.team||undefined}>{code}</li>)}</ul>{item.orders.length>0&&<small>{item.orders.length===1?'Ordem':'Ordens'}: {item.orders.join(', ')}</small>}{item.si&&<small>{siLabel(item.si)}</small>}</section>)}{calendarDayExtras.length>0&&<div className="day-extra-list"><h3>Demandas extras do dia</h3>{calendarDayExtras.map(x=><div className="day-extra-item" key={x.id}>
    <div className="day-extra-heading">
@@ -1197,6 +1201,7 @@ setProgramConflict(false);setModalDirty(false);setEditing(p);setOs(p.execution_o
     setSearch(v.search);setTeamFilter(v.teams);setDateFilter(v.dates);setStatusFilter(v.statuses);setOriginFilter(v.origins);
     setPlannerFilter(ownGroup?'':v.planner);setPlannerScope(v.mine?'mine':'all');setReturnBulkSelectedIds([]);setCadastroPage(0);
   }}/>}
+  {cadastroData&&cadastroTotal>0&&<UpsSummary days={cadastroData.ups_days}/>}
   {serviceLayout==='focus'||mobile?<ServiceFocus key={cadastroQuery} rows={cadastroRows}
     selected={selectedReturns} allSelected={matchingCadastroIds.length>0&&selectedCadastroIds.length===matchingCadastroIds.length}
     busy={busy||!operatorName} showValues={canViewCalendarValues} ownsTeam={ownsTeam} canPlan={canPlan} canReturn={canReturn}
@@ -1206,7 +1211,7 @@ setProgramConflict(false);setModalDirty(false);setEditing(p);setOs(p.execution_o
     onReturn={p=>void openReturnForProgram(p)} onRemove={p=>void removeProgramming([p])}
   />:<SpreadsheetCopyArea key={cadastroQuery} className={'tablewrap excel-copy-area svc-table'+(allColumns?' svc-table-all':'')} loading={cadastroLoading}><table>
    <thead><tr><th className="svc-check"><input type="checkbox" aria-label="Selecionar todos os serviços filtrados" title="Seleciona os serviços filtrados de todas as páginas" checked={matchingCadastroIds.length>0&&selectedCadastroIds.length===matchingCadastroIds.length} disabled={!matchingCadastroIds.length} onChange={e=>setReturnBulkSelectedIds(e.target.checked?matchingCadastroIds:[])}/></th>
-    {['Ordem','Serviço','Equipe','Data','SI','Situação','Valor',...(allColumns?['Origem','AL','Nº Comp','GEO antigo','GEO novo','Qtd. defeito','Motivo','Observação']:[])].map(name=><th key={name}>{name}</th>)}<th data-column-label="Ações"><span className="sr-only">Ações</span></th></tr></thead>
+    {['Ordem','Serviço','Equipe','Data','SI','Situação','UPS','Valor',...(allColumns?['Origem','AL','Nº Comp','GEO antigo','GEO novo','Qtd. defeito','Motivo','Observação']:[])].map(name=><th key={name}>{name}</th>)}<th data-column-label="Ações"><span className="sr-only">Ações</span></th></tr></thead>
    <tbody>{cadastroRows.map(p=>{const situation=p.status||(p.scheduled_date?'Programado':'A programar');return <tr key={p.id} data-selected={selectedReturns.has(p.id)||undefined}>
     <td className="svc-check"><input type="checkbox" aria-label={`Selecionar ordem ${p.execution_order}`} checked={selectedReturns.has(p.id)} onChange={e=>setReturnBulkSelectedIds(old=>e.target.checked?[...old,p.id]:old.filter(id=>id!==p.id))}/></td>
     <td><button type="button" className="order-detail-link" onClick={()=>openEdit(p)} title="Abrir os dados e o histórico da ordem"><b>{p.execution_order}</b></button></td>
@@ -1215,6 +1220,7 @@ setProgramConflict(false);setModalDirty(false);setEditing(p);setOs(p.execution_o
     <td className="svc-nowrap">{p.scheduled_date?br(p.scheduled_date):''}</td>
     <td className="svc-si">{p.authorization}</td>
     <td className="svc-nowrap"><span className="svc-status" data-status={situation}>{situation}</span></td>
+    <td className="svc-nowrap">{p.lookup?.qtd_ups==null?'—':Number(p.lookup.qtd_ups).toLocaleString('pt-BR',{maximumFractionDigits:4})}</td>
     <td className="svc-price" title={p.service_price?`Preço por ${p.service_price.unit||'unidade'}`:undefined}>{p.service_price&&<>{brlPrice.format(Number(p.service_price.amount))}{/METRO/i.test(p.service_price.unit||'')&&' / m'}</>}</td>
     {allColumns&&[p.origin,p.lookup?.al,p.lookup?.comp,p.lookup?.geo_antigo,p.lookup?.geo_novo,p.lookup?.qtd_defeito,p.reason,p.observation].map((value,index)=><td key={index}>{value||''}</td>)}
     <td className="svc-actions"><select className="svc-row-menu" title="Ações" aria-label={`Ações da ordem ${p.execution_order}`} value="" onChange={e=>{const action=e.target.value;if(action==='edit')openQuickEdit([p]);if(action==='return')void openReturnForProgram(p);if(action==='unschedule')void removeProgramming([p]);if(action==='history')setTimelineOrder(p.execution_order)}}><option value="">⋯</option><option value="history">Histórico da ordem</option>{canPlan&&<option value="edit" disabled={!operatorName||busy}>Editar programação</option>}{canReturn&&<option value="return" disabled={!operatorName}>{p.has_program_return||p.program_return_history?.length||p.status?'Corrigir retorno':'Registrar retorno'}</option>}{canPlan&&p.scheduled_date&&!p.status&&<option value="unschedule" disabled={busy}>Remover programação</option>}</select></td>
