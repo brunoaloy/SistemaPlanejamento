@@ -1574,6 +1574,18 @@ class GoogleImportTest(unittest.TestCase):
             report = app.weekly_report(db, "2026-12-21", "2026-12-27")
         self.assertEqual({item["label"]: item["count"] for item in report["reasons"]}, {"Movido emergencial": 2, "Poste podre": 2, "Figueira": 2, "Motivo não informado": 1})
 
+    def test_rescheduled_order_shows_previous_field_return(self):
+        team = self.app.PRIMARY_TEAMS[0]; order = "6001000051"
+        with closing(self.app.connect()) as db, db:
+            ids = [db.execute("INSERT INTO program_services(execution_order,team_code,scheduled_date,status,reason,observation,created_at,updated_at) VALUES(?,?,?,?,?,?,'2026-12-20','2026-12-20')", (order, team, day, *back)).lastrowid
+                   for day, back in (("2026-12-21", ("Reprogramar", "Sem acesso", "Portão fechado")), ("2026-12-28", ("", "", "")), ("2026-12-14", ("", "", "")))]
+            db.execute("INSERT INTO service_return_history(execution_order,status,reason,observation,changed_by,changed_at,team_code,scheduled_date,program_service_id) VALUES(?,'Reprogramar','Sem acesso','Portão fechado','tester','2026-12-21',?,'2026-12-21',?)", (order, team, ids[0]))
+        expected = {"status": "Reprogramar", "reason": "Sem acesso", "observation": "Portão fechado", "team_code": team, "scheduled_date": "2026-12-21"}
+        for url in ("/program-services/page?q=" + order, "/calendar?start=2026-12-14&end=2026-12-28"):
+            rows = {row["id"]: row.get("last_return") for row in self.call(url, "admin-a")[1]["services"]}
+            # O retorno só aparece depois dele: nem no próprio agendamento, nem em um dia anterior.
+            self.assertEqual([rows[i] for i in ids], [None, expected, None])
+
     def test_ups_by_team_and_day_in_service_list_and_calendar(self):
         team, other = self.app.PRIMARY_TEAMS[:2]; orders = ("6001000021", "6001000022", "6001000023")
         self.preview("ups", orders=orders)

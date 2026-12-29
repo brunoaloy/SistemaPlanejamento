@@ -273,3 +273,16 @@
 .shell .ups-summary :is(th,td):nth-child(-n+2) { text-align:left; }
 .shell .ups-summary th { position:sticky; top:0; background:var(--surface-muted); font-size:13px; }
 .shell .ups-summary > small { display:block; margin-top:8px; color:var(--muted); font-size:13px; }
+/* O que o campo informou no retorno */
+.shell .field-return { display:grid; gap:3px; margin:8px 0; padding:10px 12px; border-radius:9px; background:var(--surface-muted); color:var(--text); font-size:14px; font-weight:450; overflow-wrap:anywhere; }
+.shell .field-return b { font-size:13px; font-weight:620; color:var(--text); }
+.shell .field-return q { quotes:none; white-space:pre-line; }
+.shell .focus-content .field-return { margin:0 0 16px; }
+.shell .field-return[data-compact] { gap:1px; margin:0; padding:0; background:none; font-size:13px; line-height:1.35; }
+.shell .field-return[data-compact] > span { color:var(--muted); }
+.shell .field-return[data-compact] b { color:var(--muted); font-size:12.5px; }
+.shell .field-return[data-compact] q { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden; white-space:normal; }
+.shell .focus-row .field-return[data-compact] { margin-top:4px; }
+.shell .svc-table td.svc-return { min-width:150px; max-width:280px; }
+.shell .svc-table td.svc-si { min-width:112px; overflow-wrap:break-word; word-break:normal; }
+.shell .svc-table td.svc-name { min-width:150px; }

@@ -4,6 +4,7 @@ import {PoleLink,usePoints} from './mobile/PoleLink';
 import {useMobile} from './mobile/useMobile';
 import {ArrowLeft, ClipboardCheck, History, Pencil, Trash2, Zap} from 'lucide-react';
 import type {Program} from './planning/models';
+import FieldReturn from './planning/FieldReturn';
 import Landscape from './Landscape';
 import {br} from './calendarDates';
 
@@ -64,6 +65,7 @@ export default function ServiceFocus(props:Props){
           onClick={()=>{listScroll.current=window.scrollY;setPick(row.id);setInspect(true)}}>
           <span><b>{row.lookup?.descricao||'Sem descrição'}</b>
             <small>OS {row.execution_order} · {row.team_code||'Sem equipe'} · {row.scheduled_date?br(row.scheduled_date):'Sem data'}</small>
+            <FieldReturn program={row} compact/>
           </span>
           <span className="focus-end">
             <span className="svc-status" data-status={status(row)}>{status(row)}</span>
@@ -95,6 +97,7 @@ export default function ServiceFocus(props:Props){
           <div><dt>UPS</dt><dd>{data?.qtd_ups==null?'—':ups.format(Number(data.qtd_ups))}</dd></div>
           {showValues&&<div><dt>{p.service_price?.program_cents==null?'Preço unitário':'Valor da ordem'}</dt><dd>{orderPrice(p)}</dd></div>}
         </dl>
+        <FieldReturn program={p}/>
         {returnable&&<button type="button" className="primary focus-return" disabled={busy} onClick={()=>props.onReturn(p)}>
           <ClipboardCheck size={16}/>{p.has_program_return||p.program_return_history?.length||p.status?'Corrigir retorno':'Registrar retorno'}
         </button>}

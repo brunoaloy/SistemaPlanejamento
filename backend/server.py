@@ -935,6 +935,19 @@ def ups_by_day(c,ids):
   if normalize_return_status(row['status'])=='Executado': item['executed_ups']+=Decimal(units)
  return [{'date':date,'team':team,**item,'ups':float(item['ups']),'executed_ups':float(item['executed_ups'])} for (date,team),item in sorted(days.items())]
 
+def attach_last_return(c,services):
+ """Quem reprograma vê o que o campo informou: agendamento sem retorno leva o retorno anterior da mesma ordem."""
+ waiting=[item for item in services if not str(item.get('status') or '').strip()]
+ if not waiting: return services
+ found={}
+ for row in c.execute("""SELECT execution_order,program_service_id,status,reason,observation,team_code,scheduled_date FROM service_return_history
+   WHERE execution_order IN (SELECT value FROM json_each(?)) AND TRIM(status)<>'' ORDER BY scheduled_date,id""",(json.dumps(sorted({item['execution_order'] for item in waiting})),)):
+  found.setdefault(row['execution_order'],[]).append(dict(row))
+ for item in waiting:
+  past=[row for row in found.get(item['execution_order'],()) if row['program_service_id']!=item['id'] and (not item['scheduled_date'] or row['scheduled_date']<=item['scheduled_date'])]
+  if past: item['last_return']={key:past[-1][key] for key in ('status','reason','observation','team_code','scheduled_date')}
+ return services
+
 def program_summaries(c,rows,*,with_details=False):
  sources=latest_service_payloads(c,(row['execution_order'] for row in rows))
  prices=service_prices(c)
@@ -946,7 +959,7 @@ def program_summaries(c,rows,*,with_details=False):
    lookup['municipio']=str(source.get('MUNICÍPIO') or source.get('MUNICIPIO') or '').strip()
   result.append({**dict(row),'lookup':lookup,'summary':True,
    'service_price':price_for(prices,lookup.get('descricao')) if lookup else None})
- return result
+ return attach_last_return(c,result) if with_details else result
 
 def page_bounds(q,default=100):
  try: return max(10,min(250,int(q.get('limit',[default])[0]))),max(0,int(q.get('offset',[0])[0]))
@@ -4606,7 +4619,7 @@ class Handler(BaseHTTPRequestHandler):
   start=q.get('start',[''])[0]; end=q.get('end',['']); end=end[0] if end else ''
   rows=c.execute("SELECT * FROM program_services WHERE scheduled_date<>'' AND scheduled_date>=? AND scheduled_date<=? AND team_code IN (%s) ORDER BY scheduled_date,team_code,CASE WHEN sequence_no=0 THEN 999999 ELSE sequence_no END,id" % ','.join('?'*len(CALENDAR_TEAMS)),[start,end,*CALENDAR_TEAMS]).fetchall()
   prices=service_prices(c)
-  services=[out(c,row) for row in rows]
+  services=attach_last_return(c,[out(c,row) for row in rows])
   for service in services:
    service['service_price']=price_for(prices,(service['lookup'] or {}).get('descricao'))
   send(self,200,{'services':services,'teams':CALENDAR_TEAMS,'shutdowns':shutdown_groups(c,start,end),'daily_goals':TEAM_DAILY_GOALS,'goal_workdays':TEAM_GOAL_WORKDAYS})

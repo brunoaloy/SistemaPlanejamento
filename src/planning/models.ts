@@ -91,6 +91,14 @@ export type Program = {
   status: string;
   reason: string;
   observation: string;
+  /** Retorno do agendamento anterior, quando este ainda não tem o seu. */
+  last_return?: {
+    status: string;
+    reason: string;
+    observation: string;
+    team_code: string;
+    scheduled_date: string;
+  };
   lookup: any;
   return_history?: any[];
   program_return_history?: any[];

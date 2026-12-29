@@ -55,3 +55,14 @@ test('extras em aberto sem data ganham página própria e não entram na semana'
   // Sem fila, continua a página vazia de sempre
   assert.deepEqual(meetingSlides({ ...report, undated: { open: 0, executed: 0 } }, ['extras'])[0].rows, []);
 });
+
+test('retorno de campo mostra motivo e observação, próprios ou do agendamento anterior', async () => {
+  const { fieldReturn } = await vite.ssrLoadModule('/src/planning/FieldReturn.tsx');
+  const own = fieldReturn({ status: 'Reprogramar', reason: 'Sem acesso', observation: ' Portão fechado ' });
+  assert.deepEqual([own.label, own.reason, own.observation], ['Retorno de campo', 'Sem acesso', 'Portão fechado']);
+  const last_return = { status: 'Não executado', reason: 'Fio 6', observation: '', scheduled_date: '2026-12-21' };
+  const past = fieldReturn({ status: '', reason: '', observation: '', last_return });
+  assert.deepEqual([past.label, past.status, past.reason], ['Retorno anterior de 21/12/2026', 'Não executado', 'Fio 6']);
+  assert.equal(fieldReturn({ status: 'Executado', reason: 'Executado', observation: '' }), null);
+  assert.equal(fieldReturn({ status: '', reason: '', observation: '' }), null);
+});
