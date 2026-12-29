@@ -220,7 +220,7 @@ body, .shell { background:var(--page-background); }
 .unavail-actions { display:flex; gap:6px; } .unavail-actions button { white-space:nowrap; } .unavail-edited { display:block; margin-top:2px; color:var(--muted); }
 
 /* Meta de eficiência */
-.eff { min-width:0; --open:#c4161c; --outside:#a1650a; --missing:#6b7685; --planned:#2c8a57; --finished:#1d5f8a; }
+.eff { min-width:0; --open:#c4161c; --outside:#a1650a; --missing:#6b7685; --planned:#22784a; --finished:#1d5f8a; }
 :root[data-theme="dark"] .eff { --open:#f0787c; --outside:#e6a94a; --missing:#9aa7b8; --planned:#63c08d; --finished:#79b8e6; }
 .eff [data-tone=open], .eff [data-tone=back], .eff [data-tone=unscheduled] { --tone:var(--open); } .eff [data-tone=outside] { --tone:var(--outside); } .eff [data-tone=missing] { --tone:var(--missing); } .eff :is([data-tone=planned],[data-tone=waiting]) { --tone:var(--planned); } .eff [data-tone=done] { --tone:var(--finished); }
 .eff .day-title { justify-content:flex-start; align-items:center; gap:12px; } .eff .day-title h2, .eff .day-title h3 { margin:0; } .eff .day-title h3 { font-size:18px; }
@@ -245,5 +245,5 @@ body, .shell { background:var(--page-background); }
 /* Algarismos de largura fixa alargam o hífen (RS - OSO). Só ficam onde há coluna de números. */
 .shell.shell :is(.order-focus,.overview,.overview-team-column,.team-code,.coast-prefix,.meeting-controls > div,.cadastro-table table,.extra-panel table,.db-table table,.svc-table table) { font-variant-numeric:normal; }
 .shell.shell .overview .overview-metric strong { font-variant-numeric:tabular-nums; }
-.shell .eff-name { white-space:nowrap; }
+.shell .eff-name { flex-wrap:wrap; gap:2px 5px; white-space:nowrap; } .eff-grid button { min-width:0; }
 .shell .feedback-list-tools button { min-height:36px; padding:0 12px; }

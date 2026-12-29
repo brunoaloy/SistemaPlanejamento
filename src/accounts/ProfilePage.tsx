@@ -1,4 +1,4 @@
-import { Camera, CheckCircle2, MinusCircle } from 'lucide-react';
+import { Camera, CheckCircle2, MinusCircle, Palette } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { saveAvatar } from '../shared/avatar';
 import { accountAbilities, profileNames, sectionLabel, type AuthUser } from './permissions';
@@ -10,12 +10,14 @@ export function ProfilePage({
   screens,
   onPhoto,
   onLogout,
+  onAppearance,
   onNotice,
 }: {
   user: AuthUser;
   screens: { label: string; names: string[] }[];
   onPhoto: (version: number) => void;
   onLogout: () => void;
+  onAppearance: () => void;
   onNotice: (s: string) => void;
 }) {
   const [current, setCurrent] = useState(''),
@@ -149,6 +151,15 @@ export function ProfilePage({
               </>
             )}
           </dl>
+        </section>
+        <section className="panel profile-look" aria-label="Aparência">
+          <div>
+            <h2>Aparência</h2>
+            <span>Tema, cores, letra e tamanho do texto, só para a sua conta.</span>
+          </div>
+          <button type="button" onClick={onAppearance}>
+            <Palette size={16} aria-hidden="true" /> Personalizar
+          </button>
         </section>
         <section className="panel" aria-label="Segurança">
           <form className="password-form" onSubmit={changePassword}>

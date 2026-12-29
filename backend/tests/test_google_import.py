@@ -938,6 +938,18 @@ class GoogleImportTest(unittest.TestCase):
         self.assertIn("reaberto", reply(f"/reabrir {fid}"))
         self.assertEqual(say("/hoje", "usuario")[0], 403)
 
+    def test_appearance_belongs_to_each_account(self):
+        look = {"mode": "dark", "accent": "#2f7a45", "side": "color", "tint": "soft", "font": "verdana", "size": "large", "corner": "round", "contrast": False}
+        self.assertIsNone(self.call("/account/appearance", "usuario")[1]["appearance"])
+        self.assertEqual(self.call("/account/appearance", "usuario", look)[0], 200)
+        self.assertEqual(self.call("/account/appearance", "usuario")[1]["appearance"], look)
+        self.assertIsNone(self.call("/account/appearance", "admin-a")[1]["appearance"])
+        for wrong in ({"accent": "red;}"}, {"accent": "#2f7a45\n"}, {"font": "outra"}, {"mode": ["dark"]}, {"contrast": "sim"}):
+            self.assertEqual(self.call("/account/appearance", "usuario", {**look, **wrong})[0], 400)
+        self.assertEqual(self.call("/account/appearance", "usuario", {})[0], 400)
+        self.assertEqual(self.call("/account/appearance")[0], 401)
+        self.assertEqual(self.call("/account/appearance", "usuario")[1]["appearance"], look)
+
     def test_tutorial_one_lesson_per_login(self):
         state = lambda user="usuario": self.call("/account/tutorial", user)[1]
         act = lambda action, user="usuario": self.call("/account/tutorial", user, {"action": action})

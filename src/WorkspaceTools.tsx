@@ -1,5 +1,5 @@
 import {useEffect,useRef,useState,type ReactNode} from 'react';
-import {Search,Bell,Maximize2,Minimize2,X,ArrowRight,UserRound,LogOut,MessageSquare,FileText} from 'lucide-react';
+import {Search,Bell,Maximize2,Minimize2,X,ArrowRight,UserRound,LogOut,Palette,MessageSquare,FileText} from 'lucide-react';
 import './workspace.css';
 
 type SearchResult={id:number;execution_order:string;team_code:string;scheduled_date:string;lookup?:{descricao?:string}};
@@ -82,7 +82,7 @@ export function WorkspaceTools({destinations,onNavigate,onOpenOrder,admin,feedba
  </div>
 }
 
-export function AccountMenu({name,role,photo,onNavigate,onLogout,children}:{name:string;role:string;photo:string;onNavigate:(section:string)=>void;onLogout:()=>void;children?:ReactNode}){
+export function AccountMenu({name,role,photo,onNavigate,onLogout,onAppearance,children}:{name:string;role:string;photo:string;onNavigate:(section:string)=>void;onLogout:()=>void;onAppearance:()=>void;children?:ReactNode}){
  const menu=useRef<HTMLDialogElement>(null);
  return <>
   <button type="button" className="profile account-menu-trigger" onClick={()=>menu.current?.showModal()} title="Menu da conta">
@@ -92,6 +92,7 @@ export function AccountMenu({name,role,photo,onNavigate,onLogout,children}:{name
   <dialog className="workspace-dialog account-dialog" ref={menu}>
    <div className="workspace-dialog-heading"><div><h2>{name}</h2><p>{role}</p></div><button aria-label="Fechar menu da conta" onClick={()=>menu.current?.close()}><X size={18}/></button></div>
    {children}
+   <button className="notification-line" onClick={()=>{menu.current?.close();onAppearance()}}><Palette size={18}/> Aparência: temas, cores e letra</button>
    <button className="notification-line" onClick={()=>{menu.current?.close();onNavigate('Configurações')}}><UserRound size={18}/> Meu perfil e senha</button>
    <button className="notification-line" onClick={()=>{menu.current?.close();onNavigate('Meus relatos')}}><MessageSquare size={18}/> Meus relatos</button>
    <button className="notification-line" onClick={()=>{menu.current?.close();onNavigate('Versões')}}><FileText size={18}/> Novidades e versões</button>

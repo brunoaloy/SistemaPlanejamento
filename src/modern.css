@@ -100,7 +100,7 @@ body { font-size:15px; }
 .system-bar button:hover { background:rgba(255,255,255,.16); }
 .restart-notice .appearance-control { display:flex; flex-wrap:wrap; align-items:center; gap:10px; }
 .restart-notice button { min-height:38px; padding:0 14px; border:1px solid var(--border); border-radius:8px; background:var(--surface); color:var(--text); font:inherit; font-size:14px; font-weight:600; cursor:pointer; }
-.restart-notice button.primary { border-color:#245cc7; background:#245cc7; color:#fff; }
+.restart-notice button.primary { border-color:var(--brand); background:var(--brand); color:#fff; }
 
 /* Meu dia do programador */
 .planner-week .tablewrap { border:0; max-height:none; }

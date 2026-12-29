@@ -280,3 +280,21 @@ test('filtro de pacote aparece no período e tira as extras do roteiro', () => {
   assert.ok(pages.every(page => page.group !== 'extras'));
   assert.match(meetingSlides({ ...reportFixture(), packs: ['A', 'B', 'C'] }, allSections)[0].note, /3 pacotes$/);
 });
+
+test('qualquer cor principal mantém os textos legíveis', async () => {
+  const { palette, contrast, readLook, lookCss, DEFAULT_LOOK, PRESETS } = await vite.ssrLoadModule('/src/theme/look.ts');
+  const accents = ['#000000', '#ffffff', '#ffff00', '#00ff00', '#ff0000', '#0000ff', '#ff00ff', '#7f7f7f', ...PRESETS.map((p) => p.look.accent)];
+  const choices = accents.flatMap((accent) => ['dark', 'light', 'color'].flatMap((side) => ['neutral', 'soft', 'strong'].flatMap((tint) =>
+    [true, false].map((contrast) => ({ accent, side, tint, contrast })))));
+  for (const look of choices) for (const dark of [true, false]) {
+    const { main, side, scene } = palette(look, dark), where = JSON.stringify({ ...look, dark });
+    for (const [colors, extra] of [[main, ['--page-background', '--row-stripe']], [side, []]])
+      for (const ground of ['--surface', '--surface-muted', '--surface-hover', '--info-bg', ...extra])
+        for (const ink of ['--text', '--muted', '--accent-text', '--info-text'])
+          assert.ok(contrast(colors[ink], colors[ground]) >= 4.5, `${ink} em ${ground}: ${contrast(colors[ink], colors[ground]).toFixed(2)} ${where}`);
+    for (const key of ['--brand', '--brand-strong']) assert.ok(contrast('#ffffff', main[key]) >= 4.5, `${key} ${where}`);
+    assert.ok(contrast('#ffffff', scene) >= 7, where);
+  }
+  assert.equal(lookCss(DEFAULT_LOOK, false), '');
+  assert.deepEqual(readLook({ accent: 'red;}', side: 'x', font: 3, contrast: 'sim' }), DEFAULT_LOOK);
+});

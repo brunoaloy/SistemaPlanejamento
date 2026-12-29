@@ -1,4 +1,5 @@
 /* Meu perfil */
+.profile-look { display:flex; align-items:center; justify-content:space-between; gap:14px; } .shell .profile-page .profile-look h2 { margin:0 0 3px; } .profile-look span { color:var(--muted); font-size:14px; } .shell .profile-look button { flex:none; display:inline-flex; align-items:center; gap:7px; min-height:38px; padding:0 14px; font-size:14px; }
 .profile-page { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1.35fr); gap:16px; margin-top:16px; align-items:start; }
 .shell .profile-page > .panel { margin:0; padding:20px 22px; }
 .shell .profile-page h2 { margin:0 0 14px; font-size:18px; }

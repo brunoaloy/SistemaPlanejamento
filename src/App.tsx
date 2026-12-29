@@ -111,7 +111,6 @@ import {
 import {
   useAppearancePreference,
   type TableDensity,
-  type ThemePreference,
   ThemeSelect,
 } from './shared/appearance';
 import {
@@ -158,6 +157,8 @@ import { DatabaseView } from './database/DatabaseView';
 import { SiprogExportChanges } from './planning/SiprogExportChanges';
 import { UserAdminPanel } from './accounts/UserAdminPanel';
 import { ProfilePage } from './accounts/ProfilePage';
+import { useLook } from './theme/useLook';
+import { LookPanel } from './theme/LookPanel';
 import { ShutdownSelect, OpenPastAll, GpsCell, ShutdownOptions, OpenPastCell } from './planning/LaunchFields';
 import { ProgramSheetSync } from './planning/ProgramSheetSync';
 import { BulkAuditDialog } from './planning/BulkAuditDialog';
@@ -171,15 +172,10 @@ export default function App(){
  const [timelineOrder,setTimelineOrder]=useState('');
  const [programSheetSyncOpen,setProgramSheetSyncOpen]=useState(false);
  const [density,setDensity]=useAppearancePreference<TableDensity>('planejamento.table-density','comfortable',['comfortable','compact'],accountId);
- const [theme,setTheme]=useAppearancePreference<ThemePreference>('planejamento.theme','system',['system','light','dark'],accountId);
- useEffect(()=>{
-  const system=window.matchMedia('(prefers-color-scheme: dark)');
-  const update=()=>{document.documentElement.dataset.theme=theme==='system'?(system.matches?'dark':'light'):theme};
-  update();
-  system.addEventListener('change',update);
-  return ()=>system.removeEventListener('change',update);
- },[theme]);
- const themeControl=<ThemeSelect value={theme} onChange={setTheme}/>;
+ const appearance=useLook(accountId);
+ const [lookOpen,setLookOpen]=useState(false);
+ useEffect(()=>{if(!accountId)setLookOpen(false)},[accountId]);
+ const themeControl=<ThemeSelect value={appearance.mode} onChange={mode=>appearance.change({mode})}/>;
  const [saved]=useState(savedScreen);
  const [modalDirty,setModalDirty]=useState(false); const [section,setSectionState]=useState(saved.section||'Meu dia'),[week,setWeek]=useState(()=>saved.week?new Date(saved.week):monday(new Date())),[online,setOnline]=useState(true),[notice,setNotice]=useState(''),[busy,setBusy]=useState(false),[search,setSearch]=useState(saved.search||'');
  const [calendarData,setCalendarData]=useState<{start:string;end?:string;services:Program[];teams?:string[];dailyGoals?:Record<string,number>;goalWorkdays?:number;shutdowns?:Shutdown[]}>({start:'',services:[]});
@@ -1047,7 +1043,7 @@ setProgramConflict(false);setModalDirty(false);setEditing(p);setOs(p.execution_o
     <button className="connection-refresh" type="button" title="Atualizar dados" aria-label="Atualizar dados" onClick={refresh}><RefreshCw size={16}/></button>
    </div><div className="page-feedback">
    <FeedbackButton module={section==='Elisandro'?'SIPROG':section==='Demandas Extras'?'Demandas extras':section}/>
-  </div><AccountMenu name={operatorName||'Responsável não configurado'} role={currentUser.is_primary?'Administrador principal':profileNames[currentUser.profile||currentUser.role]} photo={currentUser.avatar_version?`/api/avatars/${currentUser.id}?v=${currentUser.avatar_version}`:''} onNavigate={setSection} onLogout={()=>void logout()}>{themeControl}</AccountMenu></div><header className="page-header" data-section={section}><div className="page-heading"><h1>{section==='Meu dia'?greeting(currentUser.display_name):sectionLabel(section)}{navigationGroups.some(group=>group.items.some(([name])=>name===section))&&<button className="favorite-toggle" type="button" aria-pressed={favorites.includes(section)} onClick={()=>toggleFavorite(section)} title={favorites.includes(section)?'Remover dos favoritos':'Adicionar aos favoritos'} aria-label={favorites.includes(section)?'Remover dos favoritos':'Adicionar aos favoritos'}>{favorites.includes(section)?'★':'☆'}</button>}</h1>{section==='Meu dia'&&<p className="page-date">{todayLabel()}</p>}{section==='Calendário'&&<p className="page-date">{calendarPeriod==='month'?monthTitle(calendarStart):calendarPeriod==='day'?dayTitle(calendarStart):'Semana '+isoWeekInfo(atNoon(calendarStart)).week+' · '+rangeTitle(calendarStart,calendarEnd)}</p>}{section==='Visão Geral'&&<><p className="page-date">Manutenção · Litoral Norte</p><TransitionCountdown/></>}{section==='Indisponibilidades'&&<p className="page-subtitle">Cadastre folgas, feriados, férias, afastamentos e outras indisponibilidades. Um mesmo lançamento pode abranger várias equipes.</p>}</div>{['Meu dia','Visão Geral','Calendário'].includes(section)&&<Landscape/>}{['Cadastro de serviços','Mapa','Pendências'].includes(section)&&<div id="page-header-slot" className="page-header-slot"/>}<div className="header-controls">
+  </div><AccountMenu name={operatorName||'Responsável não configurado'} role={currentUser.is_primary?'Administrador principal':profileNames[currentUser.profile||currentUser.role]} photo={currentUser.avatar_version?`/api/avatars/${currentUser.id}?v=${currentUser.avatar_version}`:''} onNavigate={setSection} onLogout={()=>void logout()} onAppearance={()=>setLookOpen(true)}>{themeControl}</AccountMenu></div><header className="page-header" data-section={section}><div className="page-heading"><h1>{section==='Meu dia'?greeting(currentUser.display_name):sectionLabel(section)}{navigationGroups.some(group=>group.items.some(([name])=>name===section))&&<button className="favorite-toggle" type="button" aria-pressed={favorites.includes(section)} onClick={()=>toggleFavorite(section)} title={favorites.includes(section)?'Remover dos favoritos':'Adicionar aos favoritos'} aria-label={favorites.includes(section)?'Remover dos favoritos':'Adicionar aos favoritos'}>{favorites.includes(section)?'★':'☆'}</button>}</h1>{section==='Meu dia'&&<p className="page-date">{todayLabel()}</p>}{section==='Calendário'&&<p className="page-date">{calendarPeriod==='month'?monthTitle(calendarStart):calendarPeriod==='day'?dayTitle(calendarStart):'Semana '+isoWeekInfo(atNoon(calendarStart)).week+' · '+rangeTitle(calendarStart,calendarEnd)}</p>}{section==='Visão Geral'&&<><p className="page-date">Manutenção · Litoral Norte</p><TransitionCountdown/></>}{section==='Indisponibilidades'&&<p className="page-subtitle">Cadastre folgas, feriados, férias, afastamentos e outras indisponibilidades. Um mesmo lançamento pode abranger várias equipes.</p>}</div>{['Meu dia','Visão Geral','Calendário'].includes(section)&&<Landscape/>}{['Cadastro de serviços','Mapa','Pendências'].includes(section)&&<div id="page-header-slot" className="page-header-slot"/>}<div className="header-controls">
    
     
    {['Demandas Extras','Indisponibilidades','Elisandro'].includes(section)&&
@@ -1249,7 +1245,7 @@ setProgramConflict(false);setModalDirty(false);setEditing(p);setOs(p.execution_o
  {section==='Equipes'?<section className="panel"><div className="panelhead"><div><p>As equipes primárias são fixas no calendário. As de retorno aparecem nas Demandas Extras e não criam linhas nele.</p></div>{!currentUser.profile&&<button onClick={addTeam}><Plus size={16}/> Adicionar retorno</button>}</div><div className="tablewrap"><table><thead><tr><th>Equipe</th><th>Categoria</th><th>Calendário</th></tr></thead><tbody>{teams.map(t=><tr key={t.code}><td>{t.code}</td><td>{t.category}</td><td>{t.category==='primaria'?'Sim':'Não'}</td></tr>)}</tbody></table></div></section>:null}
  {section==='Relatos'&&currentUser.role==='admin'&&<FeedbackAdmin onCopy={copyTextCompat} pendingCount={openReportsCount} onChanged={()=>{fetch('/api/admin/notifications').then(response=>response.ok?response.json():null).then(data=>{if(data)setOpenReportsCount(data.feedback||0)}).catch(()=>{})}}/>}
  {section==='Meus relatos'&&<MyFeedback/>}
- {section==='Versões'&&<section className="panel"><h2>Histórico de versões</h2><h3>V1.3.0</h3><ul><li>Inteligência operacional com produtividade, metas e comparação entre períodos</li><li>Planejamento inteligente com sugestão de distribuição por capacidade e disponibilidade das equipes</li><li>Agente moderador com análise local por IA (Ollama), sem envio de dados para fora da empresa</li></ul><h3>V1.2.0</h3><ul><li>Central operacional e indicador de relatos</li><li>Desprogramação com histórico e permissões de supervisor</li><li>Proteções adicionais de autenticação e atualização da biblioteca Excel</li></ul><h3>V1.1.44</h3><p>Calendário, produção, orçamento, relatórios, SIPROG, integração com planilhas e perfis de acesso.</p></section>}
+ {section==='Versões'&&<section className="panel"><h2>Histórico de versões</h2><h3>V1.3.0</h3><ul><li>Aparência por conta: temas prontos, cor principal, menu, fundo, letra, tamanho do texto e cantos.</li><li>Inteligência operacional com produtividade, metas e comparação entre períodos</li><li>Planejamento inteligente com sugestão de distribuição por capacidade e disponibilidade das equipes</li><li>Agente moderador com análise local por IA (Ollama), sem envio de dados para fora da empresa</li></ul><h3>V1.2.0</h3><ul><li>Central operacional e indicador de relatos</li><li>Desprogramação com histórico e permissões de supervisor</li><li>Proteções adicionais de autenticação e atualização da biblioteca Excel</li></ul><h3>V1.1.44</h3><p>Calendário, produção, orçamento, relatórios, SIPROG, integração com planilhas e perfis de acesso.</p></section>}
  {section==='Atualizar sistema'&&currentUser.role==='admin'&&<SyncCenter onSynced={async()=>{await refresh();setReportRevision(value=>value+1)}}/>}
  {section==='Pendências'&&<PendingCenter userId={currentUser.id} canViewValues={!currentUser.profile||!!currentUser.can_view_values} teams={teams.map(team=>team.code)} onOpenOrder={openProgramById} onReturn={canReturn?id=>void openReturnById(id):undefined} editorOpen={showAdd||!!returning}/>}
  {section==='Central operacional'&&currentUser.role==='admin'&&<OperationsCenter onOpenOrder={openProgramById}/>}
@@ -1262,7 +1258,7 @@ setProgramConflict(false);setModalDirty(false);setEditing(p);setOs(p.execution_o
  {section==='Agente moderador'&&currentUser.role==='admin'&&<AgentPanel/>}
  {section==='Assistente de IA'&&profileSectionAllowed(currentUser,section)&&<Assistant/>}
  {section==='Usuários'&&currentUser.role==='admin'?<UserAdminPanel onNotice={setNotice} teams={teams}/>:null}
- {section==='Configurações'?<ProfilePage user={currentUser} onLogout={logout} onNotice={setNotice} onPhoto={version=>setCurrentUser(user=>user&&{...user,avatar_version:version})}
+ {section==='Configurações'?<ProfilePage user={currentUser} onAppearance={()=>setLookOpen(true)} onLogout={logout} onNotice={setNotice} onPhoto={version=>setCurrentUser(user=>user&&{...user,avatar_version:version})}
   screens={[{label:'Dia a dia',names:dailyItems.map(([name])=>name as string)},...navigationGroups.map(group=>({label:group.label as string,names:group.items.map(([name])=>name as string)}))].map(group=>({...group,names:group.names.filter(name=>profileSectionAllowed(currentUser,name))})).filter(group=>group.names.length>0)}/>:null}
  {!['Meu dia','Apresentação','Atividades','Atualizar sistema','Pendências','Visão Geral','Calendário','Agenda de emergências','Indisponibilidades','Demandas Extras','Cadastro de serviços','Base de dados','Serviços Executados','Ordens excluídas','Equipes','Configurações','Elisandro','Usuários','Relatos','Meus relatos','Versões','Chat dos admins','Central operacional','Inteligência operacional','Planejamento inteligente','Agente moderador','Assistente de IA','Mapa','Relatórios','Valores','Produção','Orçamento','Fechamento'].includes(section)?<section className="panel empty"><Settings/><b>{section}</b><span>Área prevista para etapa futura.</span></section>:null}
  <footer>
@@ -1357,5 +1353,6 @@ setProgramConflict(false);setModalDirty(false);setEditing(p);setOs(p.execution_o
  {returning&&<div className="overlay" onChangeCapture={()=>setModalDirty(true)} onClick={()=>requestModalClose(()=>setReturning(null))}><div className="modal return-modal" onClick={e=>e.stopPropagation()}><datalist id="return-reasons">{RETURN_REASONS.map(reason=><option key={reason} value={reason}/>)}</datalist><div className="modalhead"><div><h2>Retorno de campo</h2><small>Ordem de Serviço: {returning.execution_order}</small></div><button onClick={()=>requestModalClose(()=>setReturning(null))}><X/></button></div>{mobile?<QuickReturn status={returnStatus} reason={returnReason} observation={returnObs} onStatus={value=>{setModalDirty(true);setReturnStatus(value)}} onReason={value=>{setModalDirty(true);setReturnReason(value)}} onObservation={setReturnObs}/>:<><label>Status do retorno<select value={returnStatus} onChange={e=>setReturnStatus(e.target.value)}><option value="">Selecione</option><option>Executado</option><option>Não executado</option><option>Reprogramar</option></select></label><label>{returnStatus==='Não executado'?'Motivo (obrigatório)':'Motivo'}<input list="return-reasons" value={returnReason} onChange={e=>setReturnReason(e.target.value)} placeholder={returnStatus==='Não executado'?'Por que não foi executada?':'Informe o motivo, se houver'}/></label><label>Observação<textarea rows={3} value={returnObs} onChange={e=>setReturnObs(e.target.value)} placeholder="Observações do retorno"/></label></>}<div className="warning">Este retorno será vinculado somente ao agendamento selecionado. Ao corrigir, atualizamos esse retorno; os retornos de outros agendamentos permanecem no histórico.</div><div className="confirmrow"><button onClick={()=>setReturning(null)}>Cancelar</button><button className="primary" disabled={busy||!returnStatus||(returnStatus==='Não executado'&&!returnReason.trim())} onClick={saveReturnForProgram}>{busy?'Salvando...':'Salvar retorno'}</button></div></div></div>}
  {currentUser.role==='admin'&&<ChatNotifier key={currentUser.id} chatOpen={section==='Chat dos admins'} quiet={section==='Apresentação'} sound={chatSound==='on'} onOpen={()=>setSection('Chat dos admins')} onCount={setChatUnread}/>}
  {timelineOrder&&<OrderTimeline key={timelineOrder} order={timelineOrder} onClose={()=>setTimelineOrder('')}/>}
+ {lookOpen&&<LookPanel state={appearance} onClose={()=>setLookOpen(false)}/>}
  </div></AccountPreferenceContext.Provider>
 }

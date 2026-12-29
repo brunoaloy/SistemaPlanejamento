@@ -1,5 +1,5 @@
 /* Chat dos administradores: mensagens à esquerda, chamados à direita. Cores pelas variáveis do tema (claro/escuro). */
-.admin-chat { --chat-accent:#2563eb; --chat-bot:#7c3aed; display:grid; grid-template-rows:auto minmax(0,1fr); gap:12px; height:calc(100vh - 170px); min-height:480px; }
+.admin-chat { --chat-accent:var(--chart,#2563eb); --chat-bot:#7c3aed; display:grid; grid-template-rows:auto minmax(0,1fr); gap:12px; height:calc(100vh - 170px); min-height:480px; }
 .admin-chat-head { display:flex; justify-content:space-between; align-items:flex-start; gap:12px; flex-wrap:wrap; }
 .admin-chat-head h2 { display:flex; align-items:center; gap:8px; margin:0; }
 .admin-chat-head p { margin:4px 0 0; color:var(--muted); font-size:14px; }
@@ -113,7 +113,7 @@
 .chat-return-late { margin-left:auto; color:#b45309; font-size:13px; font-weight:700; white-space:nowrap; }
 :root[data-theme="dark"] .chat-return-late { color:#fcd34d; }
 /* Aviso de mensagem nova, em qualquer tela */
-.chat-toast { position:fixed; right:20px; bottom:20px; z-index:1000; display:flex; align-items:flex-start; width:min(360px,calc(100vw - 32px)); border:1px solid var(--border); border-left:4px solid #2563eb; border-radius:10px; background:var(--surface); color:var(--text); box-shadow:0 10px 30px rgba(15,23,42,.22); }
+.chat-toast { position:fixed; right:20px; bottom:20px; z-index:1000; display:flex; align-items:flex-start; width:min(360px,calc(100vw - 32px)); border:1px solid var(--border); border-left:4px solid var(--chart,#2563eb); border-radius:10px; background:var(--surface); color:var(--text); box-shadow:0 10px 30px rgba(15,23,42,.22); }
 .chat-toast button { border:0; background:transparent; color:inherit; font:inherit; cursor:pointer; }
 .chat-toast-open { flex:1; min-width:0; display:flex; gap:10px; padding:12px 4px 12px 12px; text-align:left; }
 .chat-toast-open svg { flex:none; margin-top:2px; }

@@ -1,7 +1,7 @@
 .meeting {
   --tide: #11756e;
-  --coast-blue: #215bd7;
-  --meeting-link: #1855bd;
+  --coast-blue: var(--brand);
+  --meeting-link: var(--accent-text);
   display: grid;
   gap: 16px;
   grid-template-columns: minmax(0, 1fr);
@@ -11,7 +11,6 @@
 }
 :root[data-theme='dark'] .meeting {
   --tide: #65d6c7;
-  --meeting-link: #96c4ff;
 }
 .meeting :is(.meeting-room, .meeting-summary, .meeting-tracking section, .meeting-detail, .meeting-tabs) {
   border-radius: 14px;

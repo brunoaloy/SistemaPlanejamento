@@ -145,7 +145,7 @@ def database():
 SPECIAL_PROFILES=('planner','supervisor','viewer','finance')
 WRITE_MODULES=('planning','returns','unavailability','extra_demands')
 PROFILE_READ={
- '/api/auth/me','/api/account/profile','/api/account/tutorial','/api/feedback/mine','/api/settings','/api/teams','/api/calendar','/api/unavailabilities',
+ '/api/auth/me','/api/account/profile','/api/account/tutorial','/api/account/appearance','/api/feedback/mine','/api/settings','/api/teams','/api/calendar','/api/unavailabilities',
  '/api/program-services/page','/api/program-services','/api/program-services/lookup','/api/program-services/points',
  '/api/program-services/bulk-preview','/api/extra-demands','/api/extra-demands/cities','/api/map/extras',
  '/api/my-day','/api/emergency-calendar','/api/services/return-history','/api/services/timeline','/api/activities','/api/map/services','/api/map/nearby','/api/map/network','/api/operations/pending','/api/calendar/route-preview','/api/shutdowns/today','/api/map/unscheduled','/api/planner-handoffs'
@@ -479,6 +479,7 @@ def init_db():
   CREATE INDEX IF NOT EXISTS idx_security_events_created ON security_events(created_at);
   CREATE TABLE IF NOT EXISTS permission_audit(id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL, account TEXT NOT NULL, actor TEXT NOT NULL, changed_at TEXT NOT NULL, before_json TEXT NOT NULL, after_json TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS account_tutorial(user_id INTEGER PRIMARY KEY,done INTEGER NOT NULL DEFAULT 0,dismissed INTEGER NOT NULL DEFAULT 0,last_session TEXT NOT NULL DEFAULT '',updated_at TEXT NOT NULL DEFAULT '');
+  CREATE TABLE IF NOT EXISTS account_appearance(user_id INTEGER PRIMARY KEY REFERENCES app_users(id) ON DELETE CASCADE,data TEXT NOT NULL,updated_at TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS assistant_log(id INTEGER PRIMARY KEY AUTOINCREMENT,step TEXT NOT NULL,feedback_id INTEGER,text TEXT NOT NULL,commit_id TEXT NOT NULL DEFAULT '',created_at TEXT NOT NULL,note TEXT NOT NULL DEFAULT '',noted_at TEXT NOT NULL DEFAULT '');
   CREATE TABLE IF NOT EXISTS report_images(id INTEGER PRIMARY KEY AUTOINCREMENT,feedback_id INTEGER,message_id INTEGER,user_id INTEGER NOT NULL,created_at TEXT NOT NULL,data BLOB NOT NULL);
   CREATE INDEX IF NOT EXISTS idx_report_images_feedback ON report_images(feedback_id);
@@ -2696,6 +2697,10 @@ def planning_suggestions(c,user,date,teams,limit=0,radius=5,area='',package='',s
  result['groups']=groups
  return result
 
+# As mesmas opções de src/theme/look.ts.
+APPEARANCE_CHOICES={'mode':('system','light','dark'),'side':('dark','light','color'),'tint':('neutral','soft','strong'),
+ 'font':('inter','segoe','verdana','trebuchet','calibri'),'size':('normal','large','larger'),'corner':('square','normal','round')}
+
 TUTORIAL_LESSONS=5
 def tutorial_state(c,user_id,session):
  """Aulas do tutorial: uma por entrada no sistema, nas cinco primeiras. O progresso é da conta, não do computador."""
@@ -3969,7 +3974,7 @@ class Handler(BaseHTTPRequestHandler):
     or (profile=='supervisor' and self.user['can_export'] and self.user['can_view_values'] and path=='/api/services/export')
     or bool(re.fullmatch(r'/api/program-services/[0-9]+',path)) or bool(re.fullmatch(r'/api/(avatars|report-images)/[0-9]{1,9}',path)))
   elif method=='POST':
-   allowed=(path in ('/api/feedback','/api/account/tutorial','/api/account/avatar','/api/presence/offline','/api/auth/change-password','/api/program-services/selection')
+   allowed=(path in ('/api/feedback','/api/account/tutorial','/api/account/appearance','/api/account/avatar','/api/presence/offline','/api/auth/change-password','/api/program-services/selection')
     or (profile=='finance' and path in ('/api/finance/close','/api/finance/services','/api/finance/services/remove'))
     or (profile in ('planner','supervisor') and path in PROFILE_PLANNING_WRITE)
     or (profile=='supervisor' and path in ('/api/services/return','/api/services/return-bulk'))
@@ -4060,6 +4065,9 @@ class Handler(BaseHTTPRequestHandler):
    with database() as c: return send(self,200,own_profile(c,self.user['id']))
   if path=='/api/account/tutorial':
    with database() as c: return send(self,200,tutorial_state(c,self.user['id'],self.session_token_hash))
+  if path=='/api/account/appearance':
+   with database() as c: row=c.execute('SELECT data FROM account_appearance WHERE user_id=?',(self.user['id'],)).fetchone()
+   return send(self,200,{'appearance':json.loads(row['data']) if row else None})
   if path=='/api/sheet-check':
    if not self._require_admin(): return
    with database() as c: return send(self,200,{'active':sheet_check_active(),'result':saved_sheet_check(c)})
@@ -4863,6 +4871,8 @@ class Handler(BaseHTTPRequestHandler):
 
    if path=='/api/account/tutorial':
     return self._post_account_tutorial(p)
+   if path=='/api/account/appearance':
+    return self._post_account_appearance(p)
    if path=='/api/account/avatar':
     return self._post_account_avatar(p)
    if path=='/api/feedback':
@@ -5140,6 +5150,18 @@ class Handler(BaseHTTPRequestHandler):
     (self.user['id'],min(TUTORIAL_LESSONS,current['done']+(action=='done' and current['show'])),int(action=='dismiss'),self.session_token_hash,datetime.datetime.now().isoformat(timespec='seconds')))
    state=tutorial_state(c,self.user['id'],self.session_token_hash)
   return send(self,200,state)
+
+ def _post_account_appearance(self, p):
+  """Tema, cores e letra da própria conta. Só entram valores conhecidos."""
+  data={key:p.get(key) for key in APPEARANCE_CHOICES}
+  if any(not isinstance(value,str) or value not in APPEARANCE_CHOICES[key] for key,value in data.items()): raise InvalidRequest('Aparência inválida.')
+  accent,contrast=p.get('accent'),p.get('contrast')
+  if not isinstance(accent,str) or not re.fullmatch(r'(#[0-9a-f]{6})?',accent) or not isinstance(contrast,bool): raise InvalidRequest('Aparência inválida.')
+  data.update(accent=accent,contrast=contrast)
+  with database() as c:
+   c.execute('INSERT INTO account_appearance(user_id,data,updated_at) VALUES(?,?,?) ON CONFLICT(user_id) DO UPDATE SET data=excluded.data,updated_at=excluded.updated_at',
+    (self.user['id'],json.dumps(data),datetime.datetime.now().isoformat(timespec='seconds')))
+  return send(self,200,{'ok':True})
 
  def _post_account_avatar(self, p):
   image=p.get('image')

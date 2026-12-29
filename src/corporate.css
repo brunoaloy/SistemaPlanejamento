@@ -200,7 +200,7 @@ body { font-size: 14px; line-height: 1.45; }
 .overview-dashboard .overview-services { grid-area:services; }
 .overview-chart-legend { display:flex; flex-wrap:wrap; gap:10px; font-size:12px; color:var(--muted); }
 .overview-chart-legend span { display:flex; align-items:center; gap:4px; }
-.overview-chart-legend i { width:9px; height:9px; border-radius:2px; background:#3470c8; }
+.overview-chart-legend i { width:9px; height:9px; border-radius:2px; background:var(--chart,#3470c8); }
 .overview-chart-legend span:last-child i { background:#289765; }
 .overview-comparison { display:grid; grid-template-columns:repeat(7,minmax(0,1fr)); gap:3px; height:218px; margin-top:16px; }
 .overview-comparison button { display:grid; grid-template-rows:minmax(0,1fr) auto; gap:6px; min-width:0; padding:5px 2px; color:var(--text); background:transparent; border:1px solid transparent; border-radius:6px; cursor:pointer; }
@@ -209,7 +209,7 @@ body { font-size: 14px; line-height: 1.45; }
 .overview-comparison small { text-align:center; color:var(--muted); font-size:12px; }
 .overview-bar-pair { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:3px; align-items:end; padding-top:17px; }
 .overview-bar-slot { display:flex; flex-direction:column-reverse; align-items:center; height:100%; min-width:0; }
-.overview-bar-slot i { background:#3470c8; width:100%; max-width:26px; min-height:1px; border-radius:3px 3px 0 0; }
+.overview-bar-slot i { background:var(--chart,#3470c8); width:100%; max-width:26px; min-height:1px; border-radius:3px 3px 0 0; }
 .overview-bar-slot.executed i { background:#289765; }
 .overview-bar-slot b { font-size:12px; line-height:1.2; }
 .overview-pending ul,.overview-attention ul { list-style:none; padding:0; margin:12px 0; }
@@ -255,7 +255,7 @@ body { font-size: 14px; line-height: 1.45; }
 .shell .calendar-cell-summary .calendar-goal-line { display:flex; align-items:center; width:100%; gap:5px; border:0; background:transparent; padding:0; font-size:12px; color:var(--text); }
 .calendar-goal-track { display:block; height:5px; flex:1; min-width:0; border-radius:3px; overflow:hidden; background:color-mix(in srgb,var(--muted) 18%,var(--surface)); }
 .shell .calendar-goal-line .calendar-goal-track { border:0; padding:0; border-radius:3px; }
-.calendar-goal-track i { display:block; height:100%; background:#3470c8; border-radius:3px; }
+.calendar-goal-track i { display:block; height:100%; background:var(--chart,#3470c8); border-radius:3px; }
 .calendar-goal-track i[data-goal=met] { background:#289765; }
 .calendar-goal-track i[data-goal=below] { background:#be8a37; }
 .calendar-detail-panel.calendar-modal:not([open]) { display:grid; grid-template-rows:auto minmax(0,1fr) auto; min-width:0; max-height:72vh; padding:0; background:var(--surface); border:1px solid var(--border); border-radius:var(--radius-panel); overflow:hidden; box-shadow:var(--app-elevation); }
