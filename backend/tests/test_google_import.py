@@ -48,6 +48,29 @@ class GoogleImportTest(unittest.TestCase):
                 self.tokens[username] = self.app.create_session(db, user_id)[0]
         self.start_server()
 
+    def test_launch_stale_returns_and_editor_presence(self):
+        app=self.app
+        team=app.PRIMARY_TEAMS[0]
+        with closing(app.connect()) as db,db:
+            batch=db.execute("INSERT INTO import_batches(file_name,total_rows,created_at) VALUES('x',1,'x')").lastrowid
+            db.execute("INSERT INTO services(batch_id,source_row,source_payload,execution_order,imported_at) VALUES(?,1,'{}','804','x')",(batch,))
+            sid=db.execute("INSERT INTO program_services(execution_order,team_code,scheduled_date,created_at,updated_at) VALUES('804',?,'2026-01-01','x','x')",(team,)).lastrowid
+        def view(actor):
+            code,data=self.call('/program-services/selection',actor,dict(ids=[sid],watch=True))
+            self.assertEqual(code,200)
+            return data
+        original=view('admin-a')
+        self.assertFalse(original['other'])
+        self.assertTrue(view('admin-b')['other'])
+        self.assertFalse(app.editing_elsewhere(sid,1,app.time.monotonic()+60))
+        with closing(app.connect()) as db,db:
+            db.execute("UPDATE program_services SET authorization='nova' WHERE id=?",(sid,))
+        attempt=dict(program_service_id=sid,execution_order='804',revision=original['revision'],status='Executado')
+        self.assertEqual(self.call('/services/return','admin-a',attempt)[0],409)
+        self.assertEqual(self.call('/services/return-bulk','admin-b',dict(items=[attempt]))[0],409)
+        with closing(app.connect()) as db:
+            self.assertFalse(db.execute("SELECT COUNT(*) FROM service_return_history").fetchone()[0])
+
     def test_launch_help_uses_only_own_teams_and_financial_scope(self):
         app=self.app
         a,b,d=app.PRIMARY_TEAMS[:3]

@@ -4252,6 +4252,16 @@ class InvalidRequest(ValueError):
  pass
 
 
+# Presença breve, sem bloquear o colega. A revisão no banco decide a gravação.
+_editing={}
+_editing_lock=threading.Lock()
+def editing_elsewhere(record,uid,now):
+ with _editing_lock:
+  for key,until in list(_editing.items()):
+   if until<=now: _editing.pop(key)
+  if len(_editing)<512: _editing[record,uid]=now+45
+  return any(other!=uid and row==record for row,other in _editing)
+
 class Handler(BaseHTTPRequestHandler):
  timeout=20
  def handle_one_request(self):
@@ -5664,6 +5674,12 @@ class Handler(BaseHTTPRequestHandler):
    rows=c.execute('''SELECT p.id,p.execution_order,p.scheduled_date,p.revision,p.team_code,p.authorization,p.shutdown_mode,p.support_teams,p.status,p.reason,p.observation
       FROM json_each(?) selected JOIN program_services p ON p.id=selected.value ORDER BY selected.key''',(json.dumps(ids),)).fetchall()
   if len(rows)!=len(ids): return send(self,409,{'error':'A seleção mudou. Atualize a lista e tente novamente.'})
+  if len(rows)==1 and p.get('watch') is True:
+   row=rows[0]
+   if not self._teams_allowed(row['team_code']): return
+   if self.user.get('profile') and not {'returns','planning'}.intersection(self.user['write_modules']):
+    return send(self,403,{'error':'Seu perfil não permite edição.'})
+   return send(self,200,{'revision':row['revision'],'other':editing_elsewhere(row['id'],self.user['id'],time.monotonic())})
   return send(self,200,{'services':[dict(row) for row in rows]},compress=True)
 
  def _post_auth_change_password(self, p):
@@ -6113,11 +6129,14 @@ class Handler(BaseHTTPRequestHandler):
   allowed={'Executado','Não executado','Reprogramar'}
   if not os or status not in allowed or not program_id: return send(self,400,{'error':'Informe a ordem, o agendamento e um status de retorno válido.'})
   with database() as c:
+   c.execute('BEGIN IMMEDIATE')
    actor=require_operator(c)
    if not service_lookup(c,os): return send(self,404,{'error':'Ordem não encontrada na Base de dados.'})
    ps=c.execute('SELECT * FROM program_services WHERE id=? AND execution_order=?',(program_id,os)).fetchone()
    if not ps: return send(self,404,{'error':'Agendamento não encontrado. Atualize a tela e tente novamente.'})
    if not self._teams_allowed(ps['team_code']): return
+   if 'revision' in p and ps['revision']!=p['revision']:
+    return send(self,409,{'error':'A programação mudou desde a abertura. Confira o retorno atual antes de salvar.'})
    refusal=return_refusal(c,self.user,program_id,ps['scheduled_date'],status,reason)
    if refusal: return send(self,409,{'error':f'A ordem {os} {refusal}'})
    now=datetime.datetime.now().isoformat(timespec='seconds')
@@ -6152,6 +6171,8 @@ class Handler(BaseHTTPRequestHandler):
      ps=c.execute('SELECT * FROM program_services WHERE id=? AND execution_order=?',(program_id,os)).fetchone()
      if not ps: raise ValueError(f'Agendamento da ordem {os} não encontrado. Atualize a tela. Nenhum retorno foi gravado.')
      if not self._teams_allowed(ps['team_code']): return
+     if 'revision' in item and ps['revision']!=item['revision']:
+      return send(self,409,{'error':f'A ordem {os} mudou. Nenhum retorno foi gravado. Atualize a seleção.'})
      refusal=return_refusal(c,self.user,program_id,ps['scheduled_date'],status,reason)
      if refusal: raise ValueError(f'A ordem {os} {refusal} Nenhum retorno foi gravado.')
      prepared.append((os,program_id,status,reason,observation,ps))
@@ -6417,13 +6438,15 @@ class Handler(BaseHTTPRequestHandler):
   teams=list(dict.fromkeys(str(t).strip() for t in teams if str(t).strip()))
   if not teams: return send(self,400,{'error':'Selecione ao menos uma equipe.'})
   if not self._teams_allowed(*teams): return
-  now=datetime.datetime.now().isoformat(timespec='seconds')
+  now=datetime.datetime.now().isoformat(timespec='microseconds')
   with database() as c:
    actor=require_operator(c)
    if group_id: c.execute('BEGIN IMMEDIATE')
    old={r['team_code']:dict(r) for r in c.execute('SELECT * FROM unavailabilities WHERE group_id=?',(group_id,))} if group_id else {}
    if group_id and not old: return send(self,404,{'error':'Indisponibilidade não encontrada ou já excluída.'})
    if old and not self._teams_allowed(*old): return
+   if old and 'versions' in p and p['versions']!={str(r['id']):r['updated_at'] for r in old.values()}:
+    return send(self,409,{'error':'A indisponibilidade mudou. Reabra o lançamento para conferir.'})
    known={r['code'] for r in c.execute('SELECT code FROM teams WHERE active=1').fetchall()}|set(old)
    invalid=[t for t in teams if t not in known]
    if invalid: return send(self,400,{'error':'Equipe(s) inválida(s): '+', '.join(invalid)})
@@ -6484,13 +6507,15 @@ class Handler(BaseHTTPRequestHandler):
      validate_extra_schedule(data['scheduled_date'])
     if data['status'] not in {'Executado','Pendente','Reprogramada','N/A'}: return send(self,400,{'error':'Status inválido.'})
     with database() as c:
-     actor=require_operator(c); now=datetime.datetime.now().isoformat(timespec='seconds')
+     actor=require_operator(c); now=datetime.datetime.now().isoformat(timespec='microseconds')
+     c.execute('BEGIN IMMEDIATE')
      if self.user.get('profile') in ('planner','supervisor') and self.command=='PUT':
-      c.execute('BEGIN IMMEDIATE')
       existing=c.execute('SELECT team_code FROM extra_demands WHERE id=?',(int(em.group(1)),)).fetchone()
       if not existing: return send(self,404,{'error':'Demanda extra não encontrada.'})
       if not self._extra_allowed(existing['team_code'],data['team_code']): return
-     current=c.execute('SELECT status FROM extra_demands WHERE id=?',(int(em.group(1)),)).fetchone()
+     current=c.execute('SELECT status,updated_at FROM extra_demands WHERE id=?',(int(em.group(1)),)).fetchone()
+     if current and 'updated_at' in p and current['updated_at']!=p['updated_at']:
+      return send(self,409,{'error':'A demanda mudou. Reabra o lançamento para conferir.'})
      if current and current['status']!=data['status'] and finance_locked(c,self.user,'extra',int(em.group(1))): return send(self,409,{'error':'Esta demanda está fechada no Financeiro. Só um administrador pode mudar o status.'})
      if data['locality']: c.execute('INSERT OR IGNORE INTO extra_demand_cities(name) VALUES(?)',(data['locality'],))
      cur=c.execute('UPDATE extra_demands SET '+','.join(k+'=?' for k in fields)+',updated_by=?,updated_at=? WHERE id=?',tuple(data[k] for k in fields)+(actor,now,int(em.group(1))))

@@ -353,3 +353,12 @@
 .cal-tools .cal-idle summary { cursor: pointer; font-weight: 600; }
 .cal-tools .cal-idle[open] { flex-basis: 100%; line-height: 1.7; }
 .cal-head .cal-nav { flex-wrap: wrap; }
+
+.cal-mobile-focus { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.cal-mobile-focus button { min-height: 40px; justify-content: center; }
+@media (min-width: 1050px) and (max-width: 1560px) {
+  .shell .cal-head .cal-nav h2 { font-size: 19px; margin: 0 3px; }
+  .shell .cal-head .cal-nav span { font-size: 14px; }
+  .shell .cal-head { gap: 10px; }
+  .shell .cal-tools .search { flex: 1 1 135px; min-width: 120px; }
+}
