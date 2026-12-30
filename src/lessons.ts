@@ -90,7 +90,7 @@ export const lessons:Record<GuideRole,Lesson[]>={
    {section:'Pendências',target:'.pending-tabs',title:'O que ficou para trás',text:'Sem retorno são os serviços de dias que já passaram. Precisa chegar a zero para os relatórios fazerem sentido.'}]},
   {title:'Calendário, extras e folgas',steps:[calendarBar,calendarGrid,calendarOpen,calendarPanel('Edite, mude a sequência e copie a programação para o WhatsApp.'),extras,absence]},
   {title:'Chat e chamados',steps:[
-   {section:'Chat dos admins',target:'.chat-channels',title:'Dois canais',text:'Chamados guarda a história de cada chamado e não se apaga. Conversa é para o dia a dia.'},
+   {section:'Chat dos admins',target:'.chat-side',title:'Tudo em uma lista',text:'A conversa do dia a dia, cada chamado e os retornos faltando ficam aqui. Clique em um para abrir ao lado.'},
    {section:'Chat dos admins',target:'.admin-chat-form textarea',title:'Comandos do chat',text:'Quando terminar a aula, digite / aqui para ver a lista. /hoje, /equipe P001M e /ordem respondem só para você.'},
    {section:'Relatos',target:'.feedback-list',title:'Relatos dos colegas',text:'Assuma, responda e marque como resolvido. O diagnóstico automático mostra o que houve na hora em que a pessoa abriu o chamado.'}]},
   {title:'Cuidar do sistema',steps:[

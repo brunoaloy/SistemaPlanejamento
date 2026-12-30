@@ -159,9 +159,6 @@ body { font-size: 14px; line-height: 1.45; }
 .shell .feedback-item p { font-size: 14px; }
 .shell .feedback-tabs button { border-radius: 6px; }
 .shell .admin-chat button.link { color: var(--accent-text); }
-.shell .admin-chat-list { padding: 12px 8px; }
-.shell .chat-row { padding-inline: 10px; }
-.shell .admin-chat-form textarea { font-size: 14px; }
 .auth-redesign .auth-brand-panel, :root[data-theme="dark"] .auth-brand-panel { background: #172b45; }
 .auth-brand-panel::before, .auth-brand-panel::after { display: none; }
 .auth-brand-features span { background: transparent; border: 0; padding-inline: 0; margin-right: 10px; }

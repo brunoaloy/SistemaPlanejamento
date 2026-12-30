@@ -1688,6 +1688,15 @@ class GoogleImportTest(unittest.TestCase):
         self.assertEqual([(item["channel"], item["text"]) for item in items if item["user_id"]], [("talk", "Primeira"), ("talk", "Segunda")])
         self.assertEqual((items[-1]["channel"], items[-1]["feedback_id"], items[-1]["ticket"], items[-1]["avatar"]), ("tickets", ticket, "Zoom", 0))
         self.assertEqual(set(self.call("/admin/chat", "admin-b")[1]["seen"]), {"tickets", "talk"})
+        # cada chamado tem o seu ponto de leitura: ler um não marca os outros nem a conversa
+        self.call("/feedback", "usuario", {"module": "Mapa", "kind": "improvement", "title": "Legenda", "description": "Mostrar a legenda do mapa sempre aberta na lateral"})
+        before = self.call("/admin/chat/unread", "admin-b")[1]
+        self.assertEqual(self.call("/admin/chat/read", "admin-b", {"last_id": 999999, "channel": "tickets", "ticket": ticket})[0], 200)
+        after = self.call("/admin/chat/unread", "admin-b")[1]
+        self.assertEqual((str(ticket) in before["tickets"], str(ticket) in after["tickets"], before["unread"] - after["unread"], after["channels"]["talk"]), (True, False, before["tickets"][str(ticket)], before["channels"]["talk"]))
+        self.assertEqual(self.call("/admin/chat/read", "admin-b", {"last_id": 1, "ticket": True})[0], 400)
+        self.assertEqual([person["last_id"] < last for person in self.call("/admin/chat", "admin-a")[1]["read_by"] if person["name"] == "admin-b"], [True])
+        start += 1
         start += 1
         self.assertEqual(unread("admin-a"), start)
         self.assertEqual(self.call("/admin/chat/read", "admin-b", {"last_id": 999999})[0], 200)

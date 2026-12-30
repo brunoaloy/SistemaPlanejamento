@@ -1,12 +1,13 @@
 import {useEffect,useRef,useState} from 'react';
 import {Bot,Check,ClipboardList,CornerUpLeft,MessageSquare,Send,X} from 'lucide-react';
-import {chatGroups,type ChatChannel,type ChatItem} from './chatGroups';
+import {chatGroups,inView,type ChatChannel,type ChatItem,type ChatView} from './chatGroups';
 
-type Unread={unread:number;channels:Record<ChatChannel,number>;items:ChatItem[]};
+type Unread={unread:number;channels:Record<ChatChannel,number>;tickets:Record<string,number>;items:ChatItem[]};
 const POLL=5000,TOAST=12000,TITLE='Sistema de Planejamento';
 
-/** Canal do chat que está na tela e canal que o aviso pediu para abrir. */
-export const chatView:{channel:ChatChannel|null;wanted:ChatChannel|null}={channel:null,wanted:null};
+/** O que está aberto no chat e o que o aviso pediu para abrir. */
+export const chatView:{view:ChatView|null;wanted:ChatView|null}={view:null,wanted:null};
+const viewFor=(channel:ChatChannel,ticket:number|null):ChatView=>channel==='talk'?'talk':ticket||'all';
 
 let audio:AudioContext|null=null;
 // Toques gerados pelo navegador, só depois do primeiro clique na página: conversa sobe, chamado desce e urgente repete.
@@ -75,10 +76,10 @@ export default function ChatNotifier({chatOpen,quiet,sound,onOpen,onCount,onLate
    if(!response.ok)return;
    const data=await response.json() as Unread;
    const options=current.current;
-   // O canal que está na tela já está sendo lido; o outro continua avisando.
-   const reading=options.chatOpen&&document.visibilityState==='visible'?chatView.channel:null;
-   const waiting=data.items.filter(item=>item.channel!==reading);
-   const total=data.unread-(reading?data.channels[reading]:0);
+   // O que está aberto na tela já está sendo lido; o resto continua avisando.
+   const reading=options.chatOpen&&document.visibilityState==='visible'?chatView.view:null;
+   const waiting=data.items.filter(item=>!inView(item,reading));
+   const total=data.unread-(reading==='talk'?data.channels.talk:reading==='all'?data.channels.tickets:reading?data.tickets[reading]||0:0);
    const last=waiting[waiting.length-1];
    const text=last?`${last.author}: ${last.text.split('\n')[0]}`:'';
    setUnread(total);setLatest(text);options.onCount(total);options.onLatest(text);
@@ -92,7 +93,7 @@ export default function ChatNotifier({chatOpen,quiet,sound,onOpen,onCount,onLate
    if(options.sound)soundOnce(last.id,news.some(group=>group.urgent)?'urgent':news.some(group=>group.channel==='talk')?'talk':'ticket');
    if('Notification' in window&&Notification.permission==='granted'&&document.visibilityState!=='visible')for(const group of news)try{
     const notification=new Notification(group.title,{body:group.text,tag:'chat-'+group.key,...(group.avatar?{icon:group.avatar}:{})});
-    notification.onclick=()=>{window.focus();go(group.channel);notification.close()};
+    notification.onclick=()=>{window.focus();go(viewFor(group.channel,group.ticket));notification.close()};
    }catch{/* navegador sem suporte */}
   }
   async function poll(){
@@ -128,16 +129,16 @@ export default function ChatNotifier({chatOpen,quiet,sound,onOpen,onCount,onLate
  },[unread,latest,visible,quiet]);
  useEffect(()=>()=>{const link=document.querySelector<HTMLLinkElement>('link[rel~="icon"]');if(link)delete link.dataset.alert;markIcon(false)},[]);
 
- function go(channel:ChatChannel){
+ function go(view:ChatView){
   setItems([]);setReply(null);
-  chatView.wanted=channel;current.current.onOpen();
+  chatView.wanted=view;current.current.onOpen();
   window.dispatchEvent(new Event('chat-canal'));
  }
- const drop=(channel:ChatChannel,last:number)=>setItems(list=>list.filter(item=>item.channel!==channel||item.id>last));
- async function markRead(channel:ChatChannel,last:number){
-  const response=await fetch('/api/admin/chat/read',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({last_id:last,channel})});
+ const drop=(view:ChatView,last:number)=>setItems(list=>list.filter(item=>!inView(item,view)||item.id>last));
+ async function markRead(channel:ChatChannel,last:number,ticket:number|null){
+  const response=await fetch('/api/admin/chat/read',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({last_id:last,channel,...(ticket?{ticket}:{})})});
   if(!response.ok)throw Error('Não foi possível marcar como lida.');
-  drop(channel,last);check.current();
+  drop(viewFor(channel,ticket),last);check.current();
  }
  async function answer(channel:ChatChannel,last:number,ticket:number|null){
   const text=reply?.text.trim();
@@ -145,7 +146,7 @@ export default function ChatNotifier({chatOpen,quiet,sound,onOpen,onCount,onLate
   try{
    const response=await fetch('/api/admin/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text:ticket&&!text.startsWith('#')?`#${ticket} ${text}`:text,channel})});
    if(!response.ok)throw Error((await response.json().catch(()=>({}))).error||'A resposta não foi enviada.');
-   setReply(null);setMessage('');await markRead(channel,last);
+   setReply(null);setMessage('');await markRead(channel,last,ticket);
   }catch(failure){setMessage(failure instanceof Error&&failure.message!=='Failed to fetch'?failure.message:'Sem conexão. A resposta continua aqui.')}
  }
 
@@ -154,7 +155,7 @@ export default function ChatNotifier({chatOpen,quiet,sound,onOpen,onCount,onLate
   {shown.slice(-3).map(group=>{
    const writing=reply?.key===group.key;
    return <article key={group.key} className="chat-toast" data-kind={group.urgent?'urgent':group.channel}>
-    <button type="button" className="chat-toast-open" onClick={()=>go(group.channel)}>
+    <button type="button" className="chat-toast-open" onClick={()=>go(viewFor(group.channel,group.ticket))}>
      <span className="chat-toast-face" aria-hidden="true">{group.avatar?<img src={group.avatar} alt=""/>:group.bot?<Bot size={20}/>:group.initials}</span>
      <span className="chat-toast-text">
       <small>{group.channel==='talk'?<MessageSquare size={13} aria-hidden="true"/>:<ClipboardList size={13} aria-hidden="true"/>}{group.place}<time>{group.time}</time></small>
@@ -167,7 +168,7 @@ export default function ChatNotifier({chatOpen,quiet,sound,onOpen,onCount,onLate
      <button className="primary" aria-label="Enviar resposta" disabled={!reply.text.trim()}><Send size={16}/></button>
     </form>:<div className="chat-toast-actions">
      {!group.bot&&<button type="button" onClick={()=>{setMessage('');setReply({key:group.key,text:''})}}><CornerUpLeft size={14}/> Responder</button>}
-     <button type="button" onClick={()=>void markRead(group.channel,group.last).catch(()=>setMessage('Não foi possível marcar como lida.'))}><Check size={14}/> Marcar como lida</button>
+     <button type="button" onClick={()=>void markRead(group.channel,group.last,group.ticket).catch(()=>setMessage('Não foi possível marcar como lida.'))}><Check size={14}/> Marcar como lida</button>
     </div>}
     {writing&&message&&<p role="alert">{message}</p>}
    </article>;

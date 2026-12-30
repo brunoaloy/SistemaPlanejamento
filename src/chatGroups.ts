@@ -1,4 +1,9 @@
 export type ChatChannel='tickets'|'talk';
+/** O que está aberto no chat: a conversa, a lista de retornos, o histórico de todos os chamados ou um chamado. */
+export type ChatView='talk'|'returns'|'all'|number;
+export const viewOf=(item:{channel:ChatChannel;feedback_id:number|null}):ChatView=>item.channel==='talk'?'talk':item.feedback_id||'all';
+/** A mensagem aparece na parte do chat que está aberta? */
+export const inView=(item:{channel:ChatChannel;feedback_id:number|null},view:ChatView|null)=>view==='all'?item.channel==='tickets':view!==null&&viewOf(item)===view;
 export type ChatItem={id:number;user_id:number;author:string;text:string;channel:ChatChannel;created_at:string;feedback_id:number|null;ticket:string;avatar:number};
 export type ChatGroup={key:string;channel:ChatChannel;place:string;title:string;text:string;time:string;author:string;initials:string;avatar:string;bot:boolean;urgent:boolean;count:number;ids:number[];last:number;ticket:number|null};
 
@@ -12,7 +17,7 @@ export function chatGroups(items:ChatItem[]):ChatGroup[]{
  return [...groups].map(([key,list])=>{
   const item=list[list.length-1],bot=item.user_id===0;
   // Do aviso automático interessa a primeira linha; o resto está no chat.
-  const text=bot?item.text.split('\n')[0]:item.text.replace(/^#\d+\s+/,'').replace(/\s*\n\s*/g,' ');
+  const text=bot?item.text.split('\n')[0]:(item.text.replace(/^#\d+\s*/,'')||'(imagem)').replace(/\s*\n\s*/g,' ');
   return {key,channel:item.channel,place:item.channel==='talk'?'Conversa':item.feedback_id?'Chamado nº '+item.feedback_id:'Chamados',
    title:item.feedback_id&&item.ticket?(bot?item.ticket:item.author+' · '+item.ticket):item.author,text,time:item.created_at.slice(11,16),author:item.author,
    initials:item.author.split(/\s+/).filter(Boolean).slice(0,2).map(part=>part[0]).join('').toUpperCase()||'?',
