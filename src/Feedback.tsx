@@ -1,6 +1,6 @@
 import {useEffect, useRef, useState} from 'react';
 import type {FormEvent} from 'react';
-import {MessageSquarePlus, RefreshCw, X} from 'lucide-react';
+import {Bot, MessageSquarePlus, RefreshCw, X} from 'lucide-react';
 import './feedback.css';
 import {clientContext} from './clientContext';
 import {ImageDrafts,ImagePicker,ImageStrip,useImages} from './ImageAttach';
@@ -9,8 +9,11 @@ const statuses = {open:'Aberto', in_progress:'Em andamento', resolved:'Resolvido
 type Status = keyof typeof statuses;
 type Feedback = {
   id:number; author:string; module:string; kind:'problem'|'improvement';
-  title:string; description:string; status:Status; created_at:string; assigned_to?:string; resolution?:string; updated_at?:string; diagnostic?:string; images?:number[];
+  title:string; description:string; status:Status; created_at:string; assigned_to?:string; resolution?:string; updated_at?:string; diagnostic?:string; images?:number[]; triage?:string; messages?:Message[];
 };
+type Message={id:number;author:string;text:string;created_at:string;bot:boolean};
+type Triage={category:'question'|'problem'|'improvement';urgent:string;missing:string[];orders:string[];help?:boolean;solved?:boolean};
+type Ticket=Pick<Feedback,'id'|'messages'|'triage'>;
 type Failure={at:string;call:string;status:number;cause:string};
 type Diagnostic={at:string;alerts:string[];profile:string;teams:number;version:string;server_version:string;window:[number,number]|null;browser:string;uptime_minutes:number;login_ready:boolean;backup:string;
   failures:Failure[];server_errors:Failure[];page_errors:{at:string;text:string}[];similar:{id:number;title:string;resolution:string}[]};
@@ -61,6 +64,53 @@ async function request<T>(url:string, method='GET', body?:object):Promise<T> {
   return data;
 }
 
+function parseTriage(text?:string):Triage|null {
+  try { return text ? JSON.parse(text) as Triage : null; } catch { return null; }
+}
+const categories={question:'Dúvida',problem:'Problema',improvement:'Melhoria'};
+const asked:Record<string,string>={detail:'mais detalhes',idea:'mais detalhes',order:'número da ordem',team:'equipe',print:'print da tela'};
+
+function TriageTags({item}:{item:Feedback}) {
+  const data=parseTriage(item.triage);
+  if (!data) return null;
+  return <div className="triage-tags" aria-label="Triagem do bot">
+    <span><Bot size={14} aria-hidden="true"/> {categories[data.category]}</span>
+    {data.urgent&&<span data-tone="danger">Urgente: {data.urgent}</span>}
+    {data.missing.length>0&&item.status!=='resolved'&&<span data-tone="warning">Falta: {data.missing.map(key=>asked[key]).join(', ')}</span>}
+    {data.solved&&<span data-tone="done">A pessoa disse que já resolveu</span>}
+  </div>;
+}
+
+function Messages({messages,mine}:{messages?:Message[];mine?:boolean}) {
+  if (!messages?.length) return null;
+  return <ol className="ticket-talk" aria-label="Conversa do chamado">{messages.map(message=><li key={message.id} data-bot={message.bot}>
+    <small>{message.bot?<><Bot size={14} aria-hidden="true"/> Bot do Sistema</>:mine?'Você':message.author} · {moment(message.created_at)}</small><p>{message.text}</p>
+  </li>)}</ol>;
+}
+
+// Conversa de quem abriu o chamado com o bot; as respostas também chegam aos administradores.
+function TicketTalk({ticket,onChange}:{ticket:Ticket;onChange:(ticket:Ticket&{images?:number[]})=>void}) {
+  const [text,setText]=useState(''),[busy,setBusy]=useState(false),[error,setError]=useState('');
+  const pictures=useImages(),triage=parseTriage(ticket.triage),talk=useRef<HTMLDivElement>(null),count=ticket.messages?.length||0;
+  useEffect(()=>{const list=talk.current?.firstElementChild;if(list&&count>1)list.scrollTop=list.scrollHeight;},[count]);
+  async function send(value:string,solved=false) {
+    setBusy(true);setError('');
+    try {
+      onChange(await request<Ticket>('/api/feedback/message','POST',{id:ticket.id,text:value,solved,images:pictures.images}));
+      setText('');pictures.clear();
+    } catch (failure) { setError((failure as Error).message); } finally { setBusy(false); }
+  }
+  return <div className="ticket-chat" onPaste={pictures.paste}>
+    <div aria-live="polite" ref={talk}><Messages messages={ticket.messages} mine/></div>
+    <label>Responder<textarea rows={2} maxLength={2000} value={text} disabled={busy} onChange={event=>setText(event.target.value)}/></label>
+    <ImageDrafts state={pictures} disabled={busy}/>
+    {error&&<p className="feedback-error" role="alert">{error}</p>}
+    <div className="ticket-chat-actions"><ImagePicker state={pictures} disabled={busy} label="Anexar imagem"/>
+      {triage?.help&&<button type="button" disabled={busy} onClick={()=>void send('Isso resolveu.',true)}>Isso resolveu</button>}
+      <button type="button" className="primary" disabled={busy||pictures.working||(!text.trim()&&!pictures.images.length)} onClick={()=>void send(text.trim()||'Segue a imagem.')}>{busy?'Enviando…':'Enviar resposta'}</button></div>
+  </div>;
+}
+
 export function FeedbackButton({module}: {module:string}) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [kind,setKind] = useState('problem');
@@ -69,10 +119,12 @@ export function FeedbackButton({module}: {module:string}) {
   const [busy,setBusy] = useState(false);
   const [error,setError] = useState('');
   const pictures = useImages();
+  const [sent,setSent] = useState<Ticket|null>(null);
 
   function close() {
     if (busy || ((title.trim() || description.trim() || pictures.images.length) && !window.confirm('Descartar o relato?'))) return;
     dialog.current?.close();
+    setSent(null);
     setTitle('');
     setDescription('');
     setKind('problem');
@@ -85,8 +137,8 @@ export function FeedbackButton({module}: {module:string}) {
     setBusy(true);
     setError('');
     try {
-      await request('/api/feedback','POST',{kind,title,description,module,client:clientContext(),images:pictures.images});
-      dialog.current?.close();
+      const created=await request<Ticket>('/api/feedback','POST',{kind,title,description,module,client:clientContext(),images:pictures.images});
+      if(created.messages?.length)setSent(created);else dialog.current?.close();
       setTitle('');
       setDescription('');
       setKind('problem');
@@ -104,7 +156,7 @@ export function FeedbackButton({module}: {module:string}) {
     }}><MessageSquarePlus size={16} aria-hidden="true"/> Relatar problema ou melhoria</button>
     <dialog ref={dialog} className="feedback-dialog" aria-labelledby="feedback-title"
       onCancel={event=>{event.preventDefault();close();}}>
-      <form onSubmit={submit} onPaste={pictures.paste}>
+      {sent?<div className="feedback-sent"><div className="feedback-dialog-heading"><h2 id="feedback-title">Chamado nº {sent.id} enviado</h2><button type="button" className="feedback-close" aria-label="Fechar chamado" onClick={close}><X size={18}/></button></div><TicketTalk ticket={sent} onChange={setSent}/></div>:<form onSubmit={submit} onPaste={pictures.paste}>
         <div className="feedback-dialog-heading">
           <div>
             <h2 id="feedback-title">Relatar problema ou melhoria</h2>
@@ -130,7 +182,7 @@ export function FeedbackButton({module}: {module:string}) {
           <button type="button" onClick={close} disabled={busy}>Cancelar</button>
           <button className="primary" disabled={busy||pictures.working||!title.trim()||!description.trim()}>{busy?'Enviando…':'Enviar relato'}</button>
         </div>
-      </form>
+      </form>}
     </dialog>
   </>;
 }
@@ -142,6 +194,7 @@ export function FeedbackAdmin({pendingCount,onChanged,onCopy}:{pendingCount:numb
   const [loading,setLoading] = useState(true);
   const [saving,setSaving] = useState<number|null>(null);
   const [tab,setTab] = useState<'waiting'|'pending'|'resolved'>('waiting');
+  const [bot,setBot] = useState<boolean|null>(null);
   // Aguardando: ninguém assumiu. Pendentes: já tem responsável, falta resolver. Resolvidos: concluídos.
   const tabOf = (item:Feedback) => item.status==='resolved'?'resolved':item.assigned_to?'pending':'waiting';
   const shown = items.filter(item=>tabOf(item)===tab);
@@ -150,9 +203,10 @@ export function FeedbackAdmin({pendingCount,onChanged,onCopy}:{pendingCount:numb
     setLoading(true);
     setError('');
     try {
-      const result = await request<{items:Feedback[];next:number|null}>(`/api/feedback${before?'?before='+before:''}`);
+      const result = await request<{items:Feedback[];next:number|null;bot:boolean}>(`/api/feedback${before?'?before='+before:''}`);
       setItems(previous=>before?[...previous,...result.items]:result.items);
       setNext(result.next);
+      setBot(result.bot);
     } catch (error) {
       setError((error as Error).message);
     } finally {
@@ -160,6 +214,12 @@ export function FeedbackAdmin({pendingCount,onChanged,onCopy}:{pendingCount:numb
     }
   }
   useEffect(()=>{void load();},[]);
+
+  async function switchBot(enabled:boolean) {
+    setError('');
+    try { setBot((await request<{bot:boolean}>('/api/admin/triage','POST',{enabled})).bot); }
+    catch (error) { setError((error as Error).message); }
+  }
 
   async function update(id:number,status:Status,details?:{claim?:boolean;resolution?:string}) {
     setSaving(id);
@@ -176,7 +236,7 @@ export function FeedbackAdmin({pendingCount,onChanged,onCopy}:{pendingCount:numb
   }
 
   return <section className="panel feedback-list">
-    <div className="feedback-list-tools"><div className="feedback-pending-count" role="status"><b>{pendingCount}</b> {pendingCount===1?'relato pendente':'relatos pendentes'}</div><button type="button" onClick={()=>void load()} disabled={loading||saving!==null}><RefreshCw size={15} aria-hidden="true"/> Atualizar relatos</button></div>
+    <div className="feedback-list-tools"><div className="feedback-pending-count" role="status"><b>{pendingCount}</b> {pendingCount===1?'relato pendente':'relatos pendentes'}</div>{bot!==null&&<label className="triage-switch"><input type="checkbox" checked={bot} onChange={event=>void switchBot(event.target.checked)}/> Bot responde aos chamados novos</label>}<button type="button" onClick={()=>void load()} disabled={loading||saving!==null}><RefreshCw size={15} aria-hidden="true"/> Atualizar relatos</button></div>
     {error&&<p role="alert">{error}</p>}
     {loading&&<p role="status">Carregando relatos…</p>}
     <div className="feedback-tabs" role="tablist">{([['waiting','Aguardando'],['pending','Pendentes'],['resolved','Resolvidos']] as const).map(([value,label])=><button key={value} type="button" role="tab" aria-selected={tab===value} className={tab===value?'active':''} onClick={()=>setTab(value)}>{label} <small>{items.filter(item=>tabOf(item)===value).length}</small></button>)}</div>
@@ -191,7 +251,9 @@ export function FeedbackAdmin({pendingCount,onChanged,onCopy}:{pendingCount:numb
       </div>
       <small className="feedback-meta">{item.author} · {item.module} · {new Date(item.created_at).toLocaleString('pt-BR')}</small>
       <p>{item.description}</p>
+      <TriageTags item={item}/>
       <ImageStrip ids={item.images}/>
+      <Messages messages={item.messages}/>
       <DiagnosticView item={item} onCopy={onCopy}/>
       <p className="feedback-meta">Responsável: {item.assigned_to||'Aguardando atribuição'}</p>
       {item.resolution&&<p>Resposta: {item.resolution}</p>}
@@ -218,6 +280,7 @@ export function MyFeedback(){
     {items.map(item=><article key={item.id} className="feedback-item"><div className="feedback-item-heading"><h2>{item.title}</h2><b>{statuses[item.status]}</b></div>
       <small>{item.module} · {new Date(item.created_at).toLocaleString('pt-BR')}</small><p>{item.description}</p><ImageStrip ids={item.images}/>
       <p>Responsável: {item.assigned_to||'Aguardando atribuição'}</p>{item.resolution&&<p>Resposta: {item.resolution}</p>}
+      {!!item.messages?.length&&<TicketTalk ticket={item} onChange={changed=>setItems(previous=>previous.map(entry=>entry.id===changed.id?{...entry,...changed}:entry))}/>}
     </article>)}
   </section>;
 }

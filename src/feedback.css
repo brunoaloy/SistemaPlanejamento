@@ -110,3 +110,15 @@
 .feedback-tabs button { padding:6px 14px; border-radius:999px; border:1px solid var(--border); background:var(--surface); color:var(--text); cursor:pointer; font-weight:600; }
 .feedback-tabs button.active { background:var(--brand); border-color:var(--brand); color:#fff; }
 .feedback-tabs small { margin-left:4px; opacity:.75; }
+
+/* Bot de triagem */
+.triage-tags { display:flex; flex-wrap:wrap; gap:6px; margin:10px 0; }
+.triage-tags span { display:inline-flex; align-items:center; gap:5px; padding:3px 10px; border-radius:7px; background:var(--info-bg); color:var(--info-text); font-size:13px; font-weight:600; }
+.triage-tags [data-tone=danger] { background:var(--negative-bg); color:var(--negative-text); } .triage-tags [data-tone=warning] { background:var(--warning-bg); color:var(--warning-text); } .triage-tags [data-tone=done] { background:var(--positive-bg); color:var(--positive-text); }
+.ticket-talk { display:grid; gap:10px; margin:12px 0; padding:0; list-style:none; }
+.ticket-talk li { max-width:92%; padding:10px 14px; border-radius:12px; background:var(--surface-muted); } .ticket-talk li[data-bot=false] { justify-self:end; background:var(--info-bg); }
+.ticket-talk small { display:flex; align-items:center; gap:5px; color:var(--muted); font-size:12px; } .ticket-talk li p { margin:4px 0 0; font-size:14px; line-height:1.5; white-space:pre-line; overflow-wrap:anywhere; }
+.ticket-chat { display:grid; gap:10px; } .ticket-chat label { display:grid; gap:5px; font-size:14px; font-weight:600; } .ticket-chat textarea { box-sizing:border-box; width:100%; padding:9px 11px; border:1px solid var(--border); border-radius:8px; background:var(--surface); color:var(--text); font:400 14px/1.45 var(--app-font); resize:vertical; }
+.ticket-chat-actions { display:flex; flex-wrap:wrap; align-items:center; justify-content:flex-end; gap:8px; } .ticket-chat-actions > :first-child { margin-right:auto; } .ticket-chat-actions button { min-height:38px; padding:0 14px; }
+.feedback-sent { display:grid; gap:4px; } .feedback-sent .ticket-talk { max-height:min(46vh,420px); overflow-y:auto; }
+.triage-switch { display:inline-flex; align-items:center; gap:8px; margin-left:auto; font-size:14px; font-weight:500; cursor:pointer; } .triage-switch input { width:17px; height:17px; margin:0; accent-color:var(--brand); }

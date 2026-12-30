@@ -483,6 +483,8 @@ def init_db():
   CREATE TABLE IF NOT EXISTS assistant_log(id INTEGER PRIMARY KEY AUTOINCREMENT,step TEXT NOT NULL,feedback_id INTEGER,text TEXT NOT NULL,commit_id TEXT NOT NULL DEFAULT '',created_at TEXT NOT NULL,note TEXT NOT NULL DEFAULT '',noted_at TEXT NOT NULL DEFAULT '');
   CREATE TABLE IF NOT EXISTS report_images(id INTEGER PRIMARY KEY AUTOINCREMENT,feedback_id INTEGER,message_id INTEGER,user_id INTEGER NOT NULL,created_at TEXT NOT NULL,data BLOB NOT NULL);
   CREATE INDEX IF NOT EXISTS idx_report_images_feedback ON report_images(feedback_id);
+  CREATE TABLE IF NOT EXISTS feedback_messages(id INTEGER PRIMARY KEY AUTOINCREMENT,feedback_id INTEGER NOT NULL,user_id INTEGER NOT NULL,author TEXT NOT NULL,text TEXT NOT NULL,created_at TEXT NOT NULL);
+  CREATE INDEX IF NOT EXISTS idx_feedback_messages_feedback ON feedback_messages(feedback_id);
   CREATE INDEX IF NOT EXISTS idx_report_images_message ON report_images(message_id);
   CREATE TABLE IF NOT EXISTS user_feedback(
    id INTEGER PRIMARY KEY, author TEXT NOT NULL, module TEXT NOT NULL,
@@ -572,7 +574,7 @@ def init_db():
    CREATE INDEX IF NOT EXISTS idx_app_sessions_user ON app_sessions(user_id);
   ''')
   feedback_cols={r['name'] for r in c.execute('PRAGMA table_info(user_feedback)')}
-  for col,decl in [('author_user_id','INTEGER'),('assigned_to',"TEXT NOT NULL DEFAULT ''"),('resolution',"TEXT NOT NULL DEFAULT ''"),('updated_at',"TEXT NOT NULL DEFAULT ''"),('diagnostic',"TEXT NOT NULL DEFAULT ''")]:
+  for col,decl in [('triage',"TEXT NOT NULL DEFAULT ''"),('author_user_id','INTEGER'),('assigned_to',"TEXT NOT NULL DEFAULT ''"),('resolution',"TEXT NOT NULL DEFAULT ''"),('updated_at',"TEXT NOT NULL DEFAULT ''"),('diagnostic',"TEXT NOT NULL DEFAULT ''")]:
    if col not in feedback_cols: c.execute(f'ALTER TABLE user_feedback ADD COLUMN {col} {decl}')
   ensure_efficiency(c)
   ensure_admin_chat(c)  # na partida: separa os canais antes de chegar o próximo chamado
@@ -2868,6 +2870,107 @@ def feedback_diagnostic(c,user,title,description,client):
   'window':size,'browser':text(client.get('browser'),20),'uptime_minutes':uptime,'login_ready':ready,'backup':backup,'failures':mine,'server_errors':others,'page_errors':page,
   'similar':[item for _,item in sorted(similar,key=lambda pair:-pair[0])[:3]]}
 
+# Bot de triagem: regras fixas, sem IA. Só lê o sistema e conversa com quem abriu; nunca muda dados nem fecha chamado.
+TRIAGE_EMPTY={'TESTE','TESTES','TESTAR','TESTANDO','TESTA','PROBLEMA','PROBLEMAS','ERRO','ERROS','MELHORIA','MELHORIAS','SISTEMA','AJUDA','PARA','COM','QUE','NAO','UMA','DOS','DAS','VAMO','VAMOS','RESOLVER','FAVOR','POR'}
+TRIAGE_URGENT=re.compile(r'\bNAO (?:CONSIGO|CONSEGUI|CONSEGUIMOS|DEIXA|ABRE|SALVA|SALVOU|ENTRA|CARREGA|GRAVA|GRAVOU)\b|\b(?:SUMIU|SUMIRAM|PERDI|PERDEU|APAGOU|TRAVOU|TRAVADO|URGENTE|PARADO|FORA DO AR)\b')
+TRIAGE_VISUAL=re.compile(r'\b(?:TELA|FONTE|FONTES|TEXTO|TEXTOS|LETRA|LETRAS|COR|CORES|BOTAO|BOTOES|CORTAD[OA]S?|PISCANDO|LAYOUT|JANELA)\b')
+TRIAGE_ORDER=re.compile(r'\b(?:ORDEM|ORDENS|SERVICO|SERVICOS|RETORNO|RETORNOS|PROGRAMACAO)\b')
+TRIAGE_QUESTION=re.compile(r'^(?:COMO|ONDE|QUAL|QUANDO|POR ?QUE|POSSO|DA PRA|TEM COMO)\b|\bDUVIDA\b')
+TRIAGE_ASK={'detail':'O que você estava fazendo, em qual tela, e o que apareceu?','idea':'O que você quer mudar e em qual tela?','order':'Qual é o número da ordem?','team':'Qual é a equipe? Exemplo: P001M.','print':'Consegue mandar um print da tela?'}
+
+def triage_enabled(c): return app_setting(c,'triage_enabled','1')!='0'
+
+def triage_orders(c,text):
+ """Ordens citadas: número de 10 dígitos ou outro que exista no sistema."""
+ found=dict.fromkeys(re.findall(r'(?<!\d)(?<!\d[.,])\d{7,10}(?!\d|,\d)',text))
+ return [order for order in found if len(order)==10 or service_lookup(c,order)][:3]
+
+def triage_similar(c,fid,text):
+ """Resposta já dada em um caso realmente parecido, sem o nome de quem recebeu."""
+ words=feedback_words(text); best=None
+ for row in c.execute("SELECT id,title,description,resolution FROM user_feedback WHERE status='resolved' AND TRIM(COALESCE(resolution,''))<>'' AND id<>? ORDER BY id DESC LIMIT 300",(fid,)):
+  common=len(words&feedback_words(row['title']+' '+row['description'])); score=common/max(len(words),1)
+  if common>=3 and score>=.4 and (not best or score>best[0]): best=(score,row)
+ if not best: return None
+ # Trecho com ordem, data ou equipe só servia para aquele caso.
+ parts=[part.strip() for part in re.split(r'\n+',best[1]['resolution']) if part.strip() and not re.search(r'\d{5}|\d/\d|\b[PVTO]\d{3}M',part)]
+ answer=re.sub(r'^[A-ZÀ-Ý][a-zà-ÿ]+,\s*','',' '.join(parts)); answer=answer[:1].upper()+answer[1:]
+ if not answer: return None
+ return {'id':best[1]['id'],'text':answer if len(answer)<=420 else answer[:420].rsplit(' ',1)[0]+'...'}
+
+def triage_ticket(c,ticket,said='',images=0):
+ """Classifica o chamado e diz o que falta. `said` é o que a pessoa escreveu depois."""
+ text=' '.join((ticket['title'],ticket['description'],said)); key=' '.join(service_price_key(text).split()); problem=ticket['kind']=='problem'
+ try: diagnostic=json.loads(ticket['diagnostic'] or '{}')
+ except ValueError: diagnostic={}
+ orders=triage_orders(c,text); teams=[f'RS-OSO-{kind}{int(number):03d}M' for kind,number in re.findall(r'\b([PVTO])\s*-?\s*0*(\d{1,3})\s*M\b',text.upper())]
+ real={word for word in re.findall(r'[A-Z]{3,}',key) if re.search('[AEIOU]',word)}-TRIAGE_EMPTY
+ category='question' if '?' in text or TRIAGE_QUESTION.search(key) else ticket['kind']; missing=[]
+ if len(real)<4 and not orders: missing=['detail' if problem else 'idea']
+ elif problem:
+  about_order=TRIAGE_ORDER.search(key) and ticket['module'] in ('Meu dia','Calendário','Cadastro de serviços','Base de dados','Demandas extras','Pendências','SIPROG')
+  if about_order and not orders and not re.search(r'\bTOD[OA]S\b',key): missing.append('order')
+  if re.search(r'\bEQUIPE\b',key) and not teams and not orders: missing.append('team')
+  if TRIAGE_VISUAL.search(key) and not images and not about_order: missing.append('print')
+ failures=diagnostic.get('failures') or []; urgent=''
+ if problem and any(item.get('status',0)>=500 for item in failures): urgent='o servidor deu erro para esta pessoa'
+ elif problem and diagnostic and not diagnostic.get('login_ready',True): urgent='o login não estava funcionando'
+ elif problem and category!='question' and TRIAGE_URGENT.search(key): urgent='a pessoa pode estar parada'
+ return {'category':category,'urgent':urgent,'missing':missing,'orders':orders}
+
+def triage_tips(ticket):
+ """O que a própria pessoa pode tentar, só com o que o sistema registrou para ela."""
+ try: data=json.loads(ticket['diagnostic'] or '{}')
+ except ValueError: return []
+ if ticket['kind']!='problem': return []
+ failures=data.get('failures') or []; tips=[]
+ if data.get('version') and data.get('server_version') and data['version']!=data['server_version']: tips.append('Sua página estava em uma versão antiga. Atualize com F5 e tente de novo.')
+ if any(item.get('status')>=500 for item in failures): tips.append('Vi um erro do servidor na sua conta agora há pouco. Já foi junto no chamado.')
+ refused=next((item for item in reversed(failures) if item.get('status') in (400,403,409) and item.get('cause')),None)
+ if refused: tips.append('O sistema recusou uma ação sua: '+refused['cause'])
+ return tips
+
+def triage_say(c,fid,text):
+ c.execute("INSERT INTO feedback_messages(feedback_id,user_id,author,text,created_at) VALUES(?,0,'Bot do Sistema',?,?)",(fid,text[:4000],datetime.datetime.now(datetime.timezone.utc).isoformat(timespec='seconds')))
+
+def triage_order_text(c,user,orders): return [chat_command(c,user,'/ordem '+order) for order in orders]
+
+def triage_open(c,user,fid,images=0):
+ """Primeira resposta do bot. Devolve o resumo para o canal Chamados."""
+ ticket=c.execute('SELECT * FROM user_feedback WHERE id=?',(fid,)).fetchone(); data=triage_ticket(c,ticket,images=images)
+ facts=triage_order_text(c,user,data['orders']); tips=triage_tips(ticket); similar=None if data['missing'] in (['detail'],['idea']) else triage_similar(c,fid,ticket['title']+' '+ticket['description'])
+ data['help']=bool(tips or similar)
+ parts=[f'Recebi o chamado nº {fid} e já avisei os administradores.',*facts,*tips]
+ if similar: parts.append(f"Um caso parecido, o nº {similar['id']}, teve esta resposta:\n{similar['text']}")
+ if data['missing']: parts.append('Para resolver mais rápido, me responda aqui:\n'+'\n'.join('• '+TRIAGE_ASK[item] for item in data['missing']))
+ else: parts.append(('Enquanto isso, o botão "?" no topo tem o passo a passo das telas. ' if data['category']=='question' else 'Por enquanto não falta nada. ')+'A resposta aparece em Meus relatos.')
+ triage_say(c,fid,'\n\n'.join(parts)); c.execute('UPDATE user_feedback SET triage=? WHERE id=?',(json.dumps(data,ensure_ascii=False),fid))
+ label={'question':'dúvida','problem':'problema','improvement':'melhoria'}[data['category']]
+ return '\n'.join([f"Triagem: {label}"+(f". URGENTE: {data['urgent']}" if data['urgent'] else '')+'.']+(['Perguntei: '+' '.join(TRIAGE_ASK[item] for item in data['missing'])] if data['missing'] else [])
+  +facts+([f"Mostrei a resposta do nº {similar['id']}, que é parecido."] if similar else []))
+
+def triage_reply(c,user,ticket,text,solved,images=0):
+ """A pessoa respondeu: completa a triagem, consulta ordem nova e avisa os administradores. Não repete pergunta."""
+ fid=ticket['id']; said=' '.join(row['text'] for row in c.execute('SELECT text FROM feedback_messages WHERE feedback_id=? AND user_id<>0 ORDER BY id',(fid,)))
+ try: old=json.loads(ticket['triage'] or '{}')
+ except ValueError: old={}
+ data=triage_ticket(c,ticket,said,images); fresh=[order for order in data['orders'] if order not in old.get('orders',[])]
+ data['missing']=[item for item in data['missing'] if item in ('detail','idea') and not images]; data['help']=False; data['solved']=solved
+ facts=triage_order_text(c,user,fresh)
+ if solved: answer=['Que bom! Avisei os administradores, e eles encerram o chamado.']
+ elif ticket['status']=='resolved': answer=[*facts,'Este chamado já estava resolvido. Avisei os administradores para olharem de novo.']
+ elif data['missing']: answer=['Anotei. Se puder, conte com mais detalhes: '+TRIAGE_ASK[data['missing'][0]]]
+ else: answer=[*facts,'Obrigado! Juntei ao chamado e avisei os administradores.']
+ triage_say(c,fid,'\n\n'.join(answer)); c.execute('UPDATE user_feedback SET triage=? WHERE id=?',(json.dumps(data,ensure_ascii=False),fid))
+ note='disse que já resolveu' if solved else 'respondeu'
+ return '\n'.join([f"{user['display_name']} {note} no relato #{fid}"+(', que estava resolvido' if ticket['status']=='resolved' else '')+(f': {text[:300]}' if not solved else '.')]+facts)
+
+def with_messages(c,items):
+ ids=[item['id'] for item in items]; found={}
+ if ids:
+  for row in c.execute(f"SELECT id,feedback_id,user_id,author,text,created_at FROM feedback_messages WHERE feedback_id IN ({','.join('?'*len(ids))}) ORDER BY id",ids): found.setdefault(row['feedback_id'],[]).append({key:row[key] for key in ('id','author','text','created_at')}|{'bot':row['user_id']==0})
+ return [dict(item,messages=found.get(item['id'],[])) for item in items]
+
 def chat_notice(c,text,feedback_id=None):
  """Mensagem automática do sistema no chat dos administradores (user_id 0)."""
  ensure_admin_chat(c)
@@ -3986,7 +4089,7 @@ class Handler(BaseHTTPRequestHandler):
     or (profile=='supervisor' and self.user['can_export'] and self.user['can_view_values'] and path=='/api/services/export')
     or bool(re.fullmatch(r'/api/program-services/[0-9]+',path)) or bool(re.fullmatch(r'/api/(avatars|report-images)/[0-9]{1,9}',path)))
   elif method=='POST':
-   allowed=(path in ('/api/feedback','/api/account/tutorial','/api/account/appearance','/api/account/avatar','/api/presence/offline','/api/auth/change-password','/api/program-services/selection')
+   allowed=(path in ('/api/feedback','/api/feedback/message','/api/account/tutorial','/api/account/appearance','/api/account/avatar','/api/presence/offline','/api/auth/change-password','/api/program-services/selection')
     or (profile=='finance' and path in ('/api/finance/close','/api/finance/services','/api/finance/services/remove'))
     or (profile in ('planner','supervisor') and path in PROFILE_PLANNING_WRITE)
     or (profile=='supervisor' and path in ('/api/services/return','/api/services/return-bulk'))
@@ -4158,8 +4261,8 @@ class Handler(BaseHTTPRequestHandler):
    return send(self,200,{'feedback':count,'online':online})
   if path=='/api/feedback/mine':
    with database() as c:
-    rows=c.execute('SELECT id,module,kind,title,description,status,created_at,assigned_to,resolution,updated_at FROM user_feedback WHERE author_user_id=? ORDER BY id DESC LIMIT 100',(self.user['id'],)).fetchall()
-    items=with_images(c,rows)
+    rows=c.execute('SELECT id,module,kind,title,description,status,created_at,assigned_to,resolution,updated_at,triage FROM user_feedback WHERE author_user_id=? ORDER BY id DESC LIMIT 100',(self.user['id'],)).fetchall()
+    items=with_messages(c,with_images(c,rows))
    return send(self,200,{'items':items})
   if path=='/api/feedback':
    return self._get_feedback(q)
@@ -4375,8 +4478,8 @@ class Handler(BaseHTTPRequestHandler):
   with database() as c:
    rows=c.execute('SELECT * FROM user_feedback WHERE id<? ORDER BY id DESC LIMIT 51' if before else
     'SELECT * FROM user_feedback ORDER BY id DESC LIMIT 51',(before,) if before else ()).fetchall()
-   items=with_images(c,rows[:50])
-  return send(self,200,{'items':items,'next':rows[49]['id'] if len(rows)>50 else None})
+   items=with_messages(c,with_images(c,rows[:50])); bot=triage_enabled(c)
+  return send(self,200,{'items':items,'next':rows[49]['id'] if len(rows)>50 else None,'bot':bot})
 
  def _get_measurement(self, path, q):
   period=None
@@ -4889,6 +4992,13 @@ class Handler(BaseHTTPRequestHandler):
     return self._post_account_avatar(p)
    if path=='/api/feedback':
     return self._post_feedback(p)
+   if path=='/api/feedback/message':
+    return self._post_feedback_message(p)
+   if path=='/api/admin/triage':
+    if not self._require_admin(): return
+    if type(p.get('enabled')) is not bool: raise InvalidRequest('Pedido inválido.')
+    with database() as c: set_app_setting(c,'triage_enabled','1' if p['enabled'] else '0')
+    return send(self,200,{'ok':True,'bot':p['enabled']})
 
    if path in ('/api/services/exclude','/api/services/restore') and not self._require_admin(): return
    if path=='/api/program-services/selection':
@@ -5206,8 +5316,37 @@ class Handler(BaseHTTPRequestHandler):
    # O diagnóstico ajuda, mas nunca impede o chamado de ser aberto.
    try: c.execute('UPDATE user_feedback SET diagnostic=? WHERE id=?',(json.dumps(feedback_diagnostic(c,self.user,title,description,p.get('client')),ensure_ascii=False),fid))
    except Exception: LOGGER.exception('Falha ao montar o diagnóstico do relato %s',fid)
-   chat_notice(c,f"Novo relato #{fid} ({'problema' if kind=='problem' else 'melhoria'}{' · '+module.strip() if module.strip() else ''}) de {self.user['display_name']}: {title.strip()}. Quem assume?",fid)
-  return send(self,201,{'ok':True})
+   summary=''; answer=[]
+   # O bot também nunca impede: se ele falhar, o chamado segue como antes.
+   if triage_enabled(c):
+    try:
+     c.execute('SAVEPOINT triage'); summary='\n'+triage_open(c,self.user,fid,len(images)); c.execute('RELEASE triage')
+     answer=with_messages(c,[{'id':fid}])[0]['messages']
+    except Exception: summary=''; c.execute('ROLLBACK TO triage'); LOGGER.exception('Falha na triagem do relato %s',fid)
+   triage=c.execute('SELECT triage FROM user_feedback WHERE id=?',(fid,)).fetchone()['triage']
+   chat_notice(c,f"Novo relato #{fid} ({'problema' if kind=='problem' else 'melhoria'}{' · '+module.strip() if module.strip() else ''}) de {self.user['display_name']}: {title.strip()}. Quem assume?{summary}",fid)
+  return send(self,201,{'ok':True,'id':fid,'messages':answer,'triage':triage})
+
+ def _post_feedback_message(self, p):
+  fid,text,solved=p.get('id'),p.get('text'),p.get('solved',False)
+  if type(fid) is not int or not 0<fid<2**63 or not isinstance(text,str) or not 1<=len(text.strip())<=2000 or type(solved) is not bool: raise InvalidRequest('Escreva a resposta, com até 2.000 letras.')
+  images=report_images(p.get('images')); text=text.strip()
+  with database() as c:
+   c.execute('BEGIN IMMEDIATE')
+   ticket=c.execute('SELECT * FROM user_feedback WHERE id=? AND author_user_id=?',(fid,self.user['id'])).fetchone()
+   if not ticket: return send(self,404,{'error':'Relato não encontrado.'})
+   if c.execute('SELECT COUNT(*) FROM feedback_messages WHERE feedback_id=? AND user_id<>0',(fid,)).fetchone()[0]>=30: return send(self,409,{'error':'Este chamado já tem muitas mensagens. Abra um novo.'})
+   now=datetime.datetime.now(datetime.timezone.utc).isoformat(timespec='seconds')
+   c.execute('INSERT INTO feedback_messages(feedback_id,user_id,author,text,created_at) VALUES(?,?,?,?,?)',(fid,self.user['id'],self.user['display_name'],text,now))
+   save_report_images(c,images,self.user['id'],feedback_id=fid); c.execute('UPDATE user_feedback SET updated_at=? WHERE id=?',(now,fid))
+   notice=f"{self.user['display_name']} respondeu no relato #{fid}: {text[:300]}"
+   if triage_enabled(c):
+    try:
+     c.execute('SAVEPOINT triage'); notice=triage_reply(c,self.user,ticket,text,solved,c.execute('SELECT COUNT(*) FROM report_images WHERE feedback_id=?',(fid,)).fetchone()[0]); c.execute('RELEASE triage')
+    except Exception: c.execute('ROLLBACK TO triage'); LOGGER.exception('Falha na triagem da resposta ao relato %s',fid)
+   chat_notice(c,notice,fid)
+   item=with_messages(c,with_images(c,c.execute('SELECT id,triage FROM user_feedback WHERE id=?',(fid,)).fetchall()))[0]
+  return send(self,201,{'ok':True,**item})
 
  def _post_program_services_selection(self, p):
   ids=p.get('ids')

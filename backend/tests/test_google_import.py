@@ -974,6 +974,47 @@ class GoogleImportTest(unittest.TestCase):
             self.assertEqual(state(name), {"done": 0, "total": 5, "show": True})
         self.assertEqual(act("x")[0], 400); self.assertEqual(self.call("/account/tutorial")[0], 401)
 
+    def test_triage_bot_talks_only_with_the_author(self):
+        send = lambda title, description, kind="problem", module="Cadastro de serviços", user="usuario", **extra: self.call("/feedback", user, {"kind": kind, "title": title, "description": description, "module": module, **extra})
+        last = lambda answer: answer[1]["messages"][-1]["text"]
+        with closing(self.app.connect()) as db, db:
+            batch = db.execute("INSERT INTO import_batches(file_name,sheet_name,total_rows,created_at) VALUES('a','a',1,'2026-12-01')").lastrowid
+            db.execute("INSERT INTO services(batch_id,source_row,source_payload,execution_order,imported_at) VALUES(?,1,?,'6001999001','2026-12-01')", (batch, json.dumps({"ORDEM DE EXECUÇÃO": "6001999001"})))
+            db.execute("INSERT INTO program_services(execution_order,team_code,scheduled_date,status,created_at,updated_at) VALUES('6001999001','RS-OSO-P001M','2027-01-05','','x','x')")
+            before = [tuple(row) for row in db.execute("SELECT * FROM program_services")]
+        # vago: só pede detalhes
+        vague = send("teste", "teste"); self.assertEqual(vague[0], 201)
+        self.assertEqual(json.loads(vague[1]["triage"])["missing"], ["detail"]); self.assertIn("O que você estava fazendo", last(vague))
+        # falta a ordem; a resposta traz onde ela está e não repete a pergunta
+        first = send("Remover não funciona", "excluir um serviço e ele continua no dia da equipe"); fid = first[1]["id"]
+        self.assertEqual(json.loads(first[1]["triage"])["missing"], ["order", "team"])
+        reply = self.call("/feedback/message", "usuario", {"id": fid, "text": "é a 6001999001, da P001M"}); self.assertEqual(reply[0], 201)
+        self.assertIn("05/01/2027, RS-OSO-P001M", last(reply)); self.assertNotIn("Qual é", last(reply)); self.assertEqual(json.loads(reply[1]["triage"])["missing"], [])
+        again = self.call("/feedback/message", "usuario", {"id": fid, "text": "mais uma coisa da 6001999001"}); self.assertNotIn("05/01/2027", last(again))
+        # urgência, dúvida e aviso no canal dos administradores
+        urgent = send("Não consigo salvar", "não consigo salvar a ordem 6001999001 desde cedo"); self.assertTrue(json.loads(urgent[1]["triage"])["urgent"])
+        self.assertEqual(json.loads(send("Folga", "Como faço para lançar a folga da equipe P002M?")[1]["triage"])["category"], "question")
+        chat = [row["text"] for row in self.call("/admin/chat?after=0", "admin-a")[1]["messages"]]
+        self.assertTrue(any("URGENTE" in text for text in chat)); self.assertTrue(any("respondeu no relato" in text and "6001999001" in text for text in chat))
+        # caso parecido já respondido, sem o nome de quem recebeu
+        self.call(f"/feedback/{fid}", "admin-a", {"status": "resolved", "resolution": "Gilmar, ela já tinha retorno. Use Reprogramar.\n\nEra a 6001999001 da P001M."}, method="PUT")
+        similar = send("Remover não funciona de novo", "excluir um serviço e ele continua no dia da equipe")
+        self.assertIn("Ela já tinha retorno. Use Reprogramar.", last(similar)); self.assertNotIn("Gilmar", last(similar)); self.assertNotIn("6001999001", last(similar)); self.assertTrue(json.loads(similar[1]["triage"])["help"])
+        solved = self.call("/feedback/message", "usuario", {"id": similar[1]["id"], "text": "Isso resolveu.", "solved": True}); self.assertTrue(json.loads(solved[1]["triage"])["solved"])
+        items = {row["id"]: row for row in self.call("/feedback", "admin-a")[1]["items"]}
+        self.assertEqual(items[similar[1]["id"]]["status"], "open")  # o bot nunca fecha
+        # só o autor responde; entrada estranha é recusada
+        self.assertEqual(self.call("/feedback/message", "admin-a", {"id": fid, "text": "oi"})[0], 404); self.assertEqual(self.call("/feedback/message", None, {"id": fid, "text": "oi"})[0], 401)
+        for wrong in ({"id": "1", "text": "a"}, {"id": fid, "text": " "}, {"id": fid, "text": "a" * 2001}, {"id": fid, "text": "a", "solved": 1}):
+            self.assertEqual(self.call("/feedback/message", "usuario", wrong)[0], 400)
+        # falha do bot não impede o chamado; desligado, tudo segue como antes
+        with patch.object(self.app, "triage_ticket", side_effect=RuntimeError):
+            self.assertEqual((send("Mapa", "os postes não aparecem no mapa")[1]["messages"], self.call("/feedback/message", "usuario", {"id": fid, "text": "oi"})[0]), ([], 201))
+        self.assertEqual(self.call("/admin/triage", "usuario", {"enabled": False})[0], 403); self.assertEqual(self.call("/admin/triage", "admin-a", {"enabled": False})[0], 200)
+        self.assertEqual(send("Mapa", "os postes não aparecem no mapa")[1]["messages"], []); self.assertFalse(self.call("/feedback", "admin-a")[1]["bot"])
+        with closing(self.app.connect()) as db:
+            self.assertEqual([tuple(row) for row in db.execute("SELECT * FROM program_services")], before)
+
     def test_feedback_diagnostic(self):
         message = {"kind": "problem", "title": "Calendário não abre programação", "description": "Cliquei no calendário e a programação sumiu", "module": "Calendário"}
         latest = lambda: self.call("/feedback", "admin-a")[1]["items"][0]
