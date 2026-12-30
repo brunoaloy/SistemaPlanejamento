@@ -1,3 +1,4 @@
+import { lazy, Suspense } from 'react';
 import ServiceFilters from './ServiceFilters';
 import HeaderSlot from './HeaderSlot';
 import {
@@ -63,7 +64,7 @@ import { OperationalIntelligence, AgentPanel } from './Intelligence';
 import SmartPlanning from './SmartPlanning';
 import { ConfigurableTable } from './TablePreferences';
 import { WorkspaceTools, AccountMenu } from './WorkspaceTools';
-import OperationsCenter from './OperationsCenter';
+const OperationsCenter=lazy(()=>import('./OperationsCenter'));
 import { ActivityCenter, OrderTimeline } from './ActivityCenter';
 import AdminChat from './AdminChat';
 import { claimPoint, keptValue, restoreScroll, savePoint, useKeep, useKept } from './shared/keep';
@@ -91,15 +92,15 @@ import {
 } from './returnBulkGrid';
 import { ImportedRow, readWorkbook } from './importWorkbook';
 import { goalPercent } from './teamGoals';
-import WeeklyReports from './WeeklyReports';
+const WeeklyReports=lazy(()=>import('./WeeklyReports'));
 import Assistant from './Assistant';
 import Overview, { TransitionCountdown } from './Overview';
 import PresentationMode from './PresentationMode';
 import EmergencyCalendar from './EmergencyCalendar';
 import ServiceValues from './ServiceValues';
-import ProductionSheet from './ProductionSheet';
-import ServiceBudget from './ServiceBudget';
-import FinanceClosing from './FinanceClosing';
+const ProductionSheet=lazy(()=>import('./ProductionSheet'));
+const ServiceBudget=lazy(()=>import('./ServiceBudget'));
+const FinanceClosing=lazy(()=>import('./FinanceClosing'));
 import { monday, iso, isoWeekInfo, br, todayISO, DAYS } from './calendarDates';
 import {
   type AuthMode,
@@ -859,7 +860,7 @@ setProgramConflict(false);setModalDirty(false);setEditing(p);setOs(p.execution_o
  // Mantém a presença de todos os usuários atualizada enquanto a página estiver aberta.
  useEffect(()=>{
   if(!currentUser)return;
-  const timer=window.setInterval(()=>{void fetch('/api/auth/me').catch(()=>undefined)},20000);
+  const timer=window.setInterval(()=>{if(!document.hidden)void fetch('/api/auth/me').catch(()=>undefined)},20000);
   // Ao fechar a aba, avisa o servidor para sair da lista de online na hora.
   const leave=()=>{if(isUpdating())return;try{navigator.sendBeacon('/api/presence/offline')}catch{/* sem suporte */}};
   window.addEventListener('pagehide',leave);
@@ -869,6 +870,7 @@ setProgramConflict(false);setModalDirty(false);setEditing(p);setOs(p.execution_o
   if(currentUser?.role!=='admin'){setOpenReportsCount(0);return;}
   const controller=new AbortController();
   const poll=async()=>{
+   if(document.hidden)return;
    try{const response=await fetch('/api/admin/notifications',{signal:controller.signal});if(response.ok){const data=await response.json();setOpenReportsCount(data.feedback||0);announceOnline(data.online||[])
     if(data.backup_warning && backupAlert.current!==data.backup_warning){setNotice(data.backup_warning);window.setTimeout(()=>setNotice(current=>current===data.backup_warning?'':current),12000)}
     backupAlert.current=data.backup_warning||'';}}catch{/* A próxima consulta tenta novamente. */}
@@ -1065,17 +1067,17 @@ setProgramConflict(false);setModalDirty(false);setEditing(p);setOs(p.execution_o
  </header>
  {notice&&<div className="notice"><CheckCircle2 size={16}/>{notice}<button onClick={()=>setNotice('')}><X size={15}/></button></div>}
  {['planner','supervisor'].includes(currentUser.profile||'')&&section!=='Apresentação'&&<ShutdownNotice key={currentUser.id} mine={currentUser.team_codes||[]} pinned={section==='Meu dia'} onOpenDay={openCalendarDay}/>}
- {section==='Relatórios'&&<WeeklyReports allowExport={!currentUser.profile||!!currentUser.can_export} initialWeek={reportStart} revision={reportRevision} onOpenOrder={openProgramById}/> }
+ {section==='Relatórios'&&<Suspense fallback={<p role="status">Carregando…</p>}><WeeklyReports allowExport={!currentUser.profile||!!currentUser.can_export} initialWeek={reportStart} revision={reportRevision} onOpenOrder={openProgramById}/></Suspense> }
  {section==='Meu dia'&&<MyDay canPlan={canPlan} canReturn={canReturn} chatUnread={chatUnread} editorOpen={showAdd||!!returning} onNavigate={setSection} onOpenOrder={id=>void openProgramById(id)} onReturn={id=>void openReturnById(id)} onOpenDay={openCalendarDay} onHistory={setTimelineOrder} onProgram={scheduleFromMap} admin={currentUser?.role==='admin'} onHandoffs={()=>{setCadastroView('repasses');setSection('Cadastro de serviços')}}/>}
  {section==='Visão Geral'&&profileSectionAllowed(currentUser,section)&&<Overview onTeam={(team,days)=>{
     setSearch('');setTeamFilter([team]);setDateFilter(days);setStatusFilter([]);setOriginFilter([]);setPlannerFilter('');
     setCadastroView('todos');setCadastroPage(0);setSection('Cadastro de serviços');
   }} onOpenCalendar={openCalendarDay} onOpenPending={()=>setSection('Pendências')} onOpenReports={day=>{setWeek(monday(new Date(`${day}T12:00:00`)));setSection('Relatórios')}}/>}
  {section==='Agenda de emergências'&&<EmergencyCalendar/>}
- {section==='Fechamento'&&profileSectionAllowed(currentUser,section)&&<FinanceClosing admin={currentUser.role==='admin'} allowExport={!currentUser.profile||!!currentUser.can_export} onNotice={setNotice}/>}
+ {section==='Fechamento'&&profileSectionAllowed(currentUser,section)&&<Suspense fallback={<p role="status">Carregando…</p>}><FinanceClosing admin={currentUser.role==='admin'} allowExport={!currentUser.profile||!!currentUser.can_export} onNotice={setNotice}/></Suspense>}
  {section==='Valores'&&<ServiceValues/>}
- {section==='Produção'&&<ProductionSheet calendarTeams={teams.map(team=>team.code)}/>}
- {section==='Orçamento'&&<ServiceBudget allowExport={!currentUser.profile||!!currentUser.can_export} teamCodes={teams.map(team=>team.code)}/>}
+ {section==='Produção'&&<Suspense fallback={<p role="status">Carregando…</p>}><ProductionSheet calendarTeams={teams.map(team=>team.code)}/></Suspense>}
+ {section==='Orçamento'&&<Suspense fallback={<p role="status">Carregando…</p>}><ServiceBudget allowExport={!currentUser.profile||!!currentUser.can_export} teamCodes={teams.map(team=>team.code)}/></Suspense>}
  {section==='Calendário'?<><div className="cal-head">
   <div className="cal-nav"><button type="button" aria-label="Período anterior" onClick={()=>moveCalendarPeriod(-1)}><ChevronLeft/></button><button type="button" aria-label="Próximo período" onClick={()=>moveCalendarPeriod(1)}><ChevronRight/></button>
    <h2>{monthTitle(calendarStart)}</h2><span>{calendarPeriod==='month'?`${calendarDates.length} dias`:calendarPeriod==='day'?dayTitle(calendarStart):rangeTitle(calendarStart,calendarEnd)}</span>
@@ -1251,7 +1253,7 @@ setProgramConflict(false);setModalDirty(false);setEditing(p);setOs(p.execution_o
  {section==='Versões'&&<section className="panel"><h2>Histórico de versões</h2><h3>V1.3.0</h3><ul><li>Aparência por conta: temas prontos, cor principal, menu, fundo, letra, tamanho do texto e cantos.</li><li>Inteligência operacional com produtividade, metas e comparação entre períodos</li><li>Planejamento inteligente com sugestão de distribuição por capacidade e disponibilidade das equipes</li><li>Agente moderador com análise local por IA (Ollama), sem envio de dados para fora da empresa</li></ul><h3>V1.2.0</h3><ul><li>Central operacional e indicador de relatos</li><li>Desprogramação com histórico e permissões de supervisor</li><li>Proteções adicionais de autenticação e atualização da biblioteca Excel</li></ul><h3>V1.1.44</h3><p>Calendário, produção, orçamento, relatórios, SIPROG, integração com planilhas e perfis de acesso.</p></section>}
  {section==='Atualizar sistema'&&currentUser.role==='admin'&&<SyncCenter onSynced={async()=>{await refresh();setReportRevision(value=>value+1)}}/>}
  {section==='Pendências'&&<PendingCenter userId={currentUser.id} canViewValues={!currentUser.profile||!!currentUser.can_view_values} teams={teams.map(team=>team.code)} onOpenOrder={openProgramById} onReturn={canReturn?id=>void openReturnById(id):undefined} editorOpen={showAdd||!!returning}/>}
- {section==='Central operacional'&&currentUser.role==='admin'&&<OperationsCenter onOpenOrder={openProgramById}/>}
+ {section==='Central operacional'&&currentUser.role==='admin'&&<Suspense fallback={<p role="status">Carregando…</p>}><OperationsCenter onOpenOrder={openProgramById}/></Suspense>}
 {section==='Chat dos admins'&&currentUser.role==='admin'&&<AdminChat onPhoto={()=>setCurrentUser(user=>user&&{...user,avatar_version:Math.floor(Date.now()/1000)})} online={onlineUsers} sound={chatSound==='on'} onSound={on=>setChatSound(on?'on':'off')} editorOpen={showAdd||!!returning} onReturn={id=>void openReturnById(id)} onOpenOrder={id=>void openProgramById(id)} onOrder={setTimelineOrder} onOpenReports={()=>setSection('Relatos')}/>}
  {section==='Inteligência operacional'&&profileSectionAllowed(currentUser,section)&&<OperationalIntelligence onOpenOrder={id=>void openProgramById(id)}/>}
  {section==='Planejamento inteligente'&&profileSectionAllowed(currentUser,section)&&<SmartPlanning teams={teams.filter(team=>team.category==='primaria'&&(!currentUser.profile||currentUser.team_codes?.includes(team.code))).map(team=>team.code)} submit={submitProgramming} onAdjust={scheduleFromMap} onChanged={()=>void refresh()}/>}

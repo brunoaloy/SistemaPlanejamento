@@ -192,6 +192,7 @@ def account_profile_options(c,p,profile):
 _runtime_started=time.monotonic()
 _runtime_lock=threading.Lock()
 _runtime_samples=deque(maxlen=500)
+_feature_samples={key:deque(maxlen=120) for key in ('calendar','reports','services','program-services','my-day','extra-demands','unavailabilities','dashboard')}
 _runtime_totals={'requests':0,'errors':0}
 _recent_failures=deque(maxlen=80)  # recusas e erros recentes, para o diagnóstico dos chamados
 _runtime_cpu=(time.monotonic(),time.process_time())
@@ -204,7 +205,8 @@ def runtime_metrics():
   cpu_percent=round(100*(cpu-previous_cpu)/max(0.01,now-previous_time),1)
   _runtime_cpu=(now,cpu)
   samples=sorted(_runtime_samples)
-  result={**_runtime_totals,'uptime_seconds':int(now-_runtime_started),'cpu_percent':cpu_percent,
+  features={key:{'count':len(q),'p95':round(sorted(q)[math.ceil(.95*len(q))-1],1)} for key,q in _feature_samples.items() if q}
+  result={**_runtime_totals,'features':features,'uptime_seconds':int(now-_runtime_started),'cpu_percent':cpu_percent,
    'p95_ms':round(samples[max(0,math.ceil(len(samples)*.95)-1)],1) if samples else None}
  result['working_set_bytes']=None
  if os.name=='nt':
@@ -526,6 +528,8 @@ def init_db():
    si TEXT NOT NULL DEFAULT '', reason_observation TEXT NOT NULL DEFAULT 'ACIONAMENTO EMERGENCIAL',
    status TEXT NOT NULL DEFAULT 'Pendente', month TEXT NOT NULL DEFAULT '',
    created_by TEXT NOT NULL, created_at TEXT NOT NULL, updated_by TEXT NOT NULL DEFAULT '', updated_at TEXT NOT NULL);
+  CREATE TABLE IF NOT EXISTS report_epoch(id INTEGER PRIMARY KEY CHECK(id=1),version INTEGER NOT NULL DEFAULT 0);
+  INSERT OR IGNORE INTO report_epoch(id) VALUES(1);
   CREATE TABLE IF NOT EXISTS operation_recovery(
    id TEXT PRIMARY KEY,kind TEXT NOT NULL,action TEXT NOT NULL,actor TEXT NOT NULL,stamp TEXT NOT NULL,
    previous TEXT NOT NULL,current TEXT NOT NULL,restored_at TEXT NOT NULL DEFAULT '',restored_by TEXT NOT NULL DEFAULT '');
@@ -678,6 +682,10 @@ def init_db():
   for t in PRIMARY_TEAMS: c.execute("INSERT OR IGNORE INTO teams(code,name,category) VALUES(?,?, 'primaria')",(t,t))
   for t in SPECIAL_TEAMS: c.execute("INSERT OR IGNORE INTO teams(code,name,category) VALUES(?,?, 'especial')",(t,t))
 
+  # Identificadores internos fixos. A revisão acompanha o commit/rollback da gravação.
+  for table in ('program_services','services','extra_demands','service_price_catalog','unavailabilities','service_returns','service_plan_links','service_base_exclusions','teams'):
+   for action in ('INSERT','UPDATE','DELETE'):
+    c.execute(f'CREATE TRIGGER IF NOT EXISTS epoch_{table}_{action} AFTER {action} ON {table} BEGIN UPDATE report_epoch SET version=version+1 WHERE id=1; END')
  migrate_db()
 
 
@@ -781,7 +789,7 @@ def current_program_return(c, os):
  latest=max(programs,key=lambda x:(str(x.get('scheduled_date') or ''),str(x.get('program_created_at') or ''),int(x.get('program_service_id') or 0)))
  return latest if latest.get('history_id') is not None else None
 
-def current_program_state_maps(c, execution_orders):
+def current_program_state_maps(c, execution_orders,by_date=False):
  # Resolve o status de várias ordens em consultas agrupadas, evitando uma
  # consulta SQL por registro quando a Base de Dados carrega milhares de linhas.
  orders=list(dict.fromkeys(str(x or '').strip() for x in execution_orders if str(x or '').strip()))
@@ -815,7 +823,7 @@ def current_program_state_maps(c, execution_orders):
    if executed:
     returns[os]=max(executed,key=lambda x:(str(x.get('scheduled_date') or ''),str(x.get('changed_at') or ''),int(x.get('history_id') or 0)))
    else:
-    latest=latest_programs[os]
+    latest=max(programs,key=lambda x:(str(x.get("scheduled_date") or ""),str(x.get("program_created_at") or ""),int(x.get("program_service_id") or 0))) if by_date else latest_programs[os]
     returns[os]=latest if latest and latest.get('history_id') is not None else None
  return returns,latest_programs
 
@@ -1188,23 +1196,42 @@ def create_session(c,user_id):
  return token,expires
 def add_history(c,sid,team,date,status,reason,actor,change_type):
  c.execute('INSERT INTO schedule_history(program_service_id,team_code,scheduled_date,created_at,status,reason,changed_by,change_type) VALUES(?,?,?,?,?,?,?,?)',(sid,team or '',date or '',datetime.datetime.now().isoformat(timespec='seconds'),status or '',reason or '',actor,change_type))
-def service_order_audit_history(c, execution_order):
+def grouped_history(c,orders):
+ result={order:[[],[],[],[]] for order in orders}
+ if not result: return result
+ keys=(json.dumps(list(result)),)
+ for index,query in enumerate((
+  'SELECT execution_order,id,status,reason,observation,changed_by,changed_at,team_code,scheduled_date,program_service_id FROM service_return_history WHERE execution_order IN (SELECT value FROM json_each(?))',
+  'SELECT execution_order,id,reason,excluded_by,excluded_at FROM service_base_exclusions WHERE execution_order IN (SELECT value FROM json_each(?))',
+  "SELECT execution_order,id,old_payload,new_payload,changed_by,changed_at,change_type FROM service_edit_history WHERE execution_order IN (SELECT value FROM json_each(?)) AND change_type IN ('base_exclusion','base_restore') ORDER BY id",
+  "SELECT execution_order,id,old_payload,new_payload,changed_by,changed_at FROM service_edit_history WHERE execution_order IN (SELECT value FROM json_each(?)) AND change_type='geo_novo' ORDER BY id",
+ )):
+  for row in c.execute(query,keys):
+   item=dict(row)
+   order=item.pop('execution_order')
+   result[order][index].append(item)
+ return {order:format_history(events) for order,events in result.items()}
+
+def service_order_audit_history(c,execution_order):
+ return grouped_history(c,[execution_order])[execution_order]
+
+def format_history(events):
  # Junta retornos operacionais e exclusões da Base de Dados apenas para exibição.
  # A exclusão não entra em service_return_history, portanto nunca altera o status operacional.
  history=[{**dict(x),'status':normalize_return_status(x['status']),'event_type':'return'}
-  for x in c.execute('SELECT id,status,reason,observation,changed_by,changed_at,team_code,scheduled_date,program_service_id FROM service_return_history WHERE execution_order=?',(execution_order,)).fetchall()]
+  for x in events[0]]
  history.extend([{
   'id':f"base-exclusion-{x['id']}",'status':'Excluída da Base de Dados','reason':x['reason'],
   'observation':'Registro ocultado somente na Base de Dados. Calendário e Cadastro de Serviços foram preservados.',
   'changed_by':x['excluded_by'],'changed_at':x['excluded_at'],'team_code':'','scheduled_date':'',
   'program_service_id':None,'event_type':'base_exclusion'
- } for x in c.execute('SELECT id,reason,excluded_by,excluded_at FROM service_base_exclusions WHERE execution_order=?',(execution_order,)).fetchall()])
- for edit in c.execute("SELECT id,old_payload,new_payload,changed_by,changed_at,change_type FROM service_edit_history WHERE execution_order=? AND change_type IN ('base_exclusion','base_restore') ORDER BY id",(execution_order,)).fetchall():
+ } for x in events[1]])
+ for edit in events[2]:
   if edit['change_type']=='base_exclusion':
    history.append({'id':f"base-exclusion-audit-{edit['id']}",'status':'Excluída da Base de Dados','reason':'Exclusão administrativa da listagem da Base de Dados.','observation':'Cadastro de Serviços e Calendário preservados.','changed_by':edit['changed_by'],'changed_at':edit['changed_at'],'team_code':'','scheduled_date':'','program_service_id':None,'event_type':'base_exclusion'})
   else:
    history.append({'id':f"base-restore-{edit['id']}",'status':'Restaurada à Base de Dados','reason':'Restauração administrativa da listagem da Base de Dados.','observation':'A ordem voltou a aparecer na Base de Dados.','changed_by':edit['changed_by'],'changed_at':edit['changed_at'],'team_code':'','scheduled_date':'','program_service_id':None,'event_type':'base_restore'})
- for edit in c.execute("SELECT id,old_payload,new_payload,changed_by,changed_at FROM service_edit_history WHERE execution_order=? AND change_type='geo_novo' ORDER BY id",(execution_order,)).fetchall():
+ for edit in events[3]:
   try: old_value=json.loads(edit['old_payload']).get('GEO NOVO','')
   except Exception: old_value=''
   try: new_value=json.loads(edit['new_payload']).get('GEO NOVO','')
@@ -1218,6 +1245,28 @@ def service_order_audit_history(c, execution_order):
   # Em empates de segundo, mostra o evento administrativo antes do retorno.
   return (stamp,1 if item.get('event_type')=='base_exclusion' else 0,int(str(item.get('id') or '0').split('-')[-1]) if str(item.get('id') or '0').split('-')[-1].isdigit() else 0)
  return sorted(history,key=history_key,reverse=True)
+
+def calendar_rows(c,rows):
+ if not rows: return []
+ orders=list(dict.fromkeys(row['execution_order'] for row in rows))
+ sources=latest_service_payloads(c,orders)
+ histories=grouped_history(c,orders)
+ returns,_=current_program_state_maps(c,orders,by_date=True)
+ completed={r[0] for r in c.execute("SELECT DISTINCT execution_order FROM program_services WHERE status='Executado' AND execution_order IN (SELECT value FROM json_each(?))",(json.dumps(orders),))}
+ result=[]
+ for row in rows:
+  key=row['execution_order']
+  source=sources.get(key)
+  lookup=None
+  if source is not None:
+   state=returns.get(key)
+   lookup={**program_lookup_fields(source),'coordinates':coordinates(source),
+    'retorno':{k:v for k,v in state.items() if k!='execution_order'} if state else None}
+  history=histories[key]
+  result.append({**dict(row),'lookup':lookup,'return_history':history,
+   'program_return_history':[h for h in history if h['event_type']=='return' and h['program_service_id']==row['id']],
+   'completed_elsewhere':key in completed and not str(row['status'] or '').strip()})
+ return attach_last_return(c,result)
 
 def out(c,row):
  d=dict(row)
@@ -2477,6 +2526,22 @@ def meeting_extras(c,start,end):
   elif start<=day<=end:
    records.append({**dict(row),'report_date':day})
  return records,undated,shared
+
+_report_cache={}
+_report_lock=threading.Lock()
+
+def meeting_report(c,start,end,packs,details=False):
+ # O chamador já abriu uma transação de leitura. Dados independentes de perfil.
+ version=c.execute('SELECT version FROM report_epoch WHERE id=1').fetchone()[0]
+ key=(str(DB),version,datetime.date.today(),start,end,tuple(packs),details)
+ with _report_lock:
+  stamp,result=_report_cache.get(key,(0,None))
+  if result is not None and time.monotonic()-stamp<20: return result
+ result=weekly_report(c,start,end,include_details=details,meeting=True,packs=packs)
+ with _report_lock:
+  if len(_report_cache)>=6: _report_cache.pop(next(iter(_report_cache)))
+  _report_cache[key]=(time.monotonic(),result)
+ return result
 
 def weekly_report(c,start,end,include_details=False,meeting=False,packs=()):
  first=datetime.date.fromisoformat(start)
@@ -4167,6 +4232,8 @@ class Handler(BaseHTTPRequestHandler):
    if self._response_status is not None:
     elapsed=(time.monotonic()-self._request_started)*1000
     with _runtime_lock:
+     feature=getattr(self,'path','').partition('?')[0].split('/')[2:3]
+     if feature and feature[0] in _feature_samples: _feature_samples[feature[0]].append(elapsed)
      _runtime_samples.append(elapsed); _runtime_totals['requests']+=1
      if self._response_status>=500: _runtime_totals['errors']+=1
  def send_response(self,code,message=None):
@@ -4926,7 +4993,7 @@ class Handler(BaseHTTPRequestHandler):
   try: packs=report_packs(q)
   except InvalidRequest as error: return send(self,400,{'error':str(error)})
   c.execute('BEGIN')
-  return send(self,200,weekly_report(c,date,date,include_details=True,meeting=True,packs=packs))
+  return send(self,200,meeting_report(c,date,date,packs,True))
 
  def _get_reports_weekly(self, c, q):
   try:
@@ -4937,7 +5004,7 @@ class Handler(BaseHTTPRequestHandler):
   except InvalidRequest as error:
    return send(self,400,{'error':str(error)})
   c.execute('BEGIN')
-  return send(self,200,weekly_report(c,start,end,meeting=True,packs=packs))
+  return send(self,200,meeting_report(c,start,end,packs))
 
  def _get_overview(self, c, q):
   try:
@@ -4997,9 +5064,10 @@ class Handler(BaseHTTPRequestHandler):
 
  def _get_calendar(self, c, q):
   start=q.get('start',[''])[0]; end=q.get('end',['']); end=end[0] if end else ''
+  c.execute("BEGIN")
   rows=c.execute("SELECT * FROM program_services WHERE scheduled_date<>'' AND scheduled_date>=? AND scheduled_date<=? AND team_code IN (%s) ORDER BY scheduled_date,team_code,CASE WHEN sequence_no=0 THEN 999999 ELSE sequence_no END,id" % ','.join('?'*len(CALENDAR_TEAMS)),[start,end,*CALENDAR_TEAMS]).fetchall()
   prices=service_prices(c)
-  services=attach_last_return(c,[out(c,row) for row in rows])
+  services=calendar_rows(c,rows)
   for service in services:
    service['service_price']=price_for(prices,(service['lookup'] or {}).get('descricao'))
   send(self,200,{'services':services,'teams':CALENDAR_TEAMS,'shutdowns':shutdown_groups(c,start,end),'daily_goals':TEAM_DAILY_GOALS,'goal_workdays':TEAM_GOAL_WORKDAYS})
@@ -5017,12 +5085,15 @@ class Handler(BaseHTTPRequestHandler):
   if not re.fullmatch(r'\d{4}-\d{2}-\d{2}',start) or not re.fullmatch(r'\d{4}-\d{2}-\d{2}',end) or start>end:
    send(self,400,{'error':'Informe um período semanal válido.'})
   else:
+   c.execute('BEGIN')
    scheduled=c.execute("SELECT * FROM program_services WHERE scheduled_date>=? AND scheduled_date<=? AND scheduled_date<>'' ORDER BY scheduled_date,team_code,CASE WHEN sequence_no=0 THEN 999999 ELSE sequence_no END,id",(start,end)).fetchall()
-   source_rows=c.execute("SELECT execution_order,source_payload FROM services WHERE execution_order IS NOT NULL AND TRIM(execution_order)<>'' ORDER BY id DESC").fetchall()
-   source={}
-   for sr in source_rows:
-    key=order_text(sr['execution_order'])
-    if key not in source: source[key]=payload(sr)
+   wanted={order_text(r['execution_order']) for r in scheduled}
+   ids={}
+   if wanted:
+    for sr in c.execute("SELECT id,execution_order FROM services WHERE TRIM(execution_order)<>''"):
+     key=order_text(sr['execution_order'])
+     if key in wanted: ids[key]=max(sr['id'],ids.get(key,0))
+   source={order_text(r['execution_order']):payload(r) for r in c.execute("SELECT execution_order,source_payload FROM services WHERE id IN (SELECT value FROM json_each(?))",(json.dumps(list(ids.values())),))}
    result=[]
    prices=service_prices(c)
    for program in scheduled:

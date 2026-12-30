@@ -48,6 +48,40 @@ class GoogleImportTest(unittest.TestCase):
                 self.tokens[username] = self.app.create_session(db, user_id)[0]
         self.start_server()
 
+    def test_calendar_batch_and_reports_epoch(self):
+        app=self.app
+        team=app.PRIMARY_TEAMS[0]
+        day='2027-01-04'
+        with closing(app.connect()) as db,db:
+            batch=db.execute("INSERT INTO import_batches(file_name,total_rows,created_at) VALUES('x',30,?)",(day,)).lastrowid
+            for i in range(30):
+                order=str(i)
+                db.execute("INSERT INTO services(batch_id,source_row,source_payload,execution_order,imported_at) VALUES(?,?,'{}',?,?)",(batch,i,order,day))
+                for date,status in [(day,''),('2026-12-30','Executado' if i%2 else 'Reprogramar')]:
+                    sid=db.execute("INSERT INTO program_services(execution_order,team_code,scheduled_date,status,created_at,updated_at) VALUES(?,?,?,?,?,?)",(order,team,date,status,date,date)).lastrowid
+                    if status: db.execute("INSERT INTO service_return_history(execution_order,status,changed_by,changed_at,team_code,scheduled_date,program_service_id) VALUES(?,?,'x',?,?,?,?)",(order,status,date,team,date,sid))
+            db.execute("INSERT INTO service_base_exclusions(execution_order,excluded_by,excluded_at) VALUES('2','tester',?)",(day,))
+            rows=db.execute('SELECT * FROM program_services WHERE scheduled_date=?',(day,)).fetchall()
+            calls=[]
+            db.set_trace_callback(calls.append)
+            expected=app.attach_last_return(db,[app.out(db,r) for r in rows])
+            before=len(calls)
+            calls.clear()
+            actual=app.calendar_rows(db,rows)
+            db.set_trace_callback(None)
+            self.assertLessEqual(len(calls),10)
+            self.assertGreater(before,150)
+            print('Calendário, 30 ordens:',before,'->',len(calls),'consultas')
+            for item in actual: self.assertEqual(item.pop('completed_elsewhere'),bool(int(item['execution_order'])%2))
+            self.assertEqual(expected,actual)
+            db.commit()
+            first=app.meeting_report(db,day,day,[])
+            self.assertIs(first,app.meeting_report(db,day,day,[]))
+            db.execute("UPDATE program_services SET status='Executado' WHERE scheduled_date=?",(day,))
+            db.commit()
+            self.assertEqual(app.meeting_report(db,day,day,[])['totals']['executed'],30)
+            self.assertEqual(first['totals']['executed'],0)
+
     def test_meeting_plan_and_extras(self):
         day, other = "2026-12-28", "2026-12-29"
         team = "RS-OSO-P001M"
@@ -1355,6 +1389,28 @@ class GoogleImportTest(unittest.TestCase):
                 path.with_suffix('.retencao').write_text('manual-v1')
             os.utime(path, (time.time()-61*86400,)*2)
         self.assertEqual([f.name[-9:] for f in tool.rotation_candidates(root / 'backups')], ['000001.db'])
+
+    def test_second_copy_tolerates_the_other_computer_off(self):
+        import os, time
+        spec = importlib.util.spec_from_file_location('backup_test', Path(__file__).resolve().parents[2] / 'ferramentas' / 'backup_sqlite.py')
+        tool = importlib.util.module_from_spec(spec); spec.loader.exec_module(tool)
+        root = self.app.DB.parent; receipt = root / 'backup_status.json'; read = lambda: json.loads(receipt.read_text())
+        (root / 'backup_segundo_destino.txt').write_text(str(root / 'outro'), encoding='utf8')
+        real, sent = tool.export_second, []
+        with patch.object(tool, 'export_second', lambda source, folder, archive: sent.append(archive.name)): tool.scheduled(self.app.DB)
+        first = read(); self.assertEqual((first['status'], first['second_managed']), ('ok', sent)); self.assertTrue(first['second_verified'])
+        # desligado: a cópia deste computador vale e a data da última segunda cópia continua
+        tool.scheduled(self.app.DB); off = read()
+        self.assertEqual((off['status'], off['phase'], off['second_verified'], off['second_error']), ('ok', 'concluido', first['second_verified'], 'RuntimeError'))
+        # dias sem conseguir: avisa os administradores
+        receipt.write_text(json.dumps({**off, 'second_verified': time.time() - 5 * 86400}))
+        tool.scheduled(self.app.DB); self.assertEqual((read()['status'], read()['phase']), ('error', 'segunda_copia'))
+        self.assertIn('Falha no backup', self.app.backup_health()['warning'])
+        # limpeza: só os da rotina, antigos e além dos 30 mais recentes
+        folder = root / 'limpeza'; folder.mkdir(); names = [f'planejamento_2026-01-01_0000{i:02}.zip' for i in range(32)]
+        for name in names + ['de-outra-pessoa.zip']: (folder / name).touch(); os.utime(folder / name, (1, 1))
+        managed = list(names); tool.rotate_exported(folder, managed)
+        self.assertEqual((managed, len(list(folder.iterdir()))), (names[2:], 31))
 
     def test_automatic_backup_and_failed_export(self):
         import os

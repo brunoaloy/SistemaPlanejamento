@@ -14,7 +14,7 @@ type Dashboard = {
   backup:{name:string;modified:string;bytes:number}|null;
   monitor:{agent?:Event&{analysis:string};snapshot:Event|null;events:Event[];recovery:Event[];unavailable?:boolean};
   database_bytes:number;
-  runtime?:{requests:number;errors:number;uptime_seconds:number;cpu_percent:number;p95_ms:number|null;working_set_bytes:number|null};
+  runtime?:{requests:number;errors:number;uptime_seconds:number;cpu_percent:number;p95_ms:number|null;features?:Record<string,{count:number;p95:number}>;working_set_bytes:number|null};
   security?:{sessions:{id:number;display_name:string;username:string;sessions:number;last_seen:string}[];events:{event:string;ip:string;created_at:string;username:string|null}[]};
 };
 
@@ -140,6 +140,9 @@ export default function OperationsCenter({onOpenOrder}:{onOpenOrder:(id:number)=
           <article className="operations-metric"><span>Latência P95 (até 500 respostas)</span><strong>{data.runtime.p95_ms==null?'—':data.runtime.p95_ms+' ms'}</strong></article>
           <article className="operations-metric"><span>Requisições / erros 5xx desde o início</span><strong>{data.runtime.requests} / {data.runtime.errors}</strong></article>
         </div>}
+        {!!data.runtime?.features&&<details><summary>Tempo de resposta por área · P95 das últimas 120 consultas</summary>
+          {Object.entries(data.runtime.features).map(([key,item])=><p key={key}>{({calendar:'Calendário',reports:'Relatórios',services:'Base de dados','program-services':'Cadastro de serviços','my-day':'Meu dia','extra-demands':'Demandas extras',unavailabilities:'Indisponibilidades',dashboard:'Visão geral'} as Record<string,string>)[key]} · {item.p95} ms ({item.count} respostas)</p>)}
+        </details>}
         <h3>Disponibilidade e recuperações recentes</h3>
         <div className="operations-events">{[...data.monitor.events,...data.monitor.recovery].sort((a,b)=>b.checked_at.localeCompare(a.checked_at)).slice(0,12).map((event,index)=>
           <div key={index}><span>{fmtDate(event.checked_at)}</span><b>{event.state||'Recuperação: '+event.status}</b></div>)}</div>
