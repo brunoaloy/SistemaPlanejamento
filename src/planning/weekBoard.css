@@ -225,7 +225,7 @@
 /* No mapa, as equipes ficam nas colunas. A escala é relativa à métrica visível. */
 .week-board[data-view=heat] .wb-scroll { scroll-padding-inline: 78px; max-height: max(290px,calc(100dvh - 318px)); }
 .week-board[data-view=heat] .wb-grid {
-  grid-template-columns: 75px repeat(var(--wb-count),minmax(86px,1fr)) 70px;
+  grid-template-columns: 75px repeat(var(--wb-count),minmax(calc(86px * var(--fs,1)),1fr)) 70px;
   grid-template-rows: 42px;
   grid-auto-rows: minmax(52px,auto);
 }
@@ -257,7 +257,11 @@
 }
 .shell .week-board[data-view=heat] .wb-cell[data-cut] { box-shadow: inset 3px 0 var(--wb-mark); }
 .shell .week-board[data-view=heat] .wb-cell[aria-pressed=true] { outline: 2px solid var(--accent-text); outline-offset: -2px; }
-.week-board[data-view=heat] .wb-flags:not(:empty) { position: static; grid-row: 1; }
+.week-board[data-view=heat] .wb-number { white-space: nowrap; }
+/* Ícones no canto, sem fundo: o número fica sempre no meio da célula. */
+.week-board[data-view=heat] .wb-flags { top: 4px; right: 5px; gap: 3px; }
+.week-board[data-view=heat] .wb-flags svg { width: 13px; height: 13px; background: none; stroke-width: 2.4; }
+.week-board[data-view=heat] :is(.wb-flags,.wb-key) .lucide-circle-plus { color: var(--text); }
 .week-board[data-view=heat] :is(.wb-flags,.wb-key) .lucide-zap { color: var(--wb-mark); }
 .week-board .wb-preview {
   display: flex;
@@ -290,6 +294,9 @@
 .week-board[data-compact=true] .wb-cell:before { top: calc(50% - 9px); }
 .week-board[data-view=heat][data-compact=true] .wb-grid { grid-auto-rows: minmax(40px,auto); }
 .shell .week-board[data-view=heat][data-compact=true] .wb-cell { min-height: 36px; padding-block: 4px; margin: 2px; }
+.shell .week-board[data-view=heat][data-compact=true] .wb-cell:has(.wb-flags svg) { padding-block: 14px 1px; }
+.week-board[data-view=heat][data-compact=true] .wb-flags { top: 3px; }
+.week-board[data-view=heat][data-compact=true] .wb-flags svg { width: 12px; height: 12px; }
 
 @container (max-width: 960px) {
   .week-board .wb-grid { grid-template-columns: 134px repeat(7,minmax(88px,1fr)); }
@@ -312,7 +319,7 @@
   .week-board .wb-scroll, .week-board[data-view=heat] .wb-scroll { max-height: 54dvh; }
   .week-board .wb-scroll { scroll-padding-left: 100px; }
   .week-board .wb-day { gap: 3px; }
-  .week-board[data-view=heat] .wb-grid { grid-template-columns: 59px repeat(var(--wb-count),minmax(84px,1fr)) 57px; }
+  .week-board[data-view=heat] .wb-grid { grid-template-columns: 59px repeat(var(--wb-count),minmax(calc(84px * var(--fs,1)),1fr)) 57px; }
   .week-board .wb-head { font-size: 12px; }
 }
 
