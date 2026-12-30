@@ -1400,11 +1400,11 @@ class GoogleImportTest(unittest.TestCase):
         with patch.object(tool, 'export_second', lambda source, folder, archive: sent.append(archive.name)): tool.scheduled(self.app.DB)
         first = read(); self.assertEqual((first['status'], first['second_managed']), ('ok', sent)); self.assertTrue(first['second_verified'])
         # desligado: a cópia deste computador vale e a data da última segunda cópia continua
-        tool.scheduled(self.app.DB); off = read()
+        time.sleep(1.1); tool.scheduled(self.app.DB); off = read()
         self.assertEqual((off['status'], off['phase'], off['second_verified'], off['second_error']), ('ok', 'concluido', first['second_verified'], 'RuntimeError'))
         # dias sem conseguir: avisa os administradores
         receipt.write_text(json.dumps({**off, 'second_verified': time.time() - 5 * 86400}))
-        tool.scheduled(self.app.DB); self.assertEqual((read()['status'], read()['phase']), ('error', 'segunda_copia'))
+        time.sleep(1.1); tool.scheduled(self.app.DB); self.assertEqual((read()['status'], read()['phase']), ('error', 'segunda_copia'))
         self.assertIn('Falha no backup', self.app.backup_health()['warning'])
         # limpeza: só os da rotina, antigos e além dos 30 mais recentes
         folder = root / 'limpeza'; folder.mkdir(); names = [f'planejamento_2026-01-01_0000{i:02}.zip' for i in range(32)]

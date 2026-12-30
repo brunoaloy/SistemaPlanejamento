@@ -15,6 +15,7 @@ import time
 DB = Path(__file__).resolve().parents[1] / "dados" / "planejamento.db"
 EXTERNAL_CONFIG = DB.parent / "backup_externo.txt"  # uma linha com a pasta que recebe a cópia diária
 EXTERNAL_KEEP = 30
+SECOND_LATE = 4 * 86400  # a segunda cópia fica em outro computador, que pode passar o fim de semana desligado
 
 
 def create_backup(source: Path, purpose: str = "manual") -> Path:
@@ -148,7 +149,7 @@ def export_second(source, folder, archive):
     target = folder / archive.name
     if target.exists():
         raise RuntimeError("Nome de backup já utilizado.")
-    with NamedTemporaryFile(dir=folder, suffix=".incompleto", delete=False) as tmp:
+    with NamedTemporaryFile(dir=folder, prefix="planejamento-copia-", suffix=".incompleto", delete=False) as tmp:
         path = Path(tmp.name)
     try:
         shutil.copyfile(archive, path)
@@ -156,6 +157,16 @@ def export_second(source, folder, archive):
         path.rename(target)
     finally:
         path.unlink(missing_ok=True)
+
+
+def rotate_exported(folder, managed):
+    """Só apaga ZIPs desta rotina com mais de 30 dias, além dos mais recentes. Tira da lista os que saíram."""
+    for name in managed[:-EXTERNAL_KEEP]:
+        old = folder / name
+        if not old.is_symlink() and old.is_file() and old.stat().st_mtime < time.time() - 30 * 86400:
+            old.unlink()
+        if not old.exists():
+            managed.remove(name)
 
 
 def scheduled(source: Path):
@@ -167,7 +178,7 @@ def scheduled(source: Path):
             previous = {}
     except (OSError, ValueError):
         previous = {}
-    state = {k: previous[k] for k in ("verified", "archive", "local", "destination_id", "managed", "completed") if k in previous}
+    state = {k: previous[k] for k in ("verified", "archive", "local", "destination_id", "managed", "completed", "second_verified", "second_folder", "second_managed") if k in previous}
     state.update(started=time.time(), phase="banco", status="running")
 
     def save():
@@ -191,13 +202,28 @@ def scheduled(source: Path):
         archive = export_backup(local, folder, keep=0)
         state.update(archive=archive.name, verified=time.time(), phase="segunda_copia")
         second = source.parent / "backup_segundo_destino.txt"
-        state.update(second_configured=second.is_file(), second_verified=None)
+        state.update(second_configured=second.is_file())
+        copied = False
         save()
         if second.is_file():
-            export_second(source, Path(second.read_text(encoding="utf-8-sig").strip()), archive)
-            state.update(second_verified=time.time())
+            other = Path(second.read_text(encoding="utf-8-sig").strip())
+            if state.get("second_folder") != str(other):
+                state.update(second_folder=str(other), second_verified=None, second_managed=[])
+            try:
+                export_second(source, other, archive)
+                copied = True
+                state["second_managed"].append(archive.name)
+                state.update(second_verified=time.time())
+                rotate_exported(other, state["second_managed"])
+            except Exception as exc:
+                # Destino que nunca funcionou é erro de configuração. Se já funcionou, o outro computador deve estar desligado.
+                if not state["second_verified"]:
+                    raise
+                state.update(second_error=type(exc).__name__)
+        else:
+            state.update(second_verified=None)
         state.update(phase="retencao")
-        if state["second_verified"]:
+        if copied:
             for old in rotation_candidates(local.parent):
                 old.unlink()
                 old.with_suffix(".fotos.zip").unlink(missing_ok=True)
@@ -212,13 +238,9 @@ def scheduled(source: Path):
         state.update(destination_id=destination_id, managed=managed)
         save()
         rotate_automatic(local.parent)
-        for name in managed[:-EXTERNAL_KEEP]:
-            old = folder / name
-            if not old.is_symlink() and old.is_file() and old.stat().st_mtime < time.time() - 30 * 86400:
-                old.unlink()
-            if not old.exists():
-                managed.remove(name)
-        state.update(status="ok", phase="concluido", completed=time.time())
+        rotate_exported(folder, managed)
+        late = second.is_file() and time.time() - state["second_verified"] > SECOND_LATE
+        state.update(status="error" if late else "ok", phase="segunda_copia" if late else "concluido", completed=time.time())
         save()
         return local
     except Exception as exc:
