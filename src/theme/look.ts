@@ -6,7 +6,7 @@ export type Look = {
   side: 'dark' | 'light' | 'color';
   tint: 'neutral' | 'soft' | 'strong';
   font: 'inter' | 'segoe' | 'verdana' | 'trebuchet' | 'calibri';
-  size: 'normal' | 'large' | 'larger';
+  size: 'small' | 'normal' | 'large' | 'larger';
   corner: 'square' | 'normal' | 'round';
   contrast: boolean;
 };
@@ -25,7 +25,7 @@ export const FONTS: Record<Look['font'], { name: string; stack: string; fit?: nu
   trebuchet: { name: 'Trebuchet', stack: '"Trebuchet MS", "Fira Sans", sans-serif' },
   calibri: { name: 'Calibri', stack: 'Calibri, Carlito, "Segoe UI", sans-serif', fit: 1.07 },
 };
-const SIZES: Record<Look['size'], number> = { normal: 1, large: 1.07, larger: 1.14 };
+const SIZES: Record<Look['size'], number> = { small: 0.93, normal: 1, large: 1.07, larger: 1.14 };
 const CORNERS: Record<Look['corner'], number> = { square: 0.3, normal: 1, round: 1.5 };
 const CHOICES: { [K in keyof Look]?: readonly string[] } = {
   side: ['dark', 'light', 'color'], tint: ['neutral', 'soft', 'strong'], font: Object.keys(FONTS),
@@ -189,6 +189,8 @@ export function lookCss(look: Look, dark: boolean) {
   if (size !== 1) general['--fs'] = String(size);
   if (look.corner !== 'normal') general['--canto'] = String(CORNERS[look.corner]);
   if (Object.keys(general).length) rules.push(`${root}{${block(general)}}`);
+  // No celular, campo com letra menor que 16px faz o iPhone dar zoom sozinho ao tocar.
+  if (size < 1) rules.push(`@media (max-width:640px){${root} .shell :is(input,select,textarea){font-size:16px}}`);
   if (!samePreset(look, PRESETS[0].look)) {
     const { main, side, scene, landscape } = palette(look, dark);
     rules.push(

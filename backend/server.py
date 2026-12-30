@@ -2713,7 +2713,7 @@ def planning_suggestions(c,user,date,teams,limit=0,radius=5,area='',package='',s
 
 # As mesmas opções de src/theme/look.ts.
 APPEARANCE_CHOICES={'mode':('system','light','dark'),'side':('dark','light','color'),'tint':('neutral','soft','strong'),
- 'font':('inter','segoe','verdana','trebuchet','calibri'),'size':('normal','large','larger'),'corner':('square','normal','round')}
+ 'font':('inter','segoe','verdana','trebuchet','calibri'),'size':('small','normal','large','larger'),'corner':('square','normal','round')}
 
 TUTORIAL_LESSONS=5
 def tutorial_state(c,user_id,session):

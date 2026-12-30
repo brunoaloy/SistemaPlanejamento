@@ -111,7 +111,7 @@ export function LookPanel({ state, onClose }: { state: ReturnType<typeof useLook
         <Options label="Letra" value={look.font} onChange={(font) => change({ font })}
           options={(Object.keys(FONTS) as Look['font'][]).map((key) => [key, FONTS[key].name, { fontFamily: FONTS[key].stack }])} />
         <Options label="Tamanho do texto" value={look.size} onChange={(size) => change({ size })}
-          options={[['normal', 'Normal'], ['large', 'Grande'], ['larger', 'Maior']]} />
+          options={[['small', 'Pequeno'], ['normal', 'Normal'], ['large', 'Grande'], ['larger', 'Maior']]} />
         <Options label="Cantos" value={look.corner} onChange={(corner) => change({ corner })}
           options={[['square', 'Retos'], ['normal', 'Padrão'], ['round', 'Redondos']]} />
         <label className="look-check">

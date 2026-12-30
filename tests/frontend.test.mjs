@@ -296,6 +296,7 @@ test('qualquer cor principal mantém os textos legíveis', async () => {
     assert.ok(contrast('#ffffff', scene) >= 7, where);
   }
   assert.equal(lookCss(DEFAULT_LOOK, false), '');
+  assert.match(lookCss({ ...DEFAULT_LOOK, size: 'small' }, false), /--fs:0\.93/);
   assert.deepEqual(readLook({ accent: 'red;}', side: 'x', font: 3, contrast: 'sim' }), DEFAULT_LOOK);
 });
 

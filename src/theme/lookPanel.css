@@ -15,6 +15,7 @@
 .shell .look-presets button[aria-pressed=true] { border-color:var(--accent-text); box-shadow:0 0 0 1px var(--accent-text); font-weight:600; } .look-presets span svg { color:var(--accent-text); }
 .look-options { display:flex; flex-wrap:wrap; gap:6px; }
 .shell .look-options button { flex:1 1 28%; min-height:38px; padding:0 8px; border:1px solid var(--border); border-radius:8px; background:var(--surface); color:var(--text); font-size:14px; font-weight:500; cursor:pointer; }
+.shell .look-options:has(> button:nth-child(4):last-child) button { flex-basis:40%; }
 .shell .look-options button[aria-pressed=true] { border-color:var(--brand); background:var(--brand); color:#fff; }
 .look-accents { display:flex; flex-wrap:wrap; align-items:center; gap:10px; }
 .shell .look-accents button { display:grid; place-items:center; width:34px; height:34px; min-height:0; padding:0; border:2px solid var(--surface); border-radius:50%; background:var(--dot); color:#fff; box-shadow:0 0 0 1px var(--border); cursor:pointer; }

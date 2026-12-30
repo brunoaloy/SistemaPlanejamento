@@ -944,7 +944,8 @@ class GoogleImportTest(unittest.TestCase):
         self.assertEqual(self.call("/account/appearance", "usuario", look)[0], 200)
         self.assertEqual(self.call("/account/appearance", "usuario")[1]["appearance"], look)
         self.assertIsNone(self.call("/account/appearance", "admin-a")[1]["appearance"])
-        for wrong in ({"accent": "red;}"}, {"accent": "#2f7a45\n"}, {"font": "outra"}, {"mode": ["dark"]}, {"contrast": "sim"}):
+        self.assertEqual(self.call("/account/appearance", "admin-a", {**look, "size": "small"})[0], 200)
+        for wrong in ({"size": "tiny"}, {"accent": "red;}"}, {"accent": "#2f7a45\n"}, {"font": "outra"}, {"mode": ["dark"]}, {"contrast": "sim"}):
             self.assertEqual(self.call("/account/appearance", "usuario", {**look, **wrong})[0], 400)
         self.assertEqual(self.call("/account/appearance", "usuario", {})[0], 400)
         self.assertEqual(self.call("/account/appearance")[0], 401)
