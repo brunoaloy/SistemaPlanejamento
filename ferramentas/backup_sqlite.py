@@ -171,6 +171,55 @@ def rotate_exported(folder, managed):
             managed.remove(name)
 
 
+def send_second(source: Path, wait=600):
+    """Envia a cópia mais recente ao outro computador. Fica em tarefa separada, com o usuário conectado:
+    a tarefa do backup roda sem login, e assim o Windows não dá acesso a pastas da rede."""
+    config = source.parent / "backup_segundo_destino.txt"
+    if not config.is_file():
+        return None
+    status = source.parent / "backup_status.json"
+    deadline = time.monotonic() + wait
+    while True:
+        state = json.loads(status.read_text(encoding="utf8"))
+        # Espera o backup em andamento; um que parou no meio não segura o envio.
+        if state.get("status") != "running" or time.time() - state.get("started", 0) > 900:
+            break
+        if time.monotonic() > deadline:
+            raise RuntimeError("O backup ainda está em andamento.")
+        time.sleep(5)
+    other = Path(config.read_text(encoding="utf-8-sig").strip())
+    first = source.parent / "backup_externo.txt"
+    folder = Path(first.read_text(encoding="utf-8-sig").strip()) if first.is_file() else source.parent / "backups"
+    if state.get("second_folder") != str(other):
+        state.update(second_folder=str(other), second_verified=None, second_managed=[])
+    name = state["archive"]
+    changes = {}
+    try:
+        if name not in state["second_managed"] or not (other / name).is_file():
+            export_second(source, other, folder / name)
+            if name not in state["second_managed"]:
+                state["second_managed"].append(name)
+        rotate_exported(other, state["second_managed"])
+        changes = dict(second_verified=time.time(), second_error=None)
+        for old in rotation_candidates(source.parent / "backups"):
+            old.unlink()
+            old.with_suffix(".fotos.zip").unlink(missing_ok=True)
+            old.with_suffix(".retencao").unlink(missing_ok=True)
+        return other / name
+    except Exception as exc:
+        changes.setdefault("second_error", type(exc).__name__)
+        raise
+    finally:
+        # Relê antes de gravar: só mexe nos campos do envio.
+        current = json.loads(status.read_text(encoding="utf8"))
+        current.update({k: state[k] for k in ("second_folder", "second_verified", "second_managed")}, **changes)
+        if current.get("second_verified") and current.get("status") == "error" and current.get("phase") == "segunda_copia" and not changes["second_error"]:
+            current.update(status="ok", phase="concluido")
+        temp = status.with_suffix(f".{os.getpid()}.tmp")
+        temp.write_text(json.dumps(current), encoding="utf8")
+        temp.replace(status)
+
+
 def scheduled(source: Path):
     status = source.parent / "backup_status.json"
     config = source.parent / "backup_externo.txt"
@@ -180,7 +229,7 @@ def scheduled(source: Path):
             previous = {}
     except (OSError, ValueError):
         previous = {}
-    state = {k: previous[k] for k in ("verified", "archive", "local", "destination_id", "managed", "completed", "second_verified", "second_folder", "second_managed") if k in previous}
+    state = {k: previous[k] for k in ("verified", "archive", "local", "destination_id", "managed", "completed", "second_verified", "second_folder", "second_managed", "second_error") if k in previous}
     state.update(started=time.time(), phase="banco", status="running")
 
     def save():
@@ -202,34 +251,11 @@ def scheduled(source: Path):
         save()
         # O ZIP é publicado só após reabrir banco e fotos em diretório temporário.
         archive = export_backup(local, folder, keep=0)
-        state.update(archive=archive.name, verified=time.time(), phase="segunda_copia")
+        state.update(archive=archive.name, verified=time.time(), phase="retencao")
         second = source.parent / "backup_segundo_destino.txt"
         state.update(second_configured=second.is_file())
-        copied = False
         save()
-        if second.is_file():
-            other = Path(second.read_text(encoding="utf-8-sig").strip())
-            if state.get("second_folder") != str(other):
-                state.update(second_folder=str(other), second_verified=None, second_managed=[])
-            try:
-                export_second(source, other, archive)
-                copied = True
-                state["second_managed"].append(archive.name)
-                state.update(second_verified=time.time())
-                rotate_exported(other, state["second_managed"])
-            except Exception as exc:
-                # Destino que nunca funcionou é erro de configuração. Se já funcionou, o outro computador deve estar desligado.
-                if not state["second_verified"]:
-                    raise
-                state.update(second_error=type(exc).__name__)
-        else:
-            state.update(second_verified=None)
         state.update(phase="retencao")
-        if copied:
-            for old in rotation_candidates(local.parent):
-                old.unlink()
-                old.with_suffix(".fotos.zip").unlink(missing_ok=True)
-                old.with_suffix(".retencao").unlink(missing_ok=True)
         # Apenas ZIPs registrados pela rotina neste destino. Preserva os anteriores.
         import hashlib
         destination_id = hashlib.sha256(str(folder.resolve()).encode()).hexdigest()
@@ -241,7 +267,9 @@ def scheduled(source: Path):
         save()
         rotate_automatic(local.parent)
         rotate_exported(folder, managed)
-        late = second.is_file() and time.time() - state["second_verified"] > SECOND_LATE
+        # O envio é de outra tarefa (send_second). Aqui só se percebe quando ele falha há dias ou nunca funcionou.
+        sent = state.get("second_verified")
+        late = second.is_file() and (time.time() - sent > SECOND_LATE if sent else bool(state.get("second_error")))
         state.update(status="error" if late else "ok", phase="segunda_copia" if late else "concluido", completed=time.time())
         save()
         return local
@@ -253,9 +281,12 @@ def scheduled(source: Path):
 
 if __name__ == "__main__":
     try:
-        result = scheduled(DB)
+        if sys.argv[1:] == ["--enviar"]:
+            result, done = send_second(DB), "Cópia enviada ao outro computador"
+        else:
+            result, done = scheduled(DB), "Backup automático validado"
         if sys.stdout:
-            print(f"Backup automático validado: {result.name}")
+            print(f"{done}: {result.name}" if result else "Sem segundo destino configurado.")
     except Exception as exc:
         if sys.stderr:
             print(f"Falha ao criar backup: {type(exc).__name__}", file=sys.stderr)

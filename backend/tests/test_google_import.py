@@ -1425,10 +1425,11 @@ class GoogleImportTest(unittest.TestCase):
         spec.loader.exec_module(tool)
         root = self.app.DB.parent
         (root / 'backup_segundo_destino.txt').write_text(str(root), encoding='utf8')
+        tool.scheduled(self.app.DB)
         with self.assertRaises(RuntimeError):
-            tool.scheduled(self.app.DB)
+            tool.send_second(self.app.DB)
         receipt = json.loads((root / 'backup_status.json').read_text())
-        self.assertEqual(receipt['phase'], 'segunda_copia')
+        self.assertEqual((receipt['status'], receipt['second_error']), ('ok', 'RuntimeError'))
         self.assertIsNone(receipt['second_verified'])
         self.assertTrue((root / 'backups' / receipt['archive']).is_file())
         for i in range(32):
@@ -1445,16 +1446,25 @@ class GoogleImportTest(unittest.TestCase):
         tool = importlib.util.module_from_spec(spec); spec.loader.exec_module(tool)
         root = self.app.DB.parent; receipt = root / 'backup_status.json'; read = lambda: json.loads(receipt.read_text())
         (root / 'backup_segundo_destino.txt').write_text(str(root / 'outro'), encoding='utf8')
-        real, sent = tool.export_second, []
-        with patch.object(tool, 'export_second', lambda source, folder, archive: sent.append(archive.name)): tool.scheduled(self.app.DB)
-        first = read(); self.assertEqual((first['status'], first['second_managed']), ('ok', sent)); self.assertTrue(first['second_verified'])
-        # desligado: a cópia deste computador vale e a data da última segunda cópia continua
-        time.sleep(1.1); tool.scheduled(self.app.DB); off = read()
-        self.assertEqual((off['status'], off['phase'], off['second_verified'], off['second_error']), ('ok', 'concluido', first['second_verified'], 'RuntimeError'))
-        # dias sem conseguir: avisa os administradores
+        def fake(source, folder, archive): folder.mkdir(exist_ok=True); (folder / archive.name).write_bytes(archive.read_bytes())
+        tool.scheduled(self.app.DB); self.assertEqual((read()['status'], read().get('second_verified')), ('ok', None))
+        with patch.object(tool, 'export_second', fake):
+            copy = tool.send_second(self.app.DB); first = read()
+            self.assertTrue(copy.is_file()); self.assertEqual((first['status'], first['second_managed'], first['second_error']), ('ok', [first['archive']], None))
+            tool.send_second(self.app.DB); self.assertEqual(read()['second_managed'], [first['archive']])  # repetir não duplica
+        # desligado: a cópia deste computador vale e a data do último envio continua
+        time.sleep(1.1); tool.scheduled(self.app.DB)
+        with self.assertRaises(RuntimeError): tool.send_second(self.app.DB)
+        off = read(); self.assertEqual((off['status'], off['phase'], off['second_error']), ('ok', 'concluido', 'RuntimeError')); self.assertGreaterEqual(off['second_verified'], first['second_verified'])
+        # dias sem conseguir: avisa os administradores; o envio seguinte limpa o aviso
         receipt.write_text(json.dumps({**off, 'second_verified': time.time() - 5 * 86400}))
         time.sleep(1.1); tool.scheduled(self.app.DB); self.assertEqual((read()['status'], read()['phase']), ('error', 'segunda_copia'))
         self.assertIn('Falha no backup', self.app.backup_health()['warning'])
+        with patch.object(tool, 'export_second', fake): tool.send_second(self.app.DB)
+        self.assertEqual((read()['status'], read()['phase']), ('ok', 'concluido'))
+        # backup em andamento: não atropela
+        receipt.write_text(json.dumps({**read(), 'status': 'running', 'started': time.time()}))
+        with self.assertRaises(RuntimeError): tool.send_second(self.app.DB, wait=0)
         # limpeza: só os da rotina, antigos e além dos 30 mais recentes
         folder = root / 'limpeza'; folder.mkdir(); names = [f'planejamento_2026-01-01_0000{i:02}.zip' for i in range(32)]
         for name in names + ['de-outra-pessoa.zip']: (folder / name).touch(); os.utime(folder / name, (1, 1))
