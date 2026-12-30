@@ -2876,6 +2876,7 @@ TRIAGE_URGENT=re.compile(r'\bNAO (?:CONSIGO|CONSEGUI|CONSEGUIMOS|DEIXA|ABRE|SALV
 TRIAGE_VISUAL=re.compile(r'\b(?:TELA|FONTE|FONTES|TEXTO|TEXTOS|LETRA|LETRAS|COR|CORES|BOTAO|BOTOES|CORTAD[OA]S?|PISCANDO|LAYOUT|JANELA)\b')
 TRIAGE_ORDER=re.compile(r'\b(?:ORDEM|ORDENS|SERVICO|SERVICOS|RETORNO|RETORNOS|PROGRAMACAO)\b')
 TRIAGE_QUESTION=re.compile(r'^(?:COMO|ONDE|QUAL|QUANDO|POR ?QUE|POSSO|DA PRA|TEM COMO)\b|\bDUVIDA\b')
+TRIAGE_REQUEST=re.compile(r'^(?:CRIAR|CRIEM|ADICIONAR|INCLUIR|COLOCAR|ACRESCENTAR|MUDAR|TROCAR|RENOMEAR|RESETAR|DEIXAR|FAZER|PRECISO|PRECISAMOS|NECESSITAMOS|GOSTARIA)\b|\bSERIA (?:BOM|INTERESSANTE|LEGAL)\b|\bPODERIA (?:TER|SER)\b')
 TRIAGE_ASK={'detail':'O que você estava fazendo, em qual tela, e o que apareceu?','idea':'O que você quer mudar e em qual tela?','order':'Qual é o número da ordem?','team':'Qual é a equipe? Exemplo: P001M.','print':'Consegue mandar um print da tela?'}
 
 def triage_enabled(c): return app_setting(c,'triage_enabled','1')!='0'
@@ -2905,7 +2906,9 @@ def triage_ticket(c,ticket,said='',images=0):
  except ValueError: diagnostic={}
  orders=triage_orders(c,text); teams=[f'RS-OSO-{kind}{int(number):03d}M' for kind,number in re.findall(r'\b([PVTO])\s*-?\s*0*(\d{1,3})\s*M\b',text.upper())]
  real={word for word in re.findall(r'[A-Z]{3,}',key) if re.search('[AEIOU]',word)}-TRIAGE_EMPTY
- category='question' if '?' in text or TRIAGE_QUESTION.search(key) else ticket['kind']; missing=[]
+ # Pedido de mudança aberto como problema: vale como melhoria, a não ser que conte algo que falhou.
+ if problem and any(TRIAGE_REQUEST.search(service_price_key(ticket[part])) for part in ('title','description')) and not re.search(r'\bNAO\b',key) and not TRIAGE_URGENT.search(key): problem=False
+ category='question' if '?' in text or TRIAGE_QUESTION.search(key) else 'problem' if problem else 'improvement'; missing=[]
  if len(real)<4 and not orders: missing=['detail' if problem else 'idea']
  elif problem:
   about_order=TRIAGE_ORDER.search(key) and ticket['module'] in ('Meu dia','Calendário','Cadastro de serviços','Base de dados','Demandas extras','Pendências','SIPROG')
@@ -3003,7 +3006,66 @@ CHAT_COMMANDS=(('hoje','','Serviços, retornos, valor e meta de hoje'),('equipe'
  ('chamados','','Chamados em aberto'),('assumir','11','Assumir um chamado'),('passar','11 Gilmar','Passar um chamado para outro administrador'),('resolver','11 resposta','Marcar como resolvido, com resposta para quem abriu'),('reabrir','11','Reabrir um chamado'),
  ('limpar','','Apagar as mensagens da Conversa'),('ajuda','','Lista dos comandos'))
 
-def chat_command(c,user,text):
+WEEKDAYS=('SEGUNDA','TERCA','QUARTA','QUINTA','SEXTA','SABADO','DOMINGO')
+def spoken_day(text,today=None):
+ """Dia citado numa frase: hoje, amanhã, ontem, dia da semana ou 05/01. None se não há; ValueError se a data não existe."""
+ today=today or datetime.date.today(); words=service_price_key(text)
+ if re.search(r'\bDEPOIS DE AMANHA\b',words): return today+datetime.timedelta(days=2)
+ if re.search(r'\bAMANHA\b',words): return today+datetime.timedelta(days=1)
+ if re.search(r'\bONTEM\b',words): return today-datetime.timedelta(days=1)
+ if re.search(r'\bHOJE\b',words): return today
+ found=re.search(r'\b(\d{1,2})/(\d{1,2})(?:/(\d{4}|\d{2}))?\b',text)
+ if found:
+  day,month=int(found[1]),int(found[2])
+  if found[3]: return datetime.date(int(found[3]) if len(found[3])==4 else 2000+int(found[3]),month,day)
+  # Sem o ano, vale a data mais próxima: em dezembro, 05/01 é do ano que vem.
+  datetime.date(2028,month,day); options=[]
+  for year in (today.year-1,today.year,today.year+1):
+   try: options.append(datetime.date(year,month,day))
+   except ValueError: pass
+  return min(options,key=lambda value:abs((value-today).days))
+ for index,name in enumerate(WEEKDAYS):
+  if re.search(rf'\b{name}\b',words): return today+datetime.timedelta(days=(index-today.weekday())%7)
+ return None
+
+def help_answer(c,user,text,team=''):
+ """Chat de ajuda do botão "?": consultas em linguagem simples, por regras fixas. Só lê, e só o que o perfil já pode ver."""
+ key=' '.join(service_price_key(text).split()); scoped=user.get('profile') in ('planner','supervisor'); mine=set(user.get('team_codes') or [])
+ values=not user.get('profile') or user.get('role')=='admin' or bool(user.get('can_view_values'))
+ label=lambda day: {0:'hoje',1:'amanhã',-1:'ontem'}.get((day-datetime.date.today()).days,f"em {day:%d/%m}")
+ answer=lambda text,**more: {'understood':True,'text':text,'orders':[],'team':'','section':'',**more}
+ orders=triage_orders(c,text)
+ if orders: return answer('\n\n'.join(triage_order_text(c,user,orders)),orders=orders)
+ try: day=spoken_day(text)
+ except ValueError: return answer('Não entendi a data. Escreva como 05/01.')
+ found=re.search(r'\b([PVTO])\s*-?\s*0*(\d{1,3})\s*M\b',text.upper())
+ wants=lambda pattern: re.search(pattern,key)
+ if found or team and day and len(key.split())<=4 and not wants(r'\b(?:FOLGA|FERIAS|RETORNO|RETORNOS|DESLIGAMENTO|DESLIGAMENTOS|TEMPO|CHUVA|PREVISAO)'):
+  code=f'RS-OSO-{found[1]}{int(found[2]):03d}M' if found else team; moment=day or datetime.date.today()
+  return answer(chat_command(c,user,f'/equipe {code[-5:]} {moment:%d/%m/%Y}',values or user.get('profile')=='planner' and code in mine),team=code,section='Calendário')
+ moment=day or datetime.date.today(); iso=moment.isoformat()
+ if wants(r'\bRETORNOS?\b.*\b(?:PENDENTES?|ATRASAD\w+|FALTA\w*|ABERTOS?)\b|\b(?:PENDENTES?|ATRASAD\w+|FALTA\w*|SEM)\b.*\bRETORNOS?\b|^PENDENCIAS?$|^PENDENTES$'):
+  teams={}
+  for item in missing_returns(c)['items']:
+   if item['valid_date'] and (not scoped or item['team_code'] in mine): teams[item['team_code'] or 'Sem equipe']=teams.get(item['team_code'] or 'Sem equipe',0)+1
+  total=sum(teams.values())
+  return answer('Nenhum retorno atrasado'+(' nas suas equipes.' if scoped else '.') if not total else f"{total} {'retorno atrasado' if total==1 else 'retornos atrasados'}"+(' nas suas equipes' if scoped else '')+':\n'+'\n'.join(f'{name}: {count}' for name,count in sorted(teams.items(),key=lambda pair:(-pair[1],pair[0]))),section='Pendências')
+ if wants(r'\b(?:QUEM|QUAL|QUAIS|QUE|TEM|ALGUEM|EQUIPES?|HOJE|AMANHA)\b.*\b(?:FOLGAS?|FERIAS|AFASTAD\w+|INDISPONIVE\w+|INDISPONIBILIDADES?)\b|^(?:FOLGAS?|FERIAS|INDISPONIBILIDADES?)\b'):
+  rows=c.execute('SELECT DISTINCT team_code,type FROM unavailabilities WHERE start_date<=? AND end_date>=? ORDER BY team_code',(iso,iso)).fetchall()
+  return answer(f"{label(moment).capitalize()}, fora do trabalho:\n"+'\n'.join(f"{row['team_code']}: {row['type']}" for row in rows) if rows else f'Nenhuma equipe com folga ou afastamento {label(moment)}.',section='Indisponibilidades')
+ if wants(r'\bDESLIGAMENTOS?\b') and (day or wants(r'\b(?:TEM|QUAL|QUAIS|QUANTOS)\b') or len(key.split())==1):
+  groups=shutdown_groups(c,iso,iso,planned=True)
+  return answer(f"Desligamentos {label(moment)}:\n"+'\n'.join(', '.join(group['teams'])+(': '+', '.join(group['orders']) if group['orders'] else '') for group in groups) if groups else f'Nenhum desligamento {label(moment)}.',section='Calendário')
+ if wants(r'\b(?:TEMPO|CHUVA|CHOVER|CHOVE|CLIMA)\b') and not wants(r'\bMOTIVO\b'): return answer(chat_command(c,user,'/tempo'),section='Meu dia')
+ if day and (wants(r'\b(?:SERVICOS?|PROGRAMACAO|PROGRAMAD\w+|QUANTOS|RESUMO|EQUIPES|DIA|TEMOS|TENHO)\b') or len(key.split())<=2) or wants(r'^(?:RESUMO|MEU DIA|MINHAS EQUIPES)$'):
+  counts={row['team_code']:[row['total'],row['returned']] for row in c.execute("SELECT team_code,COUNT(*) AS total,SUM(TRIM(COALESCE(status,''))<>'') AS returned FROM program_services WHERE scheduled_date=? AND TRIM(team_code)<>'' GROUP BY team_code",(iso,))}
+  for (code,_),(total,returned) in extra_day_counts(c,iso,iso).items(): entry=counts.setdefault(code,[0,0]); entry[0]+=total; entry[1]+=returned
+  counts={code:entry for code,entry in counts.items() if not scoped or code in mine}; total=sum(entry[0] for entry in counts.values())
+  if not total: return answer('Nada programado '+label(moment)+(' nas suas equipes.' if scoped else '.'),section='Calendário')
+  return answer(f"{label(moment).capitalize()}: {total} {'serviço' if total==1 else 'serviços'}"+(' nas suas equipes' if scoped else '')+', com as demandas extras.\n'+'\n'.join(f'{code}: {entry[0]}'+(f', {entry[1]} com retorno' if entry[1] else '') for code,entry in sorted(counts.items())),section='Calendário')
+ return {'understood':False,'text':'','orders':[],'team':'','section':''}
+
+def chat_command(c,user,text,values=True):
  """Resposta de um comando do chat. Só consulta o sistema e mexe em chamados; nunca altera programação ou retorno."""
  name,_,rest=text[1:].strip().partition(' '); name=service_price_key(name).lower(); rest=rest.strip()
  today=datetime.date.today(); day=lambda value:'/'.join(reversed(value.split('-')))
@@ -3020,20 +3082,15 @@ def chat_command(c,user,text):
  if name=='equipe':
   found=re.search(r'\b([PVTO])\s*0*(\d{1,3})\s*M?\b',rest.upper())
   if not found: return 'Diga a equipe. Exemplo: /equipe P001M amanhã'
-  team=f'RS-OSO-{found[1]}{int(found[2]):03d}M'; words=service_price_key(rest); moment=today
-  if 'AMANHA' in words: moment=today+datetime.timedelta(days=1)
-  elif 'ONTEM' in words: moment=today-datetime.timedelta(days=1)
-  else:
-   date=re.search(r'\b(\d{1,2})/(\d{1,2})(?:/(\d{4}))?\b',rest)
-   if date:
-    try: moment=datetime.date(int(date[3] or today.year),int(date[2]),int(date[1]))
-    except ValueError: return 'Não entendi a data. Exemplo: /equipe P001M 28/12'
+  team=f'RS-OSO-{found[1]}{int(found[2]):03d}M'
+  try: moment=spoken_day(rest,today) or today
+  except ValueError: return 'Não entendi a data. Exemplo: /equipe P001M 28/12'
   if not c.execute('SELECT 1 FROM teams WHERE code=?',(team,)).fetchone(): return f'Não encontrei a equipe {team}.'
   iso=moment.isoformat(); rows=c.execute('SELECT execution_order,status FROM program_services WHERE team_code=? AND scheduled_date=? ORDER BY sequence_no,id',(team,iso)).fetchall()
   off=[row['type'] for row in c.execute('SELECT type FROM unavailabilities WHERE team_code=? AND start_date<=? AND end_date>=?',(team,iso,iso))]
   extra=extra_day_counts(c,iso,iso).get((team,iso),(0,0))[0]; cents=scheduled_values(c,iso,iso,[team]).get((team,iso),[0,0])[0]; goal=TEAM_DAILY_GOALS.get(team)
   lines=[f"{team} em {moment:%d/%m}: {count(len(rows),'serviço','serviços')}"+(f" e {count(extra,'demanda extra','demandas extras')}" if extra else '')+(f". {', '.join(sorted(set(off)))}" if off else '')+'.']
-  if rows: lines.append(f'Programado: {money(cents)}'+(f', {cents*100//goal}% da meta.' if goal else '.'))
+  if rows and values: lines.append(f'Programado: {money(cents)}'+(f', {cents*100//goal}% da meta.' if goal else '.'))
   lines+=[f"{row['execution_order']}: {row['status'] or 'sem retorno'}" for row in rows[:12]]
   if len(rows)>12: lines.append(f'e mais {len(rows)-12}.')
   return '\n'.join(lines)
@@ -4089,7 +4146,7 @@ class Handler(BaseHTTPRequestHandler):
     or (profile=='supervisor' and self.user['can_export'] and self.user['can_view_values'] and path=='/api/services/export')
     or bool(re.fullmatch(r'/api/program-services/[0-9]+',path)) or bool(re.fullmatch(r'/api/(avatars|report-images)/[0-9]{1,9}',path)))
   elif method=='POST':
-   allowed=(path in ('/api/feedback','/api/feedback/message','/api/account/tutorial','/api/account/appearance','/api/account/avatar','/api/presence/offline','/api/auth/change-password','/api/program-services/selection')
+   allowed=(path in ('/api/feedback','/api/feedback/message','/api/help/ask','/api/account/tutorial','/api/account/appearance','/api/account/avatar','/api/presence/offline','/api/auth/change-password','/api/program-services/selection')
     or (profile=='finance' and path in ('/api/finance/close','/api/finance/services','/api/finance/services/remove'))
     or (profile in ('planner','supervisor') and path in PROFILE_PLANNING_WRITE)
     or (profile=='supervisor' and path in ('/api/services/return','/api/services/return-bulk'))
@@ -4992,6 +5049,10 @@ class Handler(BaseHTTPRequestHandler):
     return self._post_account_avatar(p)
    if path=='/api/feedback':
     return self._post_feedback(p)
+   if path=='/api/help/ask':
+    text,team=p.get('text'),p.get('team','')
+    if not isinstance(text,str) or not 1<=len(text.strip())<=300 or not isinstance(team,str) or not re.fullmatch(r'(RS-OSO-[PVTO][0-9]{3}M)?',team): raise InvalidRequest('Escreva a pergunta, com até 300 letras.')
+    with database() as c: return send(self,200,help_answer(c,self.user,text.strip(),team))
    if path=='/api/feedback/message':
     return self._post_feedback_message(p)
    if path=='/api/admin/triage':

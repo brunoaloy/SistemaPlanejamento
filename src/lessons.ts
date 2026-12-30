@@ -5,7 +5,7 @@ export type Lesson={title:string;steps:LessonStep[]};
 
 const search:LessonStep={target:'.workspace-search-trigger',title:'Ache qualquer coisa',text:'Digite o número de uma ordem, uma equipe ou o nome de uma tela. O atalho é Ctrl + K, em qualquer lugar do sistema.'};
 const report:LessonStep={target:'.feedback-trigger',title:'Deu problema? Avise por aqui',text:'Conte o que você fez e o que esperava. O sistema já manda junto a tela e o erro. A resposta aparece em Meus relatos.'};
-const help:LessonStep={target:'.workspace-icon-button[aria-label="Ajuda"]',title:'A ajuda fica aqui',text:'Tem o passo a passo de cada tarefa. Também dá para refazer estas aulas quando quiser.'};
+const help:LessonStep={target:'.workspace-icon-button[aria-label="Ajuda"]',title:'A ajuda fica aqui',text:'Pergunte sobre uma ordem, uma equipe ou como fazer algo. O passo a passo de cada tarefa e estas aulas ficam na outra aba.'};
 const weather:LessonStep={section:'Meu dia',target:'.day-weather',title:'Previsão do tempo',text:'É a previsão de Osório para hoje e amanhã. Passe o mouse para ver manhã, tarde e noite. Chuva e trovoada são o maior motivo de serviço perdido.'};
 const teams=(text:string):LessonStep=>({section:'Meu dia',target:'.day-teams',title:'Cada equipe em uma linha',text});
 const todo:LessonStep={section:'Meu dia',target:'.day-todo',title:'O que pede ação hoje',text:'Comece o dia por esta lista. Cada item tem um atalho que leva direto para a tela certa. Vazia quer dizer que está tudo em dia.'};

@@ -121,6 +121,13 @@ export function FeedbackButton({module}: {module:string}) {
   const pictures = useImages();
   const [sent,setSent] = useState<Ticket|null>(null);
 
+  // A Ajuda abre o relato já com a pergunta que ela não soube responder.
+  useEffect(()=>{
+    const open=(event:Event)=>{const text=String((event as CustomEvent<string>).detail||'');setKind('problem');setTitle(text.slice(0,120));setDescription(text);dialog.current?.showModal();};
+    window.addEventListener('abrir-chamado',open);
+    return ()=>window.removeEventListener('abrir-chamado',open);
+  },[]);
+
   function close() {
     if (busy || ((title.trim() || description.trim() || pictures.images.length) && !window.confirm('Descartar o relato?'))) return;
     dialog.current?.close();

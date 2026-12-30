@@ -298,3 +298,13 @@ test('qualquer cor principal mantém os textos legíveis', async () => {
   assert.equal(lookCss(DEFAULT_LOOK, false), '');
   assert.deepEqual(readLook({ accent: 'red;}', side: 'x', font: 3, contrast: 'sim' }), DEFAULT_LOOK);
 });
+
+test('chat da ajuda acha a tarefa certa por palavras comuns', async () => {
+  const { findTopics, topics } = await vite.ssrLoadModule('/src/helpTopics.ts');
+  const first = (question) => findTopics(question, topics)[0]?.id;
+  for (const [question, id] of [['Como lanço uma folga?', 'indisponibilidade'], ['como colocar férias da equipe P002M', 'indisponibilidade'], ['Como programo várias ordens?', 'massa'],
+    ['como excluir um serviço do dia', 'remover'], ['Como registro um retorno?', 'retorno'], ['como reprogramar uma ordem', 'editar'], ['como mando no whatsapp', 'whatsapp'],
+    ['como troco minha senha', 'senha'], ['Como fecho uma ordem?', 'fechar'], ['Como acho uma ordem?', 'buscar'], ['como mudo a cor do sistema', 'aparencia'], ['como lançar demanda extra', 'extra'], ['como programar um desligamento', 'desligamento'], ['como programar uma ordem', 'programar'], ['como programar', 'programar']])
+    assert.equal(first(question), id, question);
+  for (const question of ['', 'como faço isso', 'qual o sentido da vida', 'banana']) assert.equal(first(question), undefined, question);
+});

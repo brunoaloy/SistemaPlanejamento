@@ -974,6 +974,32 @@ class GoogleImportTest(unittest.TestCase):
             self.assertEqual(state(name), {"done": 0, "total": 5, "show": True})
         self.assertEqual(act("x")[0], 400); self.assertEqual(self.call("/account/tutorial")[0], 401)
 
+    def test_help_chat_respects_profile_and_only_reads(self):
+        ask = lambda text, user="usuario", team="": self.call("/help/ask", user, {"text": text, "team": team})
+        today = date.today(); iso = today.isoformat(); late = (today - timedelta(days=3)).isoformat()
+        with closing(self.app.connect()) as db, db:
+            batch = db.execute("INSERT INTO import_batches(file_name,sheet_name,total_rows,created_at) VALUES('a','a',1,'2026-12-01')").lastrowid
+            db.execute("INSERT INTO services(batch_id,source_row,source_payload,execution_order,imported_at) VALUES(?,1,?,'6001999001','2026-12-01')", (batch, json.dumps({"ORDEM DE EXECUÇÃO": "6001999001"})))
+            for order, team, day in (("6001999001", "RS-OSO-P001M", iso), ("6001999002", "RS-OSO-P002M", iso), ("6001999003", "RS-OSO-P001M", late), ("6001999004", "RS-OSO-P002M", late)):
+                db.execute("INSERT INTO program_services(execution_order,team_code,scheduled_date,status,created_at,updated_at) VALUES(?,?,?,'','x','x')", (order, team, day))
+            before = [tuple(row) for row in db.execute("SELECT * FROM program_services")]
+        self.assertEqual(self.call(f"/admin/users/{self.user_ids['usuario']}/role", "admin-a", {"role": "planner", "team_codes": ["RS-OSO-P001M"]})[0], 200)
+        self.assertIn("RS-OSO-P001M", ask("onde está a 6001999001?")[1]["text"])
+        self.assertIn("P001M: 1", ask("serviços de hoje")[1]["text"]); self.assertNotIn("P002M", ask("serviços de hoje")[1]["text"]); self.assertIn("P002M: 1", ask("serviços de hoje", "admin-a")[1]["text"])
+        self.assertNotIn("P002M", ask("retornos pendentes")[1]["text"]); self.assertIn("P002M: 1", ask("retornos pendentes", "admin-a")[1]["text"])
+        # valor em reais: só da própria equipe para o programador; nenhum para quem não tem acesso
+        self.assertIn("R$", ask("P001M hoje")[1]["text"]); self.assertNotIn("R$", ask("P002M hoje")[1]["text"]); self.assertIn("R$", ask("P002M hoje", "admin-a")[1]["text"])
+        self.assertEqual(self.call(f"/admin/users/{self.user_ids['usuario']}/role", "admin-a", {"role": "viewer", "team_codes": []})[0], 200)
+        self.assertNotIn("R$", ask("P001M hoje")[1]["text"])
+        # segue a equipe da pergunta anterior; datas sem ano ficam perto de hoje
+        self.assertEqual(ask("e amanhã?", team="RS-OSO-P002M")[1]["team"], "RS-OSO-P002M")
+        base = date(2026, 12, 30); day = lambda text: self.app.spoken_day(text, base)
+        self.assertEqual([day(text) for text in ("05/01", "28/12", "sexta", "depois de amanhã", "dia 03/02/27", "nada")], [date(2027, 1, 5), date(2026, 12, 28), date(2027, 1, 1), date(2027, 1, 1), date(2027, 2, 3), None])
+        self.assertIn("Não entendi a data", ask("P001M 31/02")[1]["text"]); self.assertFalse(ask("banana")[1]["understood"])
+        for wrong in ({"text": ""}, {"text": "a" * 301}, {"text": 3}, {"text": "a", "team": "x"}): self.assertEqual(self.call("/help/ask", "usuario", wrong)[0], 400)
+        self.assertEqual(self.call("/help/ask", None, {"text": "hoje"})[0], 401)
+        with closing(self.app.connect()) as db: self.assertEqual([tuple(row) for row in db.execute("SELECT * FROM program_services")], before)
+
     def test_triage_bot_talks_only_with_the_author(self):
         send = lambda title, description, kind="problem", module="Cadastro de serviços", user="usuario", **extra: self.call("/feedback", user, {"kind": kind, "title": title, "description": description, "module": module, **extra})
         last = lambda answer: answer[1]["messages"][-1]["text"]
@@ -991,6 +1017,9 @@ class GoogleImportTest(unittest.TestCase):
         reply = self.call("/feedback/message", "usuario", {"id": fid, "text": "é a 6001999001, da P001M"}); self.assertEqual(reply[0], 201)
         self.assertIn("05/01/2027, RS-OSO-P001M", last(reply)); self.assertNotIn("Qual é", last(reply)); self.assertEqual(json.loads(reply[1]["triage"])["missing"], [])
         again = self.call("/feedback/message", "usuario", {"id": fid, "text": "mais uma coisa da 6001999001"}); self.assertNotIn("05/01/2027", last(again))
+        # pedido aberto como problema não vira pergunta sobre ordem; com falha contada, continua problema
+        wish = json.loads(send('Botão de chat', 'Criar um botão para consultar informações de ordens')[1]['triage']); self.assertEqual((wish['category'], wish['missing']), ('improvement', []))
+        broken = json.loads(send('Remover', 'Preciso tirar um serviço do dia e não vai')[1]['triage']); self.assertEqual((broken['category'], broken['missing']), ('problem', ['order']))
         # urgência, dúvida e aviso no canal dos administradores
         urgent = send("Não consigo salvar", "não consigo salvar a ordem 6001999001 desde cedo"); self.assertTrue(json.loads(urgent[1]["triage"])["urgent"])
         self.assertEqual(json.loads(send("Folga", "Como faço para lançar a folga da equipe P002M?")[1]["triage"])["category"], "question")
