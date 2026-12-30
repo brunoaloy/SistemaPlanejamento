@@ -48,8 +48,9 @@ export function PendingSchedule({
     .sort((a, b) => Number(Boolean(a.team_code.trim())) - Number(Boolean(b.team_code.trim())));
   const currentPage = Math.min(page, Math.max(0, Math.ceil(filtered.length / pageSize) - 1));
   const visibleRows = filtered.slice(currentPage * pageSize, (currentPage + 1) * pageSize);
-  const selectedRows = filtered.filter(row => selected.has(row.id));
-  const selectedAll = visibleRows.length > 0 && visibleRows.every(row => selected.has(row.id));
+  const selectedRows = filtered.filter(row => !row.completed_elsewhere && selected.has(row.id));
+  const available = visibleRows.filter(row=>!row.completed_elsewhere);
+  const selectedAll = available.length > 0 && available.every(row => selected.has(row.id));
 
   function changeSelection(items: Program[], checked: boolean) {
     setSelected(previous => {
@@ -91,6 +92,7 @@ export function PendingSchedule({
 
   return (
     <section className="panel cadastro-panel pending-schedule">
+      {rows.some(row=>row.completed_elsewhere) && <p>Ordens já executadas estão disponíveis para consulta e ficam fora da seleção em massa.</p>}
       <div className="pending-filters">
         <label>
           Buscar ordem, descrição ou SI
@@ -162,8 +164,8 @@ export function PendingSchedule({
                   type="checkbox"
                   aria-label="Selecionar todas as ordens desta página"
                   checked={selectedAll}
-                  disabled={busy || !visibleRows.length}
-                  onChange={event => changeSelection(visibleRows, event.target.checked)}
+                  disabled={busy || !available.length}
+                  onChange={event => changeSelection(available, event.target.checked)}
                 />
               </th>
               <th scope="col">Ordem</th>
@@ -181,8 +183,8 @@ export function PendingSchedule({
                   <input
                     type="checkbox"
                     aria-label={`Selecionar ordem ${row.execution_order}`}
-                    checked={selected.has(row.id)}
-                    disabled={busy}
+                    checked={!row.completed_elsewhere && selected.has(row.id)}
+                    disabled={busy || row.completed_elsewhere}
                     onChange={event => changeSelection([row], event.target.checked)}
                   />
                 </td>
@@ -195,6 +197,7 @@ export function PendingSchedule({
                   >
                     {row.execution_order}
                   </button>
+                  {row.completed_elsewhere && <small> · Já executada</small>}
                 </td>
                 <td>{row.team_code.trim() || 'Sem equipe'}</td>
                 <td>{row.scheduled_date.trim() ? br(row.scheduled_date) : 'Sem data'}</td>

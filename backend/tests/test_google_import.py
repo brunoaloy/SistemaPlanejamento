@@ -253,6 +253,51 @@ class GoogleImportTest(unittest.TestCase):
             self.assertEqual(db.execute("SELECT COUNT(*) FROM services WHERE execution_order='501'").fetchone()[0],1)
             self.assertEqual(db.execute("SELECT COUNT(*) FROM schedule_history WHERE program_service_id=? AND change_type='Desprogramação'",(ids[0],)).fetchone()[0],1)
 
+    def test_launch_review_and_safe_bulk_recovery(self):
+        team=self.app.PRIMARY_TEAMS[0]
+        review='/admin/launch-review?start=2027-01-04'
+        undo='/admin/recover-operation'
+        self.assertEqual(self.call(review,'usuario')[0],403)
+        self.assertEqual(self.call(undo,'usuario',{'id':'x'})[0],403)
+        self.assertEqual(self.call('/admin/launch-review?start=wrong','admin-a')[0],400)
+        with closing(self.app.connect()) as db,db:
+            for order in ('A','B'):
+                db.execute("INSERT INTO program_services(execution_order,team_code,scheduled_date,authorization,created_at,updated_at) VALUES(?,?,'2027-01-04','SI-0','x','x')",(order,team))
+            db.execute("INSERT INTO program_services(execution_order,team_code,scheduled_date,status,created_at,updated_at) VALUES('A',?,'2026-12-12','Executado','x','x')",(team,))
+        def edit(si):
+            with closing(self.app.connect()) as db:
+                targets=[dict(r) for r in db.execute("SELECT id,revision FROM program_services WHERE scheduled_date='2027-01-04'")]
+            self.assertEqual(self.call('/program-services/bulk-edit','admin-a',{'items':targets,'authorization':si})[0],200)
+            status,data=self.call(review,'admin-a')
+            self.assertEqual(status,200)
+            self.assertEqual(data['coverage'][0]['total'],2)
+            self.assertEqual(data['rows'][0]['order'],'A')
+            return {'id':data['recovery'][0]['id']}
+        key=edit('SI-1')
+        self.assertEqual(self.call(undo,'admin-b',key)[0],200)
+        self.assertEqual(self.call(undo,'admin-b',key)[0],409)
+        with closing(self.app.connect()) as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM program_services WHERE authorization='SI-0'").fetchone()[0],2)
+        key=edit('SI-2')
+        with closing(self.app.connect()) as db,db:
+            db.execute("UPDATE program_services SET authorization='SI-3' WHERE execution_order='B'")
+        self.assertEqual(self.call(undo,'admin-a',key)[0],409)
+        with closing(self.app.connect()) as db:
+            self.assertEqual(db.execute("SELECT authorization FROM program_services WHERE execution_order='A' AND scheduled_date='2027-01-04'").fetchone()[0],'SI-2')
+
+    def test_launch_trash(self):
+        team=self.app.PRIMARY_TEAMS[0]
+        with closing(self.app.connect()) as db,db:
+            db.execute("INSERT INTO extra_demands(team_code,occurrence,created_by,created_at,updated_at) VALUES(?,'aviso','teste','x','x')",(team,))
+            db.execute("INSERT INTO unavailabilities(group_id,team_code,type,start_date,end_date,created_at,created_by,description) VALUES('aa',?,'Folga','2027-01-04','2027-01-04','x','x','folga')",(team,))
+        for path in ('/extra-demands/1','/unavailabilities/aa'):
+            self.assertEqual(self.call(path,'admin-a',method='DELETE')[0],200)
+            item=self.call('/admin/launch-review?start=2027-01-04','admin-a')[1]['recovery'][0]
+            self.assertEqual(self.call('/admin/recover-operation','admin-a',{'id':item['id']})[0],200)
+        with closing(self.app.connect()) as db:
+            self.assertEqual(db.execute('SELECT occurrence FROM extra_demands').fetchone()[0],'aviso')
+            self.assertEqual(db.execute('SELECT group_id FROM unavailabilities').fetchone()[0],'aa')
+
     def test_revert_edit_respects_revision(self):
         team=self.app.PRIMARY_TEAMS[0]
         with closing(self.app.connect()) as db,db:

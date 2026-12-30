@@ -1,3 +1,4 @@
+import LaunchReview from './LaunchReview';
 import { useEffect, useState } from 'react';
 import { RefreshCw } from 'lucide-react';
 import './operations.css';
@@ -108,6 +109,7 @@ export default function OperationsCenter({onOpenOrder}:{onOpenOrder:(id:number)=
   }
   return <div className="operations-center">
     <RestartNotice/>
+    <LaunchReview onOpenOrder={onOpenOrder} onChange={load}/>
     {data&&<DailyHealth data={data}/>}
     <section className="panel">
       <div className="panelhead"><div><h2>Pendências operacionais</h2><p>Indicadores atualizados na consulta.</p></div>

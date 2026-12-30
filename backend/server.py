@@ -526,6 +526,9 @@ def init_db():
    si TEXT NOT NULL DEFAULT '', reason_observation TEXT NOT NULL DEFAULT 'ACIONAMENTO EMERGENCIAL',
    status TEXT NOT NULL DEFAULT 'Pendente', month TEXT NOT NULL DEFAULT '',
    created_by TEXT NOT NULL, created_at TEXT NOT NULL, updated_by TEXT NOT NULL DEFAULT '', updated_at TEXT NOT NULL);
+  CREATE TABLE IF NOT EXISTS operation_recovery(
+   id TEXT PRIMARY KEY,kind TEXT NOT NULL,action TEXT NOT NULL,actor TEXT NOT NULL,stamp TEXT NOT NULL,
+   previous TEXT NOT NULL,current TEXT NOT NULL,restored_at TEXT NOT NULL DEFAULT '',restored_by TEXT NOT NULL DEFAULT '');
   CREATE TABLE IF NOT EXISTS bulk_change_audit(
    id INTEGER PRIMARY KEY AUTOINCREMENT,batch_id TEXT NOT NULL,operation TEXT NOT NULL,actor TEXT NOT NULL,
    changed_at TEXT NOT NULL,record_id INTEGER NOT NULL,execution_order TEXT NOT NULL,occurrence TEXT NOT NULL DEFAULT '',
@@ -2252,6 +2255,127 @@ def record_bulk_change(c,batch,operation,actor,stamp,row,changes):
   occurrence,team_before,team_after,before_json,after_json) VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
   (batch,operation,actor,stamp,row['id'],row['execution_order'],occurrence,row['team_code'],
    changes.get('team_code',row['team_code']),json.dumps(before,ensure_ascii=False),json.dumps(changes,ensure_ascii=False)))
+
+def remember_change(c,kind,action,rows,stamp,batch=None):
+ """Os dados de restauração ficam no servidor e nunca são aceitos do navegador."""
+ if not rows: return
+ actor=require_operator(c)
+ batch=batch or uuid.uuid4().hex
+ records=[dict(r) for r in rows]
+ after=[]
+ if kind in ('schedule','extra'):
+  table={'schedule':'program_services','extra':'extra_demands'}[kind]
+  keys=json.dumps([r['id'] for r in records])
+  after=[dict(r) for r in c.execute(f'SELECT * FROM {table} WHERE id IN (SELECT value FROM json_each(?)) ORDER BY id',(keys,))]
+  if len(after)!=len(records): raise InvalidRequest('O lote foi alterado. Recarregue a lista.')
+ c.execute('INSERT INTO operation_recovery(id,kind,action,actor,stamp,previous,current) VALUES(?,?,?,?,?,?,?)',
+           (batch,kind,action,actor,stamp,json.dumps(records,ensure_ascii=False),json.dumps(after,ensure_ascii=False)))
+
+def recovery_items(c):
+ rows=c.execute("""SELECT id,kind,action,actor,stamp,restored_at,restored_by,json_array_length(previous) AS total,
+  json_extract(previous,'$[0].execution_order') AS first_order,json_extract(previous,'$[0].team_code') AS team
+  FROM operation_recovery ORDER BY rowid DESC LIMIT 60""")
+ return [dict(row) for row in rows]
+
+def recover_change(c,user,request):
+ """Reversão administrativa integral. A transação começa antes de ler a primeira versão."""
+ key=request.get('id')
+ if not isinstance(key,str): raise InvalidRequest('Selecione uma operação.')
+ c.execute('BEGIN IMMEDIATE')
+ item=c.execute('SELECT * FROM operation_recovery WHERE id=?',(key,)).fetchone()
+ if not item or item['restored_at']: return 'Operação indisponível ou já recuperada.'
+ before=json.loads(item['previous']); after=json.loads(item['current'])
+ now=datetime.datetime.now().isoformat(timespec='seconds')
+ actor=require_operator(c)
+ kind=item['kind']
+ if kind in ('schedule','extra'):
+  table={'schedule':'program_services','extra':'extra_demands'}[kind]
+  actual=[dict(r) for r in c.execute(f'SELECT * FROM {table} WHERE id IN (SELECT value FROM json_each(?)) ORDER BY id',
+          (json.dumps([row['id'] for row in after]),))]
+  if not after or actual!=after: return 'Há alterações posteriores. Nenhum item do lote foi revertido.'
+  finance_exists=c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='finance_closings'").fetchone()
+  for row in after:
+   if finance_exists and c.execute("SELECT 1 FROM finance_closings WHERE kind=? AND source_id=? AND reopened_at=''",('program' if kind=='schedule' else 'extra',row['id'])).fetchone():
+    return 'Há um fechamento financeiro. Revise-o antes de desfazer.'
+ if kind=='schedule':
+  moves=[]; helpers=[]
+  previous={r['id']:r for r in before}
+  for row in after:
+   original=previous[row['id']]
+   if row['status']!=original['status']: return 'Há mudança de retorno. Revise a ordem individualmente.'
+   team=original['team_code']; day=original['scheduled_date']; order=original['execution_order']
+   if day!=row['scheduled_date'] or team!=row['team_code']:
+    if row['status']=='Executado' or programming_state(c,order)=='Já finalizada': return f'Ordem {order} já executada. Confira o histórico.'
+    if team and day:
+     if not c.execute("SELECT 1 FROM teams WHERE code=? AND active=1",(team,)).fetchone(): return 'Equipe anterior indisponível.'
+     if c.execute('SELECT 1 FROM program_services WHERE execution_order=? AND team_code=? AND scheduled_date=? AND id<>?',(order,team,day,row['id'])).fetchone():
+      return 'A programação original já existe.'
+     moves.append((team,day,order))
+   if day and original['support_teams']!=row['support_teams']: helpers.extend((code,day) for code in team_list(original['support_teams']))
+  if (moves or helpers) and moves_conflict(c,moves,None,helpers): return 'A agenda atual tem conflito. Revise as equipes antes da recuperação.'
+  for original in before:
+   sid=original['id']
+   c.execute("""UPDATE program_services SET scheduled_date=?,team_code=?,authorization=?,shutdown_mode=?,support_teams=?,sequence_no=?,updated_at=? WHERE id=?""",
+      (*(original[k] for k in ('scheduled_date','team_code','authorization','shutdown_mode','support_teams','sequence_no')),now,sid))
+   add_history(c,sid,original['team_code'],original['scheduled_date'],original['status'],original['reason'],actor,'Restauração de lote')
+   refresh_current_return(c,original['execution_order'])
+ elif kind in ('extra','deleted_extra','absence'):
+  absence=kind=='absence'
+  table='unavailabilities' if absence else 'extra_demands'
+  cols=('id','group_id','start_date','end_date','team_code','type','description','observation','created_by','created_at') if absence else (
+   'id','locality','occurrence','nds','team_code','scheduled_date','completion_date','execution_order','al','component_no','busbar',
+   'anomaly_description','defect_qty','si','reason_observation','status','month','created_by','created_at','updated_by','updated_at')
+  for row in before:
+   if kind!='extra' and c.execute(f'SELECT 1 FROM {table} WHERE id=?',(row['id'],)).fetchone():return 'Registro já recuperado.'
+   if absence:
+    if c.execute("SELECT 1 FROM unavailabilities WHERE group_id=? OR (team_code=? AND start_date<=? AND end_date>=?)",(row['group_id'],row['team_code'],row['end_date'],row['start_date'])).fetchone(): return 'Já existe uma indisponibilidade no intervalo.'
+    if row['type']!='Sobreaviso' and c.execute("SELECT 1 FROM program_services WHERE team_code=? AND scheduled_date BETWEEN ? AND ?",(row['team_code'],row['start_date'],row['end_date'])).fetchone():return 'Há serviços programados neste período. Revise a agenda.'
+   elif c.execute('SELECT 1 FROM extra_demands WHERE id<>? AND occurrence=? AND execution_order=? AND team_code=? AND scheduled_date=? AND completion_date=?',(row['id'],row['occurrence'],row['execution_order'],row['team_code'],row['scheduled_date'],row['completion_date'])).fetchone():return 'Possível duplicidade de demanda extra.'
+  for row in before:
+   if kind=='extra':
+    fields=[k for k in cols if k not in ('id','created_by','created_at','updated_by','updated_at')]
+    c.execute("UPDATE extra_demands SET "+','.join(k+'=?' for k in fields)+",updated_by=?,updated_at=? WHERE id=?",(*(row[k] for k in fields),actor,now,row['id']))
+   else:
+    c.execute(f"INSERT INTO {table}({','.join(cols)}) VALUES({','.join('?' for _ in cols)})",tuple(row[k] for k in cols))
+ else: return 'Operação não suportada.'
+ c.execute('UPDATE operation_recovery SET restored_at=?,restored_by=? WHERE id=?',(now,actor,key))
+ return ''
+
+def launch_review(c,start):
+ first=datetime.date.fromisoformat(start)
+ end=(first+datetime.timedelta(days=6)).isoformat()
+ done=executed_order_set(c)
+ executed_dates={r[0]:r[1] for r in c.execute("SELECT execution_order,MAX(scheduled_date) FROM program_services WHERE status='Executado' GROUP BY execution_order")}
+ done.update(executed_dates)
+ rows=[]; coverage=[]
+ for r in c.execute("""SELECT id,execution_order,scheduled_date,team_code,status FROM program_services
+  WHERE scheduled_date BETWEEN ? AND ? OR TRIM(scheduled_date)='' OR TRIM(team_code)='' ORDER BY scheduled_date,team_code,id""",(start,end)):
+  order=r['execution_order']
+  if order not in done: continue
+  pending=not r['scheduled_date'].strip() or not r['team_code'].strip()
+  if not pending and r['status']=='Executado': continue
+  rows.append({'id':r['id'],'order':order,'date':r['scheduled_date'],'team':r['team_code'],'executed':executed_dates.get(order,''),'pending':pending})
+ counts={}
+ for team,day,total in c.execute('SELECT team_code,scheduled_date,count(*) FROM program_services WHERE scheduled_date BETWEEN ? AND ? GROUP BY team_code,scheduled_date',(start,end)):
+  counts[team,day]=total
+ off=c.execute("SELECT team_code,start_date,end_date FROM unavailabilities WHERE start_date<=? AND end_date>=? AND type<>'Sobreaviso'",(end,start)).fetchall()
+ extras=extra_day_counts(c,start,end)
+ support={(code,row['scheduled_date']) for row in c.execute("SELECT scheduled_date,support_teams FROM program_services WHERE scheduled_date BETWEEN ? AND ? AND support_teams<>''",(start,end)) for code in team_list(row['support_teams'])}
+ for i in range(7):
+  day=(first+datetime.timedelta(days=i)).isoformat()
+  absent={t for t,a,b in off if a<=day<=b}
+  busy={t for t in PRIMARY_TEAMS if counts.get((t,day)) or extras.get((t,day)) or (t,day) in support}
+  coverage.append({'day':day,'free':[t for t in PRIMARY_TEAMS if t not in absent|busy],
+    'conflicts':sorted(absent & busy),'total':sum(counts.get((t,day),0) for t in PRIMARY_TEAMS)})
+ extra=c.execute("""SELECT count(*) FROM extra_demands WHERE status IN ('Pendente','Reprogramada')
+   AND (TRIM(team_code)='' OR (TRIM(scheduled_date)='' AND TRIM(completion_date)=''))""").fetchone()[0]
+ saved=saved_sheet_check(c)
+ sheet=None
+ if saved and not saved.get('error') and sheet_check_active():
+  active={(r[0],r[1],r[2]) for r in c.execute('SELECT execution_order,scheduled_date,team_code FROM program_services WHERE scheduled_date>=?',(start,))}
+  remaining=[x for x in saved.get('missing',[]) if start<=x['date']<=end and (x['order'],x['date'],x['team']) not in active]
+  sheet={'at':saved['at'],'missing':len(remaining)}
+ return {'rows':rows,'coverage':coverage,'extras':extra,'sheet':sheet,'recovery':recovery_items(c)}
 
 def list_bulk_changes(c,q):
  order=q.get('order',[''])[0].strip()
@@ -4270,6 +4394,15 @@ class Handler(BaseHTTPRequestHandler):
    with database() as c: return send(self,200,missing_returns(c))
   if path=='/api/admin/chat':
    return self._get_admin_chat(q)
+  if path=='/api/admin/launch-review':
+   if not self._require_admin(): return
+   try:
+    start=datetime.date.fromisoformat(q.get('start',[''])[0])
+    if not 2000<=start.year<=2100: raise ValueError()
+   except ValueError: return send(self,400,{'error':'Data inválida.'})
+   with database() as c:
+    c.execute('BEGIN')
+    return send(self,200,launch_review(c,start.isoformat()),compress=True)
   if path=='/api/admin/operations':
    if not self._require_admin(): return
    with database() as c: return send(self,200,operational_dashboard(c))
@@ -4780,6 +4913,9 @@ class Handler(BaseHTTPRequestHandler):
    services=program_summaries(c,rows)
   else:
    services=[out(c,row) for row in rows]
+  if pending:
+   done=executed_order_set(c)
+   for record in services: record['completed_elsewhere']=record['execution_order'] in done or record.get('status')=='Executado'
   return send(self,200,{'services':services},compress=summary)
 
  def _get_reports_daily(self, c, q):
@@ -5019,6 +5155,14 @@ class Handler(BaseHTTPRequestHandler):
     return self._post_finance_services(path, p)
    if path=='/api/finance/reopen':
     return self._post_finance_reopen(p)
+   if path=='/api/admin/recover-operation':
+    if not self._require_admin(): return
+    with database() as c:
+     error=recover_change(c,self.user,p)
+     if error:
+      c.rollback()
+      return send(self,409,{'error':error})
+    return send(self,200,{'ok':True})
    if path=='/api/admin/restart-notice':
     return self._post_admin_restart_notice(p)
    if path=='/api/admin/chat/read':
@@ -5694,7 +5838,7 @@ class Handler(BaseHTTPRequestHandler):
    actor=require_operator(c)
    now=datetime.datetime.now().isoformat(timespec='seconds')
    batch=uuid.uuid4().hex
-   updated=0
+   updated=0; previous=[]
    for item_id,changes in updates.items():
     old=c.execute('SELECT * FROM extra_demands WHERE id=?',(item_id,)).fetchone()
     if not old:
@@ -5712,7 +5856,9 @@ class Handler(BaseHTTPRequestHandler):
     assignments=','.join(key+'=?' for key in changes)
     c.execute(f'UPDATE extra_demands SET {assignments},updated_by=?,updated_at=? WHERE id=?',(*changes.values(),actor,now,item_id))
     record_bulk_change(c,batch,'Demandas extras',actor,now,old,changes)
+    previous.append(old)
     updated+=1
+   remember_change(c,'extra','Edição de demandas extras',previous,now,batch)
   return send(self,200,{'ok':True,'updated':updated})
 
  def _post_extra_demands(self, p):
@@ -6006,6 +6152,7 @@ class Handler(BaseHTTPRequestHandler):
     elif 'shutdown_mode' in diff or 'support_teams' in diff: add_history(c,row['id'],team,date,row['status'],row['reason'],actor,'Alteração do desligamento')
     c.execute('UPDATE program_services SET team_code=?,scheduled_date=?,authorization=?,sequence_no=?,shutdown_mode=?,support_teams=?,updated_at=? WHERE id=?',(team,date,diff.get('authorization',row['authorization']),sequence,diff.get('shutdown_mode',row['shutdown_mode']),diff.get('support_teams',row['support_teams']),now,row['id']))
     record_bulk_change(c,batch,'Edição de serviços',actor,now,row,diff)
+   if len(revisions)>1: remember_change(c,'schedule','Edição de serviços',[r for r,_ in changed],now,batch)
    for order in dict.fromkeys(row['execution_order'] for row,_ in moved): refresh_current_return(c,order)
    undo=None
    if len(revisions)==1 and len(changed)==1:
@@ -6050,6 +6197,7 @@ class Handler(BaseHTTPRequestHandler):
     c.execute('UPDATE program_services SET scheduled_date=?,sequence_no=?,updated_at=? WHERE id=?',(date,sequence[team],now,row['id']))
     add_history(c,row['id'],team,date,row['status'],row['reason'],actor,'Alteração de data em massa')
     record_bulk_change(c,batch,'Troca de data',actor,now,row,{'scheduled_date':date})
+   remember_change(c,'schedule','Troca de data',changed,now,batch)
    for order in dict.fromkeys(row['execution_order'] for row in changed):
     refresh_current_return(c,order)
   return send(self,200,{'ok':True,'updated':len(changed)})
@@ -6067,7 +6215,7 @@ class Handler(BaseHTTPRequestHandler):
     raise InvalidRequest('A equipe selecionada está inativa.')
    rows=[]; orders=set()
    for sid,revision in revisions.items():
-    row=c.execute('SELECT id,execution_order,revision,scheduled_date,team_code,status,reason FROM program_services WHERE id=?',(sid,)).fetchone()
+    row=c.execute('SELECT * FROM program_services WHERE id=?',(sid,)).fetchone()
     if not row or row['revision']!=revision or (row['scheduled_date'].strip() and row['team_code'].strip()):
      return send(self,409,{'code':'program_version_conflict','error':'Uma ordem da seleção mudou. Atualize a fila e revise o lote.'})
     if row['team_code'] and not self._teams_allowed(row['team_code']): return
@@ -6087,6 +6235,7 @@ class Handler(BaseHTTPRequestHandler):
     c.execute('UPDATE program_services SET team_code=?,scheduled_date=?,sequence_no=?,updated_at=? WHERE id=?',(team,date,sequence+offset,now,row['id']))
     add_history(c,row['id'],team,date,row['status'],row['reason'],actor,'Programação em lote da fila')
     refresh_current_return(c,row['execution_order'])
+   remember_change(c,'schedule','Programação da fila',rows,now)
   return send(self,200,{'ok':True,'scheduled':len(rows)})
 
  def _post_program_services_bulk(self, p):
@@ -6315,6 +6464,7 @@ class Handler(BaseHTTPRequestHandler):
     add_history(c,old['id'],old['team_code'],old['scheduled_date'],old['status'],'',actor,'Desprogramação')
     c.execute("UPDATE program_services SET scheduled_date='',team_code='',sequence_no=0,support_teams='',updated_at=? WHERE id=?",(now,old['id']))
     if len(items)>1: record_bulk_change(c,batch,'Remoção da programação',actor,now,old,{'scheduled_date':'','team_code':''})
+   remember_change(c,'schedule','Desprogramação',rows,now,batch)
    for order in dict.fromkeys(row['execution_order'] for row in rows): refresh_current_return(c,order)
   return send(self,200,{'ok':True,'updated':len(rows)})
  def do_DELETE(self):
@@ -6350,7 +6500,12 @@ class Handler(BaseHTTPRequestHandler):
   if em:
    try:
     with database() as c:
-     actor=require_operator(c); cur=c.execute('DELETE FROM extra_demands WHERE id=?',(int(em.group(1)),))
+     c.execute('BEGIN IMMEDIATE')
+     actor=require_operator(c)
+     row=c.execute('SELECT * FROM extra_demands WHERE id=?',(int(em.group(1)),)).fetchone()
+     if row:
+      remember_change(c,'deleted_extra','Exclusão de demanda extra',[row],datetime.datetime.now().isoformat(timespec='seconds'))
+     cur=c.execute('DELETE FROM extra_demands WHERE id=?',(int(em.group(1)),))
      if not cur.rowcount: return send(self,404,{'error':'Demanda extra não encontrada.'})
     return send(self,200,{'ok':True,'deleted_by':actor})
    except Exception: return self._internal_error()
@@ -6359,10 +6514,12 @@ class Handler(BaseHTTPRequestHandler):
    group_id=um.group(1)
    try:
     with database() as c:
+     c.execute('BEGIN IMMEDIATE')
      actor=require_operator(c)
-     rows=c.execute('SELECT team_code,type,start_date,end_date FROM unavailabilities WHERE group_id=? ORDER BY team_code',(group_id,)).fetchall()
+     rows=c.execute('SELECT * FROM unavailabilities WHERE group_id=? ORDER BY team_code',(group_id,)).fetchall()
      if not rows: return send(self,404,{'error':'Indisponibilidade não encontrada ou já excluída.'})
      if not self._teams_allowed(*(row['team_code'] for row in rows)): return
+     remember_change(c,'absence','Exclusão de indisponibilidade',rows,datetime.datetime.now().isoformat(timespec='seconds'))
      c.execute('DELETE FROM unavailabilities WHERE group_id=?',(group_id,))
      LOGGER.info('Indisponibilidade excluída por %s: %s, %s a %s, %s',actor,rows[0]['type'],rows[0]['start_date'],rows[0]['end_date'],', '.join(row['team_code'] for row in rows))
     return send(self,200,{'ok':True,'group_id':group_id,'deleted_by':actor})

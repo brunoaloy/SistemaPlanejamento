@@ -75,6 +75,7 @@ export type Unavailability = {
   updated_at?: string;
 };
 export type Program = {
+  completed_elsewhere?: boolean;
   id: number;
   service_price?: ServicePrice | null;
   revision: number;
