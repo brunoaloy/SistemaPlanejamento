@@ -1,7 +1,7 @@
 import { useKept } from './shared/keep';
-import {useEffect,useRef,useState} from 'react';
-import {Bot,Camera,ClipboardCheck,ClipboardList,EyeOff,MessageSquare,Send,Volume2,VolumeX} from 'lucide-react';
-import {playChatSound} from './ChatNotifier';
+import {Fragment,useEffect,useRef,useState} from 'react';
+import {ArrowDown,Bot,Camera,ClipboardCheck,ClipboardList,EyeOff,MessageSquare,Send,Volume2,VolumeX} from 'lucide-react';
+import {chatView,playChatSound} from './ChatNotifier';
 import {ImageDrafts,ImagePicker,ImageStrip,useImages} from './ImageAttach';
 import MissingReturns from './MissingReturns';
 import {saveAvatar} from './shared/avatar';
@@ -72,9 +72,13 @@ export default function AdminChat({onOrder,onOpenReports,onOpenOrder,onReturn,so
  const last=useRef(0);
  const since=useRef('');
  const list=useRef<HTMLDivElement>(null);
- const stick=useRef(true);
+ // Só deixa de acompanhar o fim quando a pessoa rola para cima; imagem ou cartão que cresce não conta.
+ const stick=useRef(true),lastTop=useRef(0);
  const picker=useRef<HTMLInputElement>(null);
  const epoch=useRef<string|null>(null);
+ // Até onde a pessoa já tinha lido ao abrir cada canal: a linha "Novas mensagens" fica ali.
+ const [mark,setMark]=useState<Record<Channel,number>|null>(null);
+ const [below,setBelow]=useState(0);
 
  async function load(){
   try{
@@ -84,9 +88,9 @@ export default function AdminChat({onOrder,onOpenReports,onOpenOrder,onReturn,so
    // Alguém limpou o chat: descarta as mensagens antigas e recarrega desde o início.
    if(epoch.current!==null&&result.epoch!==epoch.current){epoch.current=result.epoch;last.current=0;setMessages([]);return load()}
    epoch.current=result.epoch;
-   setUnread(result.unread);setCommands(result.commands||[]);
+   setUnread(result.unread);setCommands(result.commands||[]);setMark(previous=>previous||result.seen);
    // Abre no canal que tem novidade; depois disso, quem escolhe é a pessoa.
-   if(!opened.current){opened.current=true;if(result.unread.tickets&&!result.unread.talk)open('tickets')}
+   if(!opened.current){opened.current=true;if(chatView.wanted)open(chatView.wanted);else if(result.unread.tickets&&!result.unread.talk)open('tickets');chatView.wanted=null}
    setMe({id:result.me,name:result.me_name});setPrimary(result.primary||[]);setAdmins(result.admins||[]);setChatOnline(result.online||[]);setAvatars(result.avatars||{});
    since.current=result.now;
    const fresh:Record<number,Ticket>={};
@@ -96,6 +100,7 @@ export default function AdminChat({onOrder,onOpenReports,onOpenOrder,onReturn,so
    if(result.messages.length){
     last.current=result.messages[result.messages.length-1].id;
     setMessages(previous=>[...previous,...result.messages].slice(-500));
+    if(!stick.current){const fresh=(result.messages as Message[]).filter(message=>message.channel===chatView.channel&&message.user_id!==result.me).length;if(fresh)setBelow(count=>count+fresh)}
    }
    setError('');
   }catch(failure){setError(failure instanceof Error?failure.message:'Falha ao carregar o chat.')}
@@ -116,9 +121,16 @@ export default function AdminChat({onOrder,onOpenReports,onOpenOrder,onReturn,so
   markRead();document.addEventListener('visibilitychange',markRead);
   return ()=>document.removeEventListener('visibilitychange',markRead);
  },[messages,channel]);
- useEffect(()=>{if(stick.current&&list.current)list.current.scrollTop=list.current.scrollHeight},[messages,replies,channel]);
+ useEffect(()=>{if(stick.current&&list.current)list.current.scrollTop=list.current.scrollHeight},[messages,replies,channel,tickets]);
 
- function open(next:Channel){setChannel(next);setPanel(next==='tickets'?'tickets':'returns');stick.current=true}
+ // O aviso precisa saber qual canal está na tela e pode pedir para abrir o outro.
+ useEffect(()=>{chatView.channel=channel;setBelow(0)},[channel]);
+ useEffect(()=>{
+  const go=()=>{if(chatView.wanted)open(chatView.wanted);chatView.wanted=null};
+  window.addEventListener('chat-canal',go);
+  return ()=>{window.removeEventListener('chat-canal',go);chatView.channel=null};
+ },[]);
+ function open(next:Channel){const from=chatView.channel;if(from&&from!==next)setMark(previous=>previous&&({...previous,[from]:last.current}));setChannel(next);setPanel(next==='tickets'?'tickets':'returns');stick.current=true}
  const typing=/^\/(\S*)$/.exec(text)?.[1].toLowerCase();
  const options=typing===undefined?[]:commands.filter(command=>command.name.startsWith(typing));
  function choose(command:Command){
@@ -138,7 +150,7 @@ export default function AdminChat({onOrder,onOpenReports,onOpenOrder,onReturn,so
    const result=await response.json();
    if(!response.ok)throw Error(result.error||'Falha ao enviar.');
    if(result.reply)setReplies(previous=>[...previous,{id:-Date.now(),channel,command:value,user_id:0,author:BOT_NAME,text:result.reply,created_at:result.at,feedback_id:null}].slice(-30));
-   setText('');if(images.length)pictures.clear();stick.current=true;await load();
+   setText('');if(images.length)pictures.clear();stick.current=true;setBelow(0);setMark(previous=>previous&&({...previous,[channel]:last.current}));await load();
   }catch(failure){setError(failure instanceof Error?failure.message:'Falha ao enviar.')}
   finally{setSending(false)}
  }
@@ -235,6 +247,7 @@ export default function AdminChat({onOrder,onOpenReports,onOpenOrder,onReturn,so
  const visible=[...messages,...replies].filter(message=>message.channel===channel).sort((a,b)=>a.created_at.localeCompare(b.created_at)||(a.id<0?1:b.id<0?-1:a.id-b.id));
  // O cartão com os botões fica só na última novidade de cada chamado.
  const latestCard=new Map(visible.filter(message=>message.user_id===0&&message.feedback_id).map(message=>[message.feedback_id,message.id]));
+ const firstNew=mark?visible.find(message=>message.id>mark[channel]&&message.user_id!==me?.id)?.id:undefined;
  const count=(value:typeof filter)=>board.filter(item=>matches(item,value)).length;
  const shown=board.filter(item=>matches(item,filter));
 
@@ -245,14 +258,14 @@ export default function AdminChat({onOrder,onOpenReports,onOpenOrder,onReturn,so
    <div className="chat-online" title="Ativos no último minuto">
     <span className="chat-online-label">{online.length} online</span>
     {online.map(person=><span key={person.id} className="chat-online-person" title={person.name+' · '+person.role}>{avatar(person.id,person.name,28)}</span>)}
-    <button type="button" className="chat-sound" aria-pressed={sound} aria-label={sound?'Desligar o som das mensagens':'Ligar o som das mensagens'} title={sound?'Desligar o som das mensagens':'Ligar o som das mensagens'} onClick={()=>{onSound(!sound);if(!sound)playChatSound()}}>{sound?<Volume2 size={16}/>:<VolumeX size={16}/>}</button>
+    <button type="button" className="chat-sound" aria-pressed={sound} aria-label={sound?'Desligar o som das mensagens':'Ligar o som das mensagens'} title={sound?'Desligar o som das mensagens':'Ligar o som das mensagens'} onClick={()=>{onSound(!sound);if(!sound)playChatSound('talk')}}>{sound?<Volume2 size={16}/>:<VolumeX size={16}/>}</button>
     {'Notification' in window&&Notification.permission==='default'&&<button type="button" className="link" onClick={()=>void Notification.requestPermission()}>Ativar avisos na área de trabalho</button>}
    </div>
   </header>
   <div className="admin-chat-body">
    <div className="admin-chat-main">
     <div className="chat-channels" role="tablist" aria-label="Canais do chat">{([['tickets','Chamados',ClipboardList,'Fica guardado, não se apaga'],['talk','Conversa',MessageSquare,'Papo e comandos']] as const).map(([value,label,Icon,hint])=><button key={value} type="button" role="tab" aria-selected={channel===value} title={hint} onClick={()=>open(value)}><Icon size={17}/> {label}{channel!==value&&unread[value]>0&&<small aria-label={unread[value]+' não lidas'}>{unread[value]}</small>}</button>)}</div>
-    <div className="admin-chat-list" ref={list} onScroll={event=>{const el=event.currentTarget;stick.current=el.scrollHeight-el.scrollTop-el.clientHeight<60}}>
+    <div className="admin-chat-list" ref={list} onScroll={event=>{const el=event.currentTarget;const end=el.scrollHeight-el.scrollTop-el.clientHeight<60;if(end||el.scrollTop<lastTop.current)stick.current=end;lastTop.current=el.scrollTop;if(stick.current&&below)setBelow(0)}}>
      {!visible.length&&<p className="admin-chat-empty">{channel==='tickets'?'Nenhum chamado ainda. Quando alguém abrir um, ele aparece aqui.':'Nenhuma mensagem ainda. Comece a conversa ou digite / para ver os comandos.'}</p>}
      {visible.map((message,index)=>{
       const bot=message.user_id===0;
@@ -260,7 +273,7 @@ export default function AdminChat({onOrder,onOpenReports,onOpenOrder,onReturn,so
       const grouped=!bot&&!!previous&&previous.user_id===message.user_id&&new Date(message.created_at).getTime()-new Date(previous.created_at).getTime()<5*60000;
       const name=bot?BOT_NAME:message.author;
       const role=bot?'':roleOf(message.user_id);
-      return <div key={message.id} className={'chat-row'+(bot?' bot':'')+(message.command?' private':'')+(grouped?' grouped':'')+(message.user_id===me?.id?' mine':'')}>
+      return <Fragment key={message.id}>{message.id===firstNew&&<div className="chat-new" role="separator"><span>Novas mensagens</span></div>}<div className={'chat-row'+(bot?' bot':'')+(message.command?' private':'')+(grouped?' grouped':'')+(message.user_id===me?.id?' mine':'')}>
        <div className="chat-row-avatar">{!grouped&&avatar(message.user_id,name)}</div>
        <div className="chat-row-body">
         {!grouped&&<div className="chat-row-head"><b>{name}</b>{bot?<span className="chat-tag bot">BOT</span>:role&&<span className={'chat-tag'+(role==='Administrador principal'?' principal':'')}>{role}</span>}<time>{when(message.created_at)}</time>{message.command&&<span className="chat-private"><EyeOff size={13}/> Só você vê · {message.command}</span>}</div>}
@@ -268,8 +281,9 @@ export default function AdminChat({onOrder,onOpenReports,onOpenOrder,onReturn,so
         <ImageStrip ids={message.images}/>
         {message.feedback_id&&latestCard.get(message.feedback_id)===message.id?card(message.feedback_id):null}
        </div>
-      </div>;
+      </div></Fragment>;
      })}
+     {below>0&&<button type="button" className="chat-below" onClick={()=>{stick.current=true;setBelow(0);if(list.current)list.current.scrollTop=list.current.scrollHeight}}><ArrowDown size={15}/> {below===1?'1 mensagem nova':below+' mensagens novas'}</button>}
     </div>
     {error&&<p role="alert" className="warning">{error}</p>}
     <ImageDrafts state={pictures} disabled={sending}/>

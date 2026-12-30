@@ -3022,13 +3022,15 @@ def chat_unread(c,user_id):
  ensure_chat_reads(c)
  old=c.execute('SELECT last_id FROM admin_chat_reads WHERE user_id=?',(user_id,)).fetchone(); base=old['last_id'] if old else 0
  seen={row['channel']:row['last_id'] for row in c.execute('SELECT channel,last_id FROM admin_chat_seen WHERE user_id=?',(user_id,))}
- channels={}; latest=None
+ channels={}; items=[]
  for channel in CHAT_CHANNELS:
   params=(channel,max(base,seen.get(channel,0)),user_id)
   channels[channel]=c.execute('SELECT COUNT(*) FROM admin_chat WHERE channel=? AND id>? AND user_id<>?',params).fetchone()[0]
-  row=c.execute('SELECT id,author,substr(text,1,160) AS text,channel FROM admin_chat WHERE channel=? AND id>? AND user_id<>? ORDER BY id DESC LIMIT 1',params).fetchone()
-  if row and (not latest or row['id']>latest['id']): latest=dict(row)
- return {'unread':sum(channels.values()),'channels':channels,'latest':latest}
+  items+=[dict(row) for row in c.execute('''SELECT m.id,m.user_id,m.author,substr(m.text,1,220) AS text,m.channel,m.created_at,m.feedback_id,COALESCE(f.title,'') AS ticket
+    FROM admin_chat m LEFT JOIN user_feedback f ON f.id=m.feedback_id WHERE m.channel=? AND m.id>? AND m.user_id<>? ORDER BY m.id DESC LIMIT 6''',params)]
+ items.sort(key=lambda item:item['id']); versions=avatar_versions() if items else {}
+ for item in items: item['avatar']=versions.get(item['user_id'],0)
+ return {'unread':sum(channels.values()),'channels':channels,'latest':items[-1] if items else None,'items':items,'seen':{channel:max(base,seen.get(channel,0)) for channel in CHAT_CHANNELS}}
 
 def feedback_words(text):
  return {word for word in re.findall(r'[A-Z0-9]{4,}',service_price_key(text)) if word not in ('PARA','QUANDO','COMO','ESTA','ESSE','ESSA','MAIS','SISTEMA','TELA','TESTE','ALGUNS','TAMBEM','VEZES')}
@@ -4704,8 +4706,9 @@ class Handler(BaseHTTPRequestHandler):
    changed=with_images(c,c.execute(f'SELECT {CHAT_TICKET_FIELDS} FROM user_feedback WHERE updated_at>?',(since,)).fetchall()) if since else []
    primary=[r[0] for r in c.execute('SELECT id FROM app_users WHERE is_primary=1')]
    admins=[{'id':r[0],'name':r[1]} for r in c.execute("SELECT id,display_name FROM app_users WHERE role='admin' AND status='active' ORDER BY is_primary DESC,display_name")]
+   state=chat_unread(c,self.user['id'])
    return send(self,200,{'me':self.user['id'],'me_name':self.user['display_name'],'primary':primary,'admins':admins,'online':online_users(c),'avatars':avatar_versions(),'epoch':app_setting(c,'admin_chat_epoch'),'now':datetime.datetime.now(datetime.timezone.utc).isoformat(timespec='seconds'),
-    'messages':[dict(r,feedback=tickets.get(r['feedback_id']),images=pictures.get(r['id'],[])) for r in rows],'tickets':changed,'unread':chat_unread(c,self.user['id'])['channels'],'commands':[{'name':name,'sample':sample,'description':description} for name,sample,description in CHAT_COMMANDS]})
+    'messages':[dict(r,feedback=tickets.get(r['feedback_id']),images=pictures.get(r['id'],[])) for r in rows],'tickets':changed,**{key:value for key,value in (('unread',state['channels']),('seen',state['seen']))},'commands':[{'name':name,'sample':sample,'description':description} for name,sample,description in CHAT_COMMANDS]})
 
  def _get_report_images_by_id(self, path):
   # Administradores veem tudo; as outras contas, só as imagens dos próprios chamados.

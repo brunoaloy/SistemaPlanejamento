@@ -1682,6 +1682,13 @@ class GoogleImportTest(unittest.TestCase):
         last = self.call("/admin/chat", "admin-a", {"text": "Segunda"})[1]["id"]
         data = self.call("/admin/chat/unread", "admin-b")[1]
         self.assertEqual((data["unread"], data["latest"]["text"], data["latest"]["author"]), (start + 2, "Segunda", "admin-a"))
+        # os avisos trazem as últimas de cada canal, da mais antiga à mais nova, com autor e chamado
+        ticket = self.call("/feedback", "usuario", {"module": "Mapa", "kind": "improvement", "title": "Zoom", "description": "Deixar o zoom do mapa maior ao abrir a tela"})[1]["id"]
+        items = self.call("/admin/chat/unread", "admin-b")[1]["items"]
+        self.assertEqual([(item["channel"], item["text"]) for item in items if item["user_id"]], [("talk", "Primeira"), ("talk", "Segunda")])
+        self.assertEqual((items[-1]["channel"], items[-1]["feedback_id"], items[-1]["ticket"], items[-1]["avatar"]), ("tickets", ticket, "Zoom", 0))
+        self.assertEqual(set(self.call("/admin/chat", "admin-b")[1]["seen"]), {"tickets", "talk"})
+        start += 1
         self.assertEqual(unread("admin-a"), start)
         self.assertEqual(self.call("/admin/chat/read", "admin-b", {"last_id": 999999})[0], 200)
         self.assertEqual(unread("admin-b"), 0)

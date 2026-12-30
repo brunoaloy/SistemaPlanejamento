@@ -6,9 +6,9 @@ type SearchResult={id:number;execution_order:string;team_code:string;scheduled_d
 type Destination={label:string;section:string};
 const normalize=(value:string)=>value.normalize('NFD').replace(/\p{Diacritic}/gu,'').toLowerCase();
 
-export function WorkspaceTools({destinations,onNavigate,onOpenOrder,admin,feedbackCount,chatUnread,expanded,onExpand}:{
+export function WorkspaceTools({destinations,onNavigate,onOpenOrder,admin,feedbackCount,chatUnread,chatLatest,expanded,onExpand}:{
  destinations:Destination[];onNavigate:(section:string)=>void;onOpenOrder:(id:number)=>void;
- admin:boolean;feedbackCount:number;chatUnread:number;expanded:boolean;onExpand:()=>void;
+ admin:boolean;feedbackCount:number;chatUnread:number;chatLatest:string;expanded:boolean;onExpand:()=>void;
 }){
  const searchDialog=useRef<HTMLDialogElement>(null);
  const notifications=useRef<HTMLDialogElement>(null);
@@ -74,7 +74,7 @@ export function WorkspaceTools({destinations,onNavigate,onOpenOrder,admin,feedba
   </dialog>
   <dialog ref={notifications} className="workspace-dialog notification-dialog">
    <div className="workspace-dialog-heading"><h2>Notificações</h2><button type="button" aria-label="Fechar notificações" onClick={()=>notifications.current?.close()}><X size={18}/></button></div>
-   {admin&&chatUnread>0&&<button className="notification-line" onClick={()=>{notifications.current?.close();onNavigate('Chat dos admins')}}><span><b>{chatUnread===1?'1 mensagem nova':chatUnread+' mensagens novas'}</b><small>Chat dos admins</small></span><ArrowRight size={16}/></button>}
+   {admin&&chatUnread>0&&<button className="notification-line" onClick={()=>{notifications.current?.close();onNavigate('Chat dos admins')}}><span><b>{chatUnread===1?'1 mensagem nova':chatUnread+' mensagens novas'}</b><small>{chatLatest||'Chat dos admins'}</small></span><ArrowRight size={16}/></button>}
    {admin&&feedbackCount>0&&<button className="notification-line" onClick={()=>{notifications.current?.close();onNavigate('Relatos')}}><span><b>{feedbackCount===1?'1 chamado aberto':feedbackCount+' chamados abertos'}</b><small>Problemas e melhorias</small></span><ArrowRight size={16}/></button>}
    {pendingCount>0&&<button className="notification-line" onClick={()=>{notifications.current?.close();onNavigate('Pendências')}}><span><b>{pendingCount===1?'1 serviço sem retorno':pendingCount.toLocaleString('pt-BR')+' serviços sem retorno'}</b><small>De dias anteriores</small></span><ArrowRight size={16}/></button>}
    {!notificationCount&&!pendingCount&&<p className="muted">Nada novo por aqui.</p>}

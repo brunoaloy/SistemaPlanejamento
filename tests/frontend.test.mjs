@@ -309,3 +309,12 @@ test('chat da ajuda acha a tarefa certa por palavras comuns', async () => {
     assert.equal(first(question), id, question);
   for (const question of ['', 'como faço isso', 'qual o sentido da vida', 'banana']) assert.equal(first(question), undefined, question);
 });
+
+test('avisos do chat juntam por pessoa e por chamado', async () => {
+  const { chatGroups } = await vite.ssrLoadModule('/src/chatGroups.ts');
+  const item = (id, user_id, text, more = {}) => ({ id, user_id, author: user_id ? 'Gilmar da Costa' : 'Bot do Sistema', text, channel: 'talk', created_at: '2026-12-30T10:05:00', feedback_id: null, ticket: '', avatar: 0, ...more });
+  const groups = chatGroups([item(1, 2, 'Bom dia'), item(2, 0, 'Novo relato #23\nTriagem: urgente', { channel: 'tickets', feedback_id: 23, ticket: 'Não salva' }), item(3, 2, 'Viu o\nchamado?', { avatar: 7 })]);
+  assert.deepEqual(groups.map((group) => [group.place, group.title, group.text, group.count, group.last, group.urgent]), [['Chamado nº 23', 'Não salva', 'Novo relato #23', 1, 2, true], ['Conversa', 'Gilmar da Costa', 'Viu o chamado?', 2, 3, false]]);
+  assert.deepEqual([groups[1].initials, groups[1].avatar, groups[1].time, groups[0].bot], ['GD', '/api/avatars/2?v=7', '10:05', true]);
+  assert.equal(chatGroups([item(4, 2, '#23 já vi', { channel: 'tickets', feedback_id: 23, ticket: 'Não salva' })])[0].text, 'já vi');
+});
