@@ -1,8 +1,9 @@
 import { keptValue, useKept } from './shared/keep';
 import {Fragment,useEffect,useLayoutEffect,useRef,useState,type ReactNode} from 'react';
-import {ArrowDown,ArrowLeft,Bot,Camera,CheckCheck,ClipboardCheck,EyeOff,History,MessageSquare,Search,Send,SquareSlash,Volume2,VolumeX,X} from 'lucide-react';
+import {ArrowDown,ArrowLeft,Bot,Camera,CheckCheck,ClipboardCheck,EyeOff,History,MessageSquare,Search,Send,Smile,SquareSlash,Volume2,VolumeX,X} from 'lucide-react';
 import {chatView,playChatSound} from './ChatNotifier';
-import {inView,viewOf,type ChatView} from './chatGroups';
+import {chatText,inView,onlyEmoji,stickerOf,stickerText,viewOf,type ChatView} from './chatGroups';
+import ChatPicker,{Sticker} from './ChatPicker';
 import {useMobile} from './mobile/useMobile';
 import {ImageDrafts,ImagePicker,ImageStrip,useImages} from './ImageAttach';
 import MissingReturns from './MissingReturns';
@@ -64,6 +65,7 @@ export default function AdminChat({onOrder,onOpenReports,onOpenOrder,onReturn,so
  const [ticketUnread,setTicketUnread]=useState<Record<string,number>>({});
  const [readBy,setReadBy]=useState<{name:string;last_id:number}[]>([]);
  const [search,setSearch]=useState('');
+ const [picking,setPicking]=useState(false);
  const [commands,setCommands]=useState<Command[]>([]);
  const [picked,setPicked]=useState(0);
  // Respostas de comandos: só quem pediu vê, e somem ao sair do chat.
@@ -170,7 +172,7 @@ export default function AdminChat({onOrder,onOpenReports,onOpenOrder,onReturn,so
   return ()=>{window.removeEventListener('chat-canal',go);chatView.view=null};
  },[]);
  const seenIn=(place:ChatView)=>typeof place==='number'?Math.max(seen.current.tickets||0,seen.current['ticket:'+place]||0):seen.current[place==='all'?'tickets':'talk']||0;
- function open(next:ChatView){setMark(seenIn(next));setView(next);setHome(false);setPicked(0);setError('');stick.current=true}
+ function open(next:ChatView){setMark(seenIn(next));setView(next);setHome(false);setPicked(0);setPicking(false);setError('');stick.current=true}
  const typing=/^\/(\S*)$/.exec(text)?.[1].toLowerCase();
  const options=typing===undefined?[]:commands.filter(command=>command.name.startsWith(typing));
  function choose(command:Command){
@@ -192,9 +194,18 @@ export default function AdminChat({onOrder,onOpenReports,onOpenOrder,onReturn,so
    const result=await response.json();
    if(!response.ok)throw Error(result.error||'Falha ao enviar.');
    if(result.reply)setReplies(previous=>[...previous,{id:-Date.now(),channel,view:place,command:value,user_id:0,author:BOT_NAME,text:result.reply,created_at:result.at,feedback_id:null}].slice(-30));
-   setText('',place);if(images.length)pictures.clear();stick.current=true;setBelow(0);setMark(last.current);await load();
+   // A figurinha vai sozinha e não apaga o que estava sendo escrito.
+   if(!given||given.startsWith('/'))setText('',place);if(images.length)pictures.clear();stick.current=true;setBelow(0);setMark(last.current);await load();
   }catch(failure){setError(failure instanceof Error?failure.message:'Falha ao enviar.')}
   finally{setSending(false)}
+ }
+
+ // O emoji entra onde está o cursor.
+ function addEmoji(emoji:string){
+  const field=box.current,start=field?.selectionStart??text.length,end=field?.selectionEnd??start;
+  if(text.length-(end-start)+emoji.length>1980)return;
+  setText(text.slice(0,start)+emoji+text.slice(end));
+  window.requestAnimationFrame(()=>field?.setSelectionRange(start+emoji.length,start+emoji.length));
  }
 
  async function clearChat(){
@@ -228,17 +239,19 @@ export default function AdminChat({onOrder,onOpenReports,onOpenOrder,onReturn,so
  }
 
  const online=chatOnline.length?chatOnline:(appOnline||[]);
+ // Você primeiro, depois os outros em ordem alfabética.
+ const people=[...online].sort((a,b)=>Number(b.id===me?.id)-Number(a.id===me?.id)||a.name.localeCompare(b.name));
  const onlineIds=new Set(online.map(person=>person.id));
  const idByName=new Map(admins.map(admin=>[admin.name,admin.id]));
  const roleOf=(id:number)=>primary.includes(id)?'Administrador principal':admins.some(admin=>admin.id===id)?'Administrador':'';
 
- function avatar(id:number|null|undefined,name:string,size=32){
+ function avatar(id:number|null|undefined,name:string,size=32,plain=false){
   const style={width:size,height:size,fontSize:Math.round(size*0.4),['--avatar-hue' as string]:hue(name)};
   if(id===0||name===BOT_NAME)return <span className="chat-avatar bot" style={style} title={BOT_NAME}><Bot size={Math.round(size*0.58)}/></span>;
   const version=id?avatars[id]:undefined;
   const body=version?<img src={`/api/avatars/${id}?v=${version}`} alt=""/>:initials(name);
   const dot=id&&onlineIds.has(id)?<i className="chat-avatar-dot" title="Online"/>:null;
-  if(me&&id===me.id)return <button type="button" className="chat-avatar mine" style={style} title="Trocar minha foto de perfil" onClick={()=>picker.current?.click()}>{body}<span className="chat-avatar-edit"><Camera size={Math.round(size*0.4)}/></span>{dot}</button>;
+  if(me&&id===me.id&&!plain)return <button type="button" className="chat-avatar mine" style={style} title="Trocar minha foto de perfil" onClick={()=>picker.current?.click()}>{body}<span className="chat-avatar-edit"><Camera size={Math.round(size*0.4)}/></span>{dot}</button>;
   return <span className="chat-avatar" style={style} title={name}>{body}{dot}</span>;
  }
 
@@ -273,7 +286,7 @@ export default function AdminChat({onOrder,onOpenReports,onOpenOrder,onReturn,so
  const term=plain(search.trim().replace(/^#/,''));
  // A busca olha todos os chamados, não só os do filtro escolhido.
  const shown=board.filter(item=>term?plain([item.id,item.title,item.author,item.module,item.description].join(' ')).includes(term):matches(item,filter));
- const found=term.length>1?messages.filter(message=>message.channel==='talk'&&plain(message.text).includes(term)).slice(-8).reverse():[];
+ const found=term.length>1?messages.filter(message=>message.channel==='talk'&&plain(chatText(message.text)).includes(term)).slice(-8).reverse():[];
  const waiting=(place:ChatView)=>showing&&place===view?0:place==='talk'?unread.talk:place==='all'?ticketUnread['0']||0:ticketUnread[place]||0;
  const others=admins.filter(admin=>admin.id!==me?.id);
  const partner=others.length===1?others[0]:null;
@@ -301,6 +314,7 @@ export default function AdminChat({onOrder,onOpenReports,onOpenOrder,onReturn,so
   let body=bot?message.text:bare(message);
   if(bot&&ticketView&&!message.command)body=/^Novo relato #/.test(body)||/^Relato #\d+ de /.test(body)?body.split('\n').slice(1).join('\n'):body.replace(/ (?:o|no) relato #\d+/,text=>text.startsWith(' no')?' no chamado':' o chamado').replace(ticket&&!body.includes('\n')?': '+ticket.title:'\n\n','');
   if(message.images?.length&&(body===IMAGE_ONLY||!body))body='';
+  const sticker=bot?null:stickerOf(body),big=!bot&&onlyEmoji(body);
   const line=bot&&!message.command&&!body.includes('\n')&&body.length<120&&view!=='all';
   const newDay=!previous?!ticketView||!item||dayName(item.created_at)!==dayName(message.created_at):dayName(previous.created_at)!==dayName(message.created_at);
   const grouped=!bot&&!newDay&&!!previous&&message.id!==firstNew&&previous.user_id===message.user_id&&new Date(message.created_at).getTime()-new Date(previous.created_at).getTime()<5*60000;
@@ -314,7 +328,7 @@ export default function AdminChat({onOrder,onOpenReports,onOpenOrder,onReturn,so
     <div className="chat-msg-body">
      {!mine&&!grouped&&<small><b>{name}</b> {clock(message.created_at)}{message.command&&<span className="chat-private"><EyeOff size={13}/> Só você vê · {message.command}</span>}</small>}
      {about&&<button type="button" className="chat-about" onClick={()=>open(about)}>#{about} {tickets[about]?.title}</button>}
-     {body&&<div className="chat-bubble"><OrderText text={body} onOrder={onOrder}/></div>}
+     {body&&(sticker?<Sticker id={sticker}/>:big?<div className="chat-big">{body}</div>:<div className="chat-bubble"><OrderText text={body} onOrder={onOrder}/></div>)}
      <ImageStrip ids={message.images}/>
      {mine&&(visible[index+1]?.user_id!==message.user_id||message.id===lastMine)&&<small>{clock(message.created_at)}{message.id===lastMine&&readers.length>0&&<em title={'Lido por '+readers.map(person=>person.name).join(', ')}><CheckCheck size={14} aria-hidden="true"/> Lido</em>}</small>}
     </div>
@@ -354,9 +368,9 @@ export default function AdminChat({onOrder,onOpenReports,onOpenOrder,onReturn,so
    </div>
    <div className="chat-side-list">
     {!term&&<><h3>Conversa</h3>
-     {row('talk',partner?avatar(partner.id,partner.name,42):face(<MessageSquare size={19}/>,'talk'),partner?.name||'Administradores',lastTalk?(lastTalk.user_id===me?.id?'Você: ':'')+(lastTalk.text===IMAGE_ONLY?'Imagem':lastTalk.text.split('\n')[0]):'Comece a conversa',lastTalk?short(lastTalk.created_at):'')}
+     {row('talk',partner?avatar(partner.id,partner.name,42):face(<MessageSquare size={19}/>,'talk'),partner?.name||'Administradores',lastTalk?(lastTalk.user_id===me?.id?'Você: ':'')+(lastTalk.text===IMAGE_ONLY?'Imagem':chatText(lastTalk.text.split('\n')[0])):'Comece a conversa',lastTalk?short(lastTalk.created_at):'')}
      {row('returns',face(<ClipboardCheck size={19}/>,missing?'late':'ok'),'Retornos',missing===null?'Consultando…':missing?missing===1?'1 serviço faltando':missing+' serviços faltando':'Tudo em dia')}</>}
-    {found.length>0&&<><h3>Mensagens</h3>{found.map(message=><button key={message.id} type="button" className="chat-item" onClick={()=>{open('talk');stick.current=false;window.setTimeout(()=>{const target=document.getElementById('chat-m'+message.id);target?.scrollIntoView({block:'center'});target?.classList.add('found');window.setTimeout(()=>target?.classList.remove('found'),2500)},120)}}>{avatarFace(message)}<span className="chat-item-text"><b>{message.author}</b><small>{message.text}</small></span><span className="chat-item-end"><time>{short(message.created_at)}</time></span></button>)}</>}
+    {found.length>0&&<><h3>Mensagens</h3>{found.map(message=><button key={message.id} type="button" className="chat-item" onClick={()=>{open('talk');stick.current=false;window.setTimeout(()=>{const target=document.getElementById('chat-m'+message.id);target?.scrollIntoView({block:'center'});target?.classList.add('found');window.setTimeout(()=>target?.classList.remove('found'),2500)},120)}}>{avatarFace(message)}<span className="chat-item-text"><b>{message.author}</b><small>{chatText(message.text)}</small></span><span className="chat-item-end"><time>{short(message.created_at)}</time></span></button>)}</>}
     <h3>Chamados{onOpenReports&&<button type="button" className="link" onClick={onOpenReports}>Abrir Relatos</button>}</h3>
     {!term&&<div className="chat-board-filters">{([['active','Em aberto'],['mine','Meus'],['resolved','Resolvidos'],['all','Todos']] as const).map(([value,label])=><button key={value} type="button" className={filter===value?'active':''} aria-pressed={filter===value} onClick={()=>setFilter(value)}>{label} <small>{count(value)}</small></button>)}</div>}
     {!shown.length&&<p className="admin-chat-empty">{term?'Nenhum chamado com esse texto.':filter==='active'?'Nenhum chamado em aberto.':'Nenhum chamado aqui.'}</p>}
@@ -364,9 +378,10 @@ export default function AdminChat({onOrder,onOpenReports,onOpenOrder,onReturn,so
     {!term&&row('all',face(<History size={19}/>,'all'),'Histórico dos chamados','Tudo em uma linha do tempo')}
    </div>
    <div className="chat-side-foot">
-    {me&&avatar(me.id,me.name,34)}
-    <span title={online.map(person=>person.name+' · '+person.role).join('\n')}>{online.length} online</span>
-    <span className="chat-stack">{online.filter(person=>person.id!==me?.id).slice(0,5).map(person=><Fragment key={person.id}>{avatar(person.id,person.name,28)}</Fragment>)}</span>
+    <div className="chat-people">
+     <button type="button" className="chat-people-open" aria-label={online.length+' online. Ver quem está no sistema'}><span className="chat-stack">{people.slice(0,4).map(person=><Fragment key={person.id}>{avatar(person.id,person.name,32,true)}</Fragment>)}{people.length>4&&<span className="chat-avatar chat-stack-more">+{people.length-4}</span>}</span>{online.length} online</button>
+     <div className="chat-people-list" role="group" aria-label="Quem está online"><b>Online agora</b><ul>{people.map(person=><li key={person.id}>{avatar(person.id,person.name,34)}<span><b>{person.name}{person.id===me?.id&&' (você)'}</b><small>{person.role}</small></span></li>)}</ul></div>
+    </div>
     <button type="button" className="chat-round" aria-pressed={sound} aria-label={soundLabel} title={soundLabel} onClick={()=>{onSound(!sound);if(!sound)playChatSound('talk')}}>{sound?<Volume2 size={18}/>:<VolumeX size={18}/>}</button>
    </div>
    {'Notification' in window&&window.isSecureContext&&Notification.permission==='default'&&<button type="button" className="link chat-desktop" onClick={()=>void Notification.requestPermission()}>Ativar avisos na área de trabalho</button>}
@@ -393,6 +408,8 @@ export default function AdminChat({onOrder,onOpenReports,onOpenOrder,onReturn,so
      <ImageDrafts state={pictures} disabled={sending}/>
      <form className="admin-chat-form" onPaste={pictures.paste} onSubmit={event=>{event.preventDefault();void send()}}>
       {options.length>0&&<ul className="chat-commands" role="listbox" aria-label="Comandos">{options.map((command,index)=><li key={command.name}><button type="button" role="option" aria-selected={index===Math.min(picked,options.length-1)} onMouseEnter={()=>setPicked(index)} onClick={()=>choose(command)}><b>/{command.name}</b>{command.sample&&<i>{command.sample}</i>}<span>{command.description}</span></button></li>)}</ul>}
+      {picking&&<ChatPicker onEmoji={addEmoji} onSticker={id=>{setPicking(false);void send(stickerText(id))}} onClose={()=>setPicking(false)}/>}
+      <button type="button" className="chat-round chat-smile" aria-label="Emojis e figurinhas" title="Emojis e figurinhas" aria-expanded={picking} onClick={()=>setPicking(!picking)}><Smile size={20}/></button>
       <ImagePicker state={pictures} disabled={sending}/>
       <textarea ref={box} value={text} maxLength={1980} rows={1} aria-label="Mensagem" placeholder={placeholder}
        onChange={event=>{setText(event.target.value);setPicked(0)}}

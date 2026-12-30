@@ -318,3 +318,11 @@ test('avisos do chat juntam por pessoa e por chamado', async () => {
   assert.deepEqual([groups[1].initials, groups[1].avatar, groups[1].time, groups[0].bot], ['GD', '/api/avatars/2?v=7', '10:05', true]);
   assert.equal(chatGroups([item(4, 2, '#23 já vi', { channel: 'tickets', feedback_id: 23, ticket: 'Não salva' })])[0].text, 'já vi');
 });
+
+test('figurinhas e emojis do chat', async () => {
+  const { STICKERS, chatText, onlyEmoji, stickerOf, stickerText } = await vite.ssrLoadModule('/src/chatGroups.ts');
+  assert.deepEqual(Object.keys(STICKERS).map((id) => stickerOf(stickerText(id))), Object.keys(STICKERS));
+  assert.deepEqual(['[figurinha:nada]', '[figurinha:constructor]', 'oi [figurinha:valeu]'].map(stickerOf), [null, null, null]);
+  assert.deepEqual([chatText('[figurinha:valeu]'), chatText('Bom dia')], ['Figurinha: Valeu!', 'Bom dia']);
+  assert.deepEqual(['👍', '👍🏽 ❤️', '😂😂😂', '😂😂😂😂', '123', 'ok 👍', ''].map(onlyEmoji), [true, true, true, false, false, false, false]);
+});

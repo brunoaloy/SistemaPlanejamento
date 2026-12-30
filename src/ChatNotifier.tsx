@@ -1,6 +1,6 @@
 import {useEffect,useRef,useState} from 'react';
 import {Bot,Check,ClipboardList,CornerUpLeft,MessageSquare,Send,X} from 'lucide-react';
-import {chatGroups,inView,type ChatChannel,type ChatItem,type ChatView} from './chatGroups';
+import {chatGroups,chatText,inView,type ChatChannel,type ChatItem,type ChatView} from './chatGroups';
 
 type Unread={unread:number;channels:Record<ChatChannel,number>;tickets:Record<string,number>;items:ChatItem[]};
 const POLL=5000,TOAST=12000,TITLE='Sistema de Planejamento';
@@ -81,7 +81,7 @@ export default function ChatNotifier({chatOpen,quiet,sound,onOpen,onCount,onLate
    const waiting=data.items.filter(item=>!inView(item,reading));
    const total=data.unread-(reading==='talk'?data.channels.talk:reading==='all'?data.channels.tickets:reading?data.tickets[reading]||0:0);
    const last=waiting[waiting.length-1];
-   const text=last?`${last.author}: ${last.text.split('\n')[0]}`:'';
+   const text=last?`${last.author}: ${chatText(last.text.split('\n')[0].replace(/^#\d+ (?=\[)/,''))}`:'';
    setUnread(total);setLatest(text);options.onCount(total);options.onLatest(text);
    const before=announced.current;
    announced.current=Math.max(before??0,data.items[data.items.length-1]?.id??0);

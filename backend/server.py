@@ -2783,9 +2783,12 @@ def pole_label(source,kml=False):
 
 def map_km(point): return point[0]*111.2,point[1]*96.5  # plano em km na latitude da região; basta para comparar vizinhos
 
-def nearby_group(items,size,radius,anchors,avoid,origin=None):
- """Escolhe até size ordens próximas entre si, com as mais urgentes primeiro, já na sequência do caminho.
- Com anchors (serviços do dia ou ponto escolhido) parte deles; sem, procura a região com mais serviço junto. O caminho começa em origin."""
+PLANNING_NEAR=5  # km: tamanho de uma região. Não limita a sugestão, que segue para outras localidades quando esta acaba.
+
+def nearby_group(items,size,anchors,avoid):
+ """Escolhe até size ordens da mesma região, próximas entre si, com as mais urgentes primeiro.
+ Com anchors (serviços do dia ou ponto escolhido) parte deles; sem, procura a região com mais serviço junto."""
+ radius=PLANNING_NEAR
  poles={}; cells={}
  for item in sorted(items,key=lambda item:-item['weight']): poles.setdefault(map_km((item['lat'],item['lng'])),[]).append(item)
  # Cada ordem a mais no mesmo poste pesa menos, para um poste só não ganhar de uma rua inteira.
@@ -2793,15 +2796,15 @@ def nearby_group(items,size,radius,anchors,avoid,origin=None):
  def around(y,x):
   near=((math.hypot(spot[0]-y,spot[1]-x),spot) for dy in (-1,0,1) for dx in (-1,0,1) for spot in cells.get((y//radius+dy,x//radius+dx),()))
   return [(gap,spot) for gap,spot in near if gap<=radius]
- near=[]; start=None
+ near=[]; start=None; away=[map_km(point) for point in avoid]; refused=lambda y,x:any(math.hypot(y-other[0],x-other[1])<radius for other in away)
  if anchors:
-  near=[spot for point in anchors for _,spot in around(*map_km(point))]; start=map_km(anchors[-1])
+  near=[spot for point in anchors for _,spot in around(*map_km(point)) if not refused(spot[0],spot[1])]; start=map_km(anchors[-1])
  else:
   # Um ponto de partida por quadra; fica a região que soma mais serviço urgente e perto.
-  seeds={}; best=0; away=[map_km(point) for point in avoid]; block=max(1,radius/3)
+  seeds={}; best=0; block=max(1,radius/3)
   for y,x in poles: seeds.setdefault((y//block,x//block),(y,x))
   for y,x in seeds.values():
-   if any(math.hypot(y-other[0],x-other[1])<radius for other in away): continue
+   if refused(y,x): continue
    found=around(y,x); total=sum(heapq.nlargest(size,(value/(1+gap) for gap,spot in found for value in spot[2])))
    if total>best: best,start,near=total,(y,x),[spot for _,spot in found]
   if not start: return []
@@ -2810,7 +2813,26 @@ def nearby_group(items,size,radius,anchors,avoid,origin=None):
  while pool and len(chosen)<size:
   spot=min(pool.values(),key=lambda spot:((.15+math.hypot(spot[0]-y,spot[1]-x))/spot[2]['weight'],spot[2]['order']))
   del pool[spot[2]['order']]; chosen.append(spot[2]); y,x=spot[0],spot[1]
- return short_route(chosen,origin)
+ return chosen
+
+def farther_orders(items,size,points,avoid):
+ """Completa o dia fora da região: busca em círculos cada vez maiores em volta de points, sem distância máxima.
+ Regiões já recusadas (avoid) ficam fora."""
+ if not points or size<1: return []
+ from_=[map_km(point) for point in points]; away=[map_km(point) for point in avoid]; rings={}
+ for item in items:
+  y,x=map_km((item['lat'],item['lng']))
+  if any(math.hypot(y-other[0],x-other[1])<PLANNING_NEAR for other in away): continue
+  gap=min(math.hypot(y-other[0],x-other[1]) for other in from_); ring=0
+  while gap>PLANNING_NEAR*2**ring: ring+=1
+  rings.setdefault(ring,{})[item['order']]=(y,x,item)
+ chosen=[]; y,x=from_[-1]
+ for ring in sorted(rings):
+  pool=rings[ring]
+  while pool and len(chosen)<size:
+   spot=min(pool.values(),key=lambda spot:((.15+math.hypot(spot[0]-y,spot[1]-x))/spot[2]['weight'],spot[2]['order']))
+   del pool[spot[2]['order']]; chosen.append({**spot[2],'far':True}); y,x=spot[0],spot[1]
+ return chosen
 
 def short_route(items,start=None):
  """Desfaz cruzamentos do caminho, trocando trechos enquanto a distância diminuir."""
@@ -2825,11 +2847,10 @@ def short_route(items,start=None):
     if after<before-1e-6: path[i:j+1]=reversed(path[i:j+1]); better=True
  return [items[index-offset] for index in path[offset:]]
 
-def planning_suggestions(c,user,date,teams,limit=0,radius=5,area='',package='',start=None,avoid=(),taken=(),blocked=False,defects=(),every=False):
+def planning_suggestions(c,user,date,teams,limit=0,area='',package='',start=None,avoid=(),taken=(),blocked=False,defects=(),every=False):
  """Sugere, por equipe, ordens da base ainda sem data: do tipo certo, perto umas das outras e na sequência do caminho.
  limit 0 usa o ritmo de cada equipe. Sem equipes, devolve só as opções dos filtros. Com every, devolve todas as prontas, sem agrupar."""
  if not 0<=limit<=100 or len(teams)>len(PRIMARY_TEAMS): raise InvalidRequest('Informe até 100 ordens por equipe.')
- if not 1<=radius<=50: raise InvalidRequest('Informe uma distância de 1 a 50 km.')
  if not plausible_schedule_date(date) or date<datetime.date.today().isoformat(): raise InvalidRequest('Selecione hoje ou uma data futura.')
  active={row['code'] for row in c.execute('SELECT code FROM teams WHERE active=1')}
  if any(team not in PRIMARY_TEAMS or team not in active for team in teams): raise InvalidRequest('Selecione equipes primárias ativas.')
@@ -2891,9 +2912,15 @@ def planning_suggestions(c,user,date,teams,limit=0,radius=5,area='',package='',s
  for group in sorted(groups,key=lambda group:(not group['planned'],'VOTP'.find(team_letter(group['team'])),group['team'])):
   size=0 if group['off'] else max(0,group['limit']-group['load'])
   anchors=[start] if start else [(lat,lng) for _,lat,lng,_ in group['planned']]
-  origin=tuple(group['planned'][-1][1:3]) if group['planned'] else TEAM_BASE
-  if size: group['items']=road_order(nearby_group([item for item in items if accepts(group['team'],item['type'])],size,radius,anchors,avoid,origin),origin)
+  if size: group['items']=nearby_group([item for item in items if accepts(group['team'],item['type'])],size,anchors,avoid)
   used={item['order'] for item in group['items']}; items=[item for item in items if item['order'] not in used]
+  group['missing'],group['from']=size-len(used),anchors+[(item['lat'],item['lng']) for item in group['items']]
+ # Só depois que cada equipe garantiu a sua região, quem ficou com espaço no dia busca em outras localidades.
+ for group in groups:
+  group['items']+=farther_orders([item for item in items if accepts(group['team'],item['type'])],group.pop('missing'),group.pop('from'),avoid)
+  used={item['order'] for item in group['items']}; items=[item for item in items if item['order'] not in used]
+  origin=tuple(group['planned'][-1][1:3]) if group['planned'] else TEAM_BASE; group['items']=road_order(short_route(group['items'],origin),origin)
+ for group in groups:
   spots=[(item['lat'],item['lng']) for item in group['items']]; group['poles']=len(set(spots)); group['left']=sum((item['lat'],item['lng']) in spots and accepts(group['team'],item['type']) for item in items)
   group['km']=round(sum(route_distance(a,b) for a,b in zip(spots,spots[1:])),1)
   if show_total: group.update(planned_cents=values.get((group['team'],date),[0])[0],suggested_cents=sum(price(item['description']) or 0 for item in group['items']),goal_cents=TEAM_DAILY_GOALS.get(group['team']))
@@ -4775,7 +4802,7 @@ class Handler(BaseHTTPRequestHandler):
    # Um cálculo por vez: vários juntos deixariam as outras telas lentas.
    with _planning_lock,database() as c:
     c.execute('BEGIN')
-    result=planning_suggestions(c,self.user,first('date') or datetime.date.today().isoformat(),q.get('team',[]),int(first('limit','0')),float(first('radius','5')),first('area'),first('package'),start,points,first('taken').split(','),first('blocked')=='1',q.get('defect',[]))
+    result=planning_suggestions(c,self.user,first('date') or datetime.date.today().isoformat(),q.get('team',[]),int(first('limit','0')),first('area'),first('package'),start,points,first('taken').split(','),first('blocked')=='1',q.get('defect',[]))
    return send(self,200,result)
   except PermissionError as error: return send(self,403,{'error':str(error)})
   except ValueError as error: return send(self,400,{'error':str(error)})

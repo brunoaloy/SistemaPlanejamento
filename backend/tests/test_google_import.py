@@ -596,7 +596,10 @@ class GoogleImportTest(unittest.TestCase):
             queued=db.execute("INSERT INTO program_services(execution_order,team_code,scheduled_date,created_at,updated_at) VALUES('703','','',?,?)",(past,past)).lastrowid
         ask=lambda extra="",user="usuario",code=team: self.call(f"/planning/suggestions?date={when}&team={code}&{extra}",user)
         orders=lambda reply:[item["order"] for item in reply[1]["groups"][0]["items"]]
-        reply=ask("limit=20"); self.assertEqual(reply[0],200)
+        reply=ask("limit=7"); self.assertEqual(reply[0],200)
+        # com espaço no dia, segue para outra localidade, sem distância máxima; a mais distante vem marcada
+        self.assertEqual({item["order"] for item in ask("limit=20")[1]["groups"][0]["items"] if item.get("far")},{"706"})
+        self.assertEqual(set(orders(ask("limit=20")))-set(orders(reply)),{"706"})
         # fica na rua com mais serviço; 707 usa o GPS do mesmo poste; executada, já programada, impedida, sem GPS e de outro tipo ficam fora
         self.assertEqual(set(orders(reply)),{"701","702","703","704","705","707","712"})
         group=reply[1]["groups"][0]
@@ -624,7 +627,7 @@ class GoogleImportTest(unittest.TestCase):
         self.assertTrue(30<found["items"][0]["meters"]<60); self.assertEqual(near("0.02")[1]["items"],[])
         self.assertEqual((near("50")[0],near("1",day=past)[0],near("1","usuario")[0],near("1","usuario",team)[1]["stops"]),(400,400,403,0))
         self.assertIn("711",orders(ask("limit=20&blocked=1")))
-        self.assertEqual(orders(ask("limit=5&start=-29.501,-50.1")),["706"])
+        self.assertEqual((orders(ask("limit=1&start=-29.501,-50.1")),len(orders(ask("limit=5&start=-29.501,-50.1")))),(["706"],5))
         self.assertEqual(orders(ask("limit=5&area=TORRES%201")),["706"])
         self.assertEqual(orders(ask("limit=5&avoid=-29.902,-50.1")),["706"])
         self.assertNotIn("701",orders(ask("limit=20&taken=701,702")))
@@ -635,7 +638,7 @@ class GoogleImportTest(unittest.TestCase):
         # o caminho sai da base: começa pela ponta mais próxima dela (norte)
         self.assertIn(orders(reply)[0],("701","707"))
         first=group["items"][0]; self.assertAlmostEqual(first["base_km"],self.app.route_distance(self.app.TEAM_BASE,(first["lat"],first["lng"])),1)
-        for wrong in ("limit=101","radius=0","start=abc,1","limit=x"): self.assertEqual(ask(wrong)[0],400)
+        for wrong in ("limit=101","start=abc,1","limit=x"): self.assertEqual(ask(wrong)[0],400)
         self.assertEqual(ask(code=other)[0],403)
         self.assertEqual(self.call(f"/planning/suggestions?date={past}&team={team}","usuario")[0],400)
         # sem o OSRM vale a linha reta; com ele, km, minutos e sequência vêm das ruas
@@ -649,7 +652,7 @@ class GoogleImportTest(unittest.TestCase):
             if service=="trip": return {"trips":[{}],"waypoints":[{"waypoint_index":0},*({"waypoint_index":size-1-index} for index in range(1,size-1)),{"waypoint_index":size-1}]}
             return {"routes":[{"distance":12345,"duration":600,"geometry":{"coordinates":[[-50.1,-29.9],[-50.2,-29.8]]}}],"waypoints":[{"distance":1},{"distance":900}]}
         with patch.object(self.app,"road_call",side_effect=road):
-            streets=ask("limit=20")[1]["groups"][0]["items"]
+            streets=ask("limit=7")[1]["groups"][0]["items"]
             line=self.call("/planning/route?points=-29.9,-50.1;-29.8,-50.2","usuario")[1]
         self.assertEqual(line,{"available":True,"km":12.3,"minutes":10,"far":1,"line":[[-29.9,-50.1],[-29.8,-50.2]]})
         spots=lambda items: list(dict.fromkeys((item["lat"],item["lng"]) for item in items))
@@ -665,7 +668,9 @@ class GoogleImportTest(unittest.TestCase):
             self.assertEqual([row[0] for row in db.execute("SELECT execution_order FROM program_services WHERE team_code=? AND scheduled_date=? ORDER BY sequence_no",(team,when))],path)
             self.assertEqual([row[0] for row in db.execute("SELECT id FROM program_services WHERE execution_order='703'")],[queued])
         after=ask("limit=10")[1]["groups"][0]
-        self.assertEqual((after["load"],len(after["planned"]),after["items"]),(7,7,[]))
+        self.assertEqual((after["load"],len(after["planned"]),[(item["order"],item["far"]) for item in after["items"]]),(7,7,[("706",True)]))
+        # outra região também vale para quem já tem serviço no dia
+        self.assertEqual(ask("limit=10&avoid=-29.5,-50.1")[1]["groups"][0]["items"],[])
         self.assertIn("333333",{row[3] for row in after["planned"]})
 
         with closing(self.app.connect()) as db:
