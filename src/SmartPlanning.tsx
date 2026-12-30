@@ -8,7 +8,7 @@ import {br,iso,todayISO} from './calendarDates';
 import './intelligence.css';
 
 type Item={order:string;type:string;lat:number;lng:number;recovered:boolean;area:string;geo:string;al:string;priority:string;package:string;description:string;kind:number;base_km:number;base_min?:number;road?:boolean;far?:boolean;reason:string;last_date:string;cents?:number|null};
-type Group={team:string;load:number;limit:number;off:string;planned:[string,number,number,string][];items:Item[];km:number;poles:number;left:number;planned_cents?:number;suggested_cents?:number;goal_cents?:number|null};
+type Group={team:string;load:number;limit:number;off:string;away?:{type:string;start:string;end:string;note:string;back:string}|null;planned:[string,number,number,string][];items:Item[];km:number;poles:number;left:number;planned_cents?:number;suggested_cents?:number;goal_cents?:number|null};
 type Named={name:string;total:number};
 type Result={date:string;counts:Record<'total'|'ready'|'no_gps'|'suspect'|'blocked'|'handoff'|'no_team',number>;areas:Named[];packages:Named[];base:Point;defects:(Named&{key:string})[];reasons:Named[];suspects:{order:string;al:string;km:number}[];no_gps:{order:string;geo:string;al:string;area:string;description:string}[];pace:Record<string,number>;weather:{kind:string;when:string[]}|null;groups:Group[]};
 export type Submit=(url:string,method:string,payload:Record<string,unknown>)=>Promise<{created:number}|null>;
@@ -24,6 +24,7 @@ const title=(name:string)=>name.toLocaleLowerCase('pt-BR').replace(/(^|\s)\S/g,l
 const plan=(name:string)=>title(name.replaceAll('_',' '));
 const short=(team:string)=>team.replace('RS-OSO-','');
 const escape=(value:string)=>value.replace(/[&<>"']/g,char=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]!));
+const MORE=5;
 const PERIODS:Record<string,string>={manha:'de manhã',tarde:'à tarde',noite:'à noite'};
 const message=(error:unknown)=>error instanceof Error?error.message:'Não foi possível concluir.';
 function nextWorkday(){const day=new Date();do day.setDate(day.getDate()+1);while([0,6].includes(day.getDay()));return iso(day)}
@@ -84,9 +85,9 @@ export default function SmartPlanning({teams,submit,onAdjust,onChanged}:{teams:s
   const params=new URLSearchParams({date,area,package:pack,...(limit?{limit}:{}),...(blocked?{blocked:'1'}:{}),...(start?{start:start.map(value=>value.toFixed(6)).join(',')}:{}),...extra});
   list.forEach(team=>params.append('team',team));defects.forEach(key=>params.append('defect',key));away.forEach(point=>params.append('avoid',point.join(',')));return params;
  };
- async function suggest(){
-  clear();setPlacing(false);setBusy('all');
-  try{const data=await load(query(picked));setResult(data);setOptions(data);setOpen(data.groups.find(group=>group.items.length)?.team||'')}
+ async function suggest(day=date){
+  clear();if(day!==date)setDate(day);setPlacing(false);setBusy('all');
+  try{const data=await load(query(picked,{date:day}));setResult(data);setOptions(data);setOpen(data.groups.find(group=>group.items.length)?.team||'')}
   catch(failure){setError(message(failure))}finally{setBusy('')}
  }
  // Troca só esta equipe de região, sem mexer nas ordens das outras.
@@ -98,6 +99,16 @@ export default function SmartPlanning({teams,submit,onAdjust,onChanged}:{teams:s
    const next=(await load(query([group.team],{taken},away))).groups[0];
    if(!next.items.length){setAvoid(previous=>({...previous,[group.team]:[]}));setNotice(`Não há outra região para ${short(group.team)} com estes filtros.`);return}
    setAvoid(previous=>({...previous,[group.team]:away}));setResult(previous=>previous&&{...previous,groups:previous.groups.map(item=>item.team===group.team?next:item)});setOpen(group.team);
+  }catch(failure){setError(message(failure))}finally{setBusy('')}
+ }
+ // Dia completo pelo ritmo da equipe: pede mais algumas só para ela, sem mexer nas outras.
+ async function more(group:Group){
+  if(!result)return;
+  setBusy(group.team);setError('');setNotice('');
+  try{
+   const taken=result.groups.filter(item=>item!==group).flatMap(item=>item.items.map(row=>row.order)).join(','),next=(await load(query([group.team],{taken,limit:String(Math.min(100,group.load+MORE))}))).groups[0];
+   if(!next.items.length){setNotice(`Não há mais ordens para ${short(group.team)} com estes filtros.`);return}
+   setResult(previous=>previous&&{...previous,groups:previous.groups.map(item=>item.team===group.team?next:item)});setOpen(group.team);
   }catch(failure){setError(message(failure))}finally{setBusy('')}
  }
  const chosen=(group:Group)=>group.items.filter(item=>!off.has(item.order));
@@ -191,9 +202,12 @@ export default function SmartPlanning({teams,submit,onAdjust,onChanged}:{teams:s
    <div ref={element} className="services-map plan-map" data-placing={placing||undefined} role="region" aria-label="Mapa da sugestão"/><NetworkLayer map={board} area={area}/>
    <aside className="plan-list" aria-busy={busy==='all'}>
     {!result&&<p className="muted">{busy==='all'?'Procurando os serviços mais próximos entre si…':options?`${orders(options.counts.ready)} prontas para programar nas suas equipes. Escolha as equipes e peça a sugestão.`:'Lendo a base de dados…'}</p>}
-    {result?.groups.map(group=>{const items=chosen(group),away=items.filter(item=>item.far).length,shown=open===group.team,path=dayRoute(result.base,group,items),road=routes[routeKey(path)],cents=(group.planned_cents||0)+selectedCents(group),places=[...new Set(items.map(item=>title(item.area)))];return <article key={group.team} className="plan-group" data-open={shown||undefined}>
-     <button type="button" className="plan-head" aria-expanded={shown} onClick={()=>setOpen(shown?'':group.team)}><i style={{background:color(group.team)}}/><b>{short(group.team)}</b><span>{group.off?group.off:group.items.length?`${orders(items.length)} em ${new Set(items.map(item=>item.lat+','+item.lng)).size} ${new Set(items.map(item=>item.lat+','+item.lng)).size===1?'poste':'postes'}`:done.includes(group.team)?'Programada agora':group.load>=group.limit?'Dia completo':'Nenhuma ordem disponível'}</span></button>
-     <p>{places.slice(0,3).join(', ')}{places.length>3&&` e mais ${places.length-3}`}{places.length>0&&' · '}{group.load?`${number.format(group.load)} já no dia`:'Dia livre'}{group.goal_cents&&group.planned_cents!==undefined?cents?` · ${money(cents)}, ${Math.round(cents/group.goal_cents*100)}% da meta`:items.length?' · serviços sem preço no catálogo':'':''}</p>
+    {result?.groups.map(group=>{const items=chosen(group),away=items.filter(item=>item.far).length,full=!group.off&&!group.items.length&&!done.includes(group.team)&&group.load>=group.limit,shown=open===group.team,path=dayRoute(result.base,group,items),road=routes[routeKey(path)],cents=(group.planned_cents||0)+selectedCents(group),places=[...new Set(items.map(item=>title(item.area)))];return <article key={group.team} className="plan-group" data-open={shown||undefined}>
+     <button type="button" className="plan-head" aria-expanded={shown} onClick={()=>setOpen(shown?'':group.team)}><i style={{background:color(group.team)}}/><b>{short(group.team)}</b><span>{group.off?group.off==='Folga'?'De folga neste dia':`Indisponível: ${group.off}`:group.items.length?`${orders(items.length)} em ${new Set(items.map(item=>item.lat+','+item.lng)).size} ${new Set(items.map(item=>item.lat+','+item.lng)).size===1?'poste':'postes'}`:done.includes(group.team)?'Programada agora':group.load>=group.limit?`Dia completo: ${number.format(group.load)} de ${number.format(group.limit)}`:'Nenhuma ordem disponível'}</span></button>
+     {group.away&&<p>{group.away.type} de {br(group.away.start)}{group.away.end!==group.away.start&&` a ${br(group.away.end)}`} no calendário{group.away.note&&` (${group.away.note})`}. Não há sugestão nesse período{group.load>0&&`, mas já existem ${orders(group.load)} no dia`}.</p>}
+     {full&&<p>A equipe já tem {orders(group.load)} no dia, e o combinado é {number.format(group.limit)}{limit?', em “Ordens por equipe”':', pelo ritmo dela'}.</p>}
+     {!group.away&&!full&&<p>{places.slice(0,3).join(', ')}{places.length>3&&` e mais ${places.length-3}`}{places.length>0&&' · '}{group.load?`${number.format(group.load)} já no dia`:'Dia livre'}{group.goal_cents&&group.planned_cents!==undefined?cents?` · ${money(cents)}, ${Math.round(cents/group.goal_cents*100)}% da meta`:items.length?' · serviços sem preço no catálogo':'':''}</p>}
+     {(group.away?.back||full)&&<div className="plan-group-actions">{group.away?.back?<button type="button" disabled={!!busy} onClick={()=>void suggest(group.away!.back)}>Sugerir para {br(group.away.back)}</button>:<button type="button" disabled={!!busy||group.load>=100} onClick={()=>void more(group)}>{busy===group.team?'Aguarde…':`Sugerir mais ${MORE}`}</button>}</div>}
      {group.items.length>0&&items.length>0&&<p>{road?.available?<><b>{number.format(road.km)} km, cerca de {drive(road.minutes)} dirigindo</b>, da base até a volta</>:road?<>{number.format(distance(path))} km em linha reta, da base até a volta</>:'Calculando o trajeto…'} · <a href={googleRoute(path)} target="_blank" rel="noopener noreferrer">Google Maps <ExternalLink size={12}/></a></p>}
      {shown&&!!road?.far&&<p className="plan-left">Há poste a mais de 500 m de qualquer rua do mapa. Confira o acesso e o GPS.</p>}
      {away>0&&<p className="plan-left">{away===items.length?'Não há ordem perto: a sugestão vem':`${orders(away)} ${away===1?'vem':'vêm'}`} de outras localidades, das mais próximas para as mais distantes.</p>}

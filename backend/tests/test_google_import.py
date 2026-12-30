@@ -669,6 +669,14 @@ class GoogleImportTest(unittest.TestCase):
             self.assertEqual([row[0] for row in db.execute("SELECT id FROM program_services WHERE execution_order='703'")],[queued])
         after=ask("limit=10")[1]["groups"][0]
         self.assertEqual((after["load"],len(after["planned"]),[(item["order"],item["far"]) for item in after["items"]]),(7,7,[("706",True)]))
+        # de folga: diz o período, o motivo e o primeiro dia livre, contando folgas emendadas
+        plus=lambda days:(datetime.fromisoformat(when)+timedelta(days=days)).date().isoformat()
+        with closing(self.app.connect()) as db,db:
+            for start,end,kind in ((plus(-1),when,"Folga"),(plus(1),plus(2),"Folga"),(plus(3),plus(3),"Sobreaviso")):
+                db.execute("INSERT INTO unavailabilities(group_id,start_date,end_date,team_code,type,description,observation,created_by,created_at) VALUES('f',?,?,?,?,'','Folga DSR','x',?)",(start,end,team,kind,past))
+        rest=ask("limit=20")[1]["groups"][0]
+        self.assertEqual((rest["off"],rest["items"],rest["away"]),("Folga",[],{"type":"Folga","start":plus(-1),"end":when,"note":"Folga DSR","back":plus(3)}))
+        with closing(self.app.connect()) as db,db: db.execute("DELETE FROM unavailabilities WHERE group_id='f'")
         # outra região também vale para quem já tem serviço no dia
         self.assertEqual(ask("limit=10&avoid=-29.5,-50.1")[1]["groups"][0]["items"],[])
         self.assertIn("333333",{row[3] for row in after["planned"]})

@@ -2902,12 +2902,18 @@ def planning_suggestions(c,user,date,teams,limit=0,area='',package='',start=None
  price=lambda text:(price_for(prices,text) or {}).get('program_cents')
  planned={}
  for row in c.execute('SELECT DISTINCT execution_order,team_code FROM program_services WHERE scheduled_date=? AND team_code IN (SELECT value FROM json_each(?)) ORDER BY sequence_no,id',(date,json.dumps(teams))): planned.setdefault(row['team_code'],[]).append(row['execution_order'])
- off={row['team_code']:row['type'] for row in c.execute("SELECT team_code,type FROM unavailabilities WHERE start_date<=? AND end_date>=? AND type<>'Sobreaviso'",(date,date))}
+ # Quem está fora no dia, por qual motivo, e a primeira data em que volta a ficar disponível.
+ off={}; away={}; first_day=datetime.date.fromisoformat(date)
+ for row in c.execute("SELECT team_code,type,start_date,end_date,observation FROM unavailabilities WHERE end_date>=? AND type<>'Sobreaviso' ORDER BY start_date",(date,)):
+  away.setdefault(row['team_code'],[]).append((row['start_date'],row['end_date']))
+  if row['start_date']<=date: off.setdefault(row['team_code'],{'type':row['type'],'start':row['start_date'],'end':row['end_date'],'note':clean(row['observation'])[:120]})
+ for team,info in off.items():
+  info['back']=next((day for day in ((first_day+datetime.timedelta(days=n)).isoformat() for n in range(1,61)) if not any(start<=day<=end for start,end in away[team])),'')
  values=scheduled_values(c,date,date,teams) if show_total else {}
  groups=[]; known=latest_service_payloads(c,[order for team in planned.values() for order in team])
  for team in dict.fromkeys(teams):
   points=[[order,round(places[order][0],6),round(places[order][1],6),pole_label(known.get(order) or {},order in mapped)] for order in planned.get(team,[]) if places.get(order)]; load=day_planning_load(c,team,date); goal=limit or pace[team]
-  groups.append({'team':team,'load':load,'limit':goal,'off':off.get(team,''),'planned':points,'items':[],'km':0})
+  groups.append({'team':team,'load':load,'limit':goal,'off':off.get(team,{}).get('type',''),'away':off.get(team),'planned':points,'items':[],'km':0})
  # Quem já tem serviço no dia escolhe primeiro, perto dele; as equipes P, que aceitam mais tipos, por último.
  for group in sorted(groups,key=lambda group:(not group['planned'],'VOTP'.find(team_letter(group['team'])),group['team'])):
   size=0 if group['off'] else max(0,group['limit']-group['load'])
