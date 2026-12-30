@@ -230,6 +230,7 @@ export default function App(){
  const [routeDirty,setRouteDirty]=useState(false);
  const [calendarPeriod,setCalendarPeriod]=useAppearancePreference<'week'|'month'|'day'>('planejamento.calendar-period','week',['week','month','day'],accountId);
  const [calendarAnchor,setCalendarAnchor]=useState(()=>saved.anchor?new Date(saved.anchor):new Date());
+ const [onlyBusyTeams,setOnlyBusyTeams]=useState(false);
  const [calendarTeamFilter,setCalendarTeamFilter]=useAccountPreference<string[]>('planejamento.calendar-teams',[],isStringArray,accountId);
  const [capacityLimit,setCapacityLimit]=useAccountPreference('planejamento.capacity-limit',10,(value):value is number=>typeof value==='number'&&Number.isInteger(value)&&value>=1&&value<=100,accountId);
  const [showCapacity,setShowCapacity]=useAccountPreference('planejamento.calendar-capacity',true,(value):value is boolean=>typeof value==='boolean',accountId);
@@ -262,6 +263,11 @@ export default function App(){
   }
   if(period==='week'&&calendarPeriod!=='week')setWeek(monday(calendarAnchor));
   setCalendarPeriod(period);
+ }
+ function focusCalendarDay(offset:number){
+  if(!allowCalendarClose())return;
+  const day=new Date();day.setDate(day.getDate()+offset);
+  setCalendarCell(null);setRouteDirty(false);setWeek(monday(day));setCalendarAnchor(day);setCalendarPeriod('day');
  }
  function moveCalendarPeriod(direction:number){
   if(!allowCalendarClose())return;
@@ -885,7 +891,7 @@ setProgramConflict(false);setModalDirty(false);setEditing(p);setOs(p.execution_o
   return calendarPrograms.filter(p=>[p.execution_order,p.team_code,p.lookup?.descricao,p.lookup?.geo_novo].join(' ').toLowerCase().includes(term));
  },[calendarPrograms,search]);
  const filterCount=[teamFilter,dateFilter,statusFilter,originFilter].filter(list=>list.length>0).length+Number(!!plannerFilter);
- const displayedTeams=calendarTeams
+ const eligibleTeams=calendarTeams
   .filter(team=>mobile||!shownTeamFilter.length||shownTeamFilter.includes(team))
   .sort((a,b)=>Number(pinnedTeams.includes(b))-Number(pinnedTeams.includes(a)));
  function togglePin(team:string){
@@ -902,6 +908,10 @@ setProgramConflict(false);setModalDirty(false);setEditing(p);setOs(p.execution_o
   goalFloor:showCapacity&&canViewCalendarValues?goalFloor:undefined,
   target:canViewCalendarValues?calendarGoals[team]:undefined,
  });
+ const calendarReady=section==='Calendário'&&calendarData.start===calendarStart&&calendarData.end===calendarEnd;
+ const displayedTeams=onlyBusyTeams&&calendarReady?eligibleTeams.filter(team=>calendarDates.some(date=>readDay(team,iso(date)).filled)):eligibleTeams;
+ const focusDay=calendarPeriod==='day'?calendarStart:currentDay;
+ const idleTeams=calendarReady&&focusDay>=calendarStart&&focusDay<=calendarEnd?eligibleTeams.filter(team=>PRIMARY.includes(team)&&!readDay(team,focusDay).filled):[];
  const agendaCell=(team:string,day:string):AgendaCell=>{
   const {total,shutdowns,extras,off,alerts}=readDay(team,day);
   return {services:total.programmed,done:total.executed,ups:total.upsLabel,upsTotal:total.ups,cents:canViewCalendarValues&&total.programmed>total.excluded?brlRound.format(total.cents/100):'',
@@ -1081,10 +1091,13 @@ setProgramConflict(false);setModalDirty(false);setEditing(p);setOs(p.execution_o
  {section==='Calendário'?<><div className="cal-head">
   <div className="cal-nav"><button type="button" aria-label="Período anterior" onClick={()=>moveCalendarPeriod(-1)}><ChevronLeft/></button><button type="button" aria-label="Próximo período" onClick={()=>moveCalendarPeriod(1)}><ChevronRight/></button>
    <h2>{monthTitle(calendarStart)}</h2><span>{calendarPeriod==='month'?`${calendarDates.length} dias`:calendarPeriod==='day'?dayTitle(calendarStart):rangeTitle(calendarStart,calendarEnd)}</span>
-   {!(currentDay>=calendarStart&&currentDay<=calendarEnd)&&<button type="button" className="cal-today" onClick={()=>moveCalendarPeriod(0)}>Ir para hoje</button>}</div>
+   <button type="button" className="cal-today" onClick={()=>focusCalendarDay(0)}>Hoje</button>
+   <button type="button" className="cal-today" onClick={()=>focusCalendarDay(1)}>Amanhã</button></div>
   <div className="calendar-view-switch calendar-period-switch" aria-label="Período do calendário">{([['week','Semana'],['month','Mês'],['day','Dia']] as const).map(([period,label])=><button key={period} type="button" aria-pressed={calendarPeriod===period} onClick={()=>changeCalendarPeriod(period)}>{label}</button>)}</div>
   <div className="cal-bar-actions"><button type="button" className="calendar-map-button" onClick={()=>openMapForDay(calendarCell?.date||(currentDay>=calendarStart&&currentDay<=calendarEnd?currentDay:calendarStart),calendarCell?.team||(shownTeamFilter.length===1?shownTeamFilter[0]:''))}><MapPinned size={15}/> Mapa do dia</button> {canExtra&&<button type="button" className="calendar-new-service" disabled={!operatorName} onClick={openExtraNew}><Plus size={16}/> Demanda extra</button>} {canPlan&&<button type="button" className="primary calendar-new-service" onClick={openNew}><Plus size={16}/> Novo serviço</button>}</div>
  </div><div className="cal-tools"><label className="search"><Search size={16}/><input value={search} onChange={e=>setSearch(e.target.value)} placeholder="Buscar ordem ou equipe" aria-label="Buscar ordem ou equipe"/></label> {teamScope}<SearchableMultiFilter compact label="Equipes" value={shownTeamFilter} options={calendarTeams} onChange={setCalendarTeamFilter}/>
+  <label className="cal-busy"><input type="checkbox" checked={onlyBusyTeams} onChange={e=>setOnlyBusyTeams(e.target.checked)}/> Ocultar vazias</label>
+  {idleTeams.length>0&&<details className="cal-idle"><summary>{idleTeams.length} sem agenda {focusDay===currentDay?'hoje':'em '+br(focusDay)}</summary><span>{idleTeams.join(' · ')}</span></details>}
   {calendarPeriod==='week'&&!mobile&&<WeekSwitch view={weekView} change={setWeekView} mobile={false}/>}
   {!weekBoard&&<div className="calendar-view-switch cal-density-switch" role="group" aria-label="Conteúdo dos cartões">
    <button type="button" aria-pressed={!showMoney&&calendarDisplay==='summary'} onClick={()=>{setCalendarMetric('services');setCalendarDisplay('summary')}}>Serviços</button>
@@ -1101,14 +1114,14 @@ setProgramConflict(false);setModalDirty(false);setEditing(p);setOs(p.execution_o
   {canViewCalendarValues&&(showMoney||calendarDisplay==='detail')&&<small>Valores em reais, arredondados · * Soma parcial</small>}
  </div>}
  <div className="calendar-workspace" data-detail-open={!!calendarCell}>
- {weekBoard?<WeekBoard view={weekView} dates={calendarDates.map(iso)} today={currentDay}
+ {calendarReady&&onlyBusyTeams&&!displayedTeams.length?<p role="status">Nenhuma equipe com agenda no período. <button type="button" onClick={()=>setOnlyBusyTeams(false)}>Ver equipes vazias</button></p>:weekBoard?<WeekBoard view={weekView} dates={calendarDates.map(iso)} today={currentDay}
    teams={displayedTeams}
    pinned={pinnedTeams} togglePin={togglePin} readDay={readDay} selected={calendarCell}
    onOpen={openCalendarCell} onMove={moveCalendarPeriod} scope={teamScope} mobile={mobile}
    onDropOrder={draggedProgram!==null&&canPlan&&!busy?(team,date)=>void dropProgram(draggedProgram,team,date):undefined}
    matches={visibleIds} search={mobile?'':search} canViewValues={canViewCalendarValues}
    compact={calendarSize==='compact'} accountId={accountId} goalWorkdays={goalWorkdays}
- />:mobile?<MobileAgenda scope={teamScope} dates={calendarDates.map(iso)} today={currentDay} teams={calendarTeams} pinned={pinnedTeams} loading={!Object.keys(calendarData).length} cell={agendaCell} onMove={moveCalendarPeriod} onToday={()=>moveCalendarPeriod(0)} onOpen={openCalendarCell} onMap={day=>openMapForDay(day)}/>:<div ref={calendarScroll} className="cal-scroll" tabIndex={0} role="region" aria-label="Grade de programação por equipe"><div className="cal-grid" data-size={calendarSize} data-period={calendarPeriod} data-display={calendarDisplay} style={{'--calendar-days':calendarDates.length} as React.CSSProperties}>
+ />:mobile?<MobileAgenda scope={teamScope} dates={calendarDates.map(iso)} today={currentDay} teams={displayedTeams} pinned={pinnedTeams} loading={!Object.keys(calendarData).length} cell={agendaCell} onMove={moveCalendarPeriod} onToday={()=>moveCalendarPeriod(0)} onOpen={openCalendarCell} onMap={day=>openMapForDay(day)}/>:<div ref={calendarScroll} className="cal-scroll" tabIndex={0} role="region" aria-label="Grade de programação por equipe"><div className="cal-grid" data-size={calendarSize} data-period={calendarPeriod} data-display={calendarDisplay} style={{'--calendar-days':calendarDates.length} as React.CSSProperties}>
    <div className="cal-corner">Equipe</div>{calendarDates.map(d=><div className="cal-day" key={iso(d)} aria-current={iso(d)===currentDay?'date':undefined}>{DAYS[(d.getDay()+6)%7].slice(0,3)}<b>{String(d.getDate()).padStart(2,'0')}</b></div>)}
    {displayedTeams.map(t=><Fragment key={t}><div className="cal-team">
     <button className="calendar-pin" type="button" aria-pressed={pinnedTeams.includes(t)} aria-label={'Fixar equipe '+(t||'Sem equipe')} title={pinnedTeams.includes(t)?'Desafixar equipe':'Fixar no início da lista'} onClick={()=>togglePin(t)}><b>{t||'Sem equipe'}</b><Pin size={13}/></button><small>{teamKind(t)}</small>{canViewCalendarValues&&calendarGoals[t]!==undefined&&<small title={goalWorkdays?`Referência do mês em ${goalWorkdays} dias trabalhados: ${brlPrice.format(calendarGoals[t]*goalWorkdays/100)}`:undefined}>Meta {brlRound.format(calendarGoals[t]/100)}</small>}</div>
@@ -1152,6 +1165,7 @@ setProgramConflict(false);setModalDirty(false);setEditing(p);setOs(p.execution_o
     <b>{x.locality||'Localidade não informada'} · {x.status||'Sem status'}</b>
     <div className="calendar-entry-badges"><span className="extra-demand-badge">Demanda extra</span>{extraNeedsShutdown(x)&&<span className="shutdown-badge">Desligamento</span>}</div>
    </div><span>{x.occurrence||x.anomaly_description||'Ocorrência não informada'}</span><small>Programação: {x.scheduled_date?br(x.scheduled_date):'—'} · Conclusão: {x.completion_date?br(x.completion_date):'—'}</small><small>Ordem: {x.execution_order||'—'} · NDS: {x.nds||'—'} · Barramento: {x.busbar||'—'}</small><small>Motivo: {x.reason_observation||'—'} · SI: {x.si||'—'}</small></div>)}</div>}{unavailabilities.filter(u=>u.team_code===calendarCell.team&&u.start_date<=calendarCell.date&&u.end_date>=calendarCell.date).length>0&&<div className="day-unavailability-list"><h3>Indisponibilidade do dia</h3>{unavailabilities.filter(u=>u.team_code===calendarCell.team&&u.start_date<=calendarCell.date&&u.end_date>=calendarCell.date).map(u=><div className="day-unavailability-item" key={u.id}><b>{u.type}</b><span>{u.description}</span>{u.observation&&<small>{u.observation}</small>}<small>Responsável: {u.created_by||'—'}</small></div>)}</div>}{(calendarItems.length>0||calendarDayExtras.length>0)&&<>{manualCopyText&&<div className="copy-manual-fallback"><label>Texto para copiar manualmente<textarea readOnly rows={8} value={manualCopyText} onFocus={e=>e.currentTarget.select()} onClick={e=>e.currentTarget.select()}/></label></div>}<h3>Serviços programados</h3><ol className="cal-orders">{calendarItems.map((p,i)=><li key={p.id}><div className="cal-order"><b>{p.execution_order}</b><span className="svc-status" data-status={p.status||'Programado'}>{p.status||'Programado'}</span>{canViewCalendarValues&&<em><ServicePriceCell price={p.service_price}/></em>}</div>
+    {p.completed_elsewhere&&<strong role="note">Já executada em outra programação. Confira antes de dar retorno.</strong>}
     <p>{p.lookup?.descricao||'Sem descrição'}</p>{(p.authorization||calendarExtraOrders.has(p.execution_order.trim())||programNeedsShutdown(p))&&<small>{[p.authorization&&siLabel(p.authorization),programNeedsShutdown(p)&&!/deslig/i.test(p.authorization||'')&&'Desligamento',p.support_teams&&`Apoio: ${p.support_teams}`,calendarExtraOrders.has(p.execution_order.trim())&&'Também em demandas extras'].filter(Boolean).join(' · ')}</small>}
     <FieldReturn program={p}/>
     {mobile&&<div className="field-actions">{canReturn&&ownsTeam(p.team_code)&&<button type="button" className="primary" disabled={busy||!operatorName} onClick={()=>void openReturnForProgram(p)}><ClipboardList size={18}/> {p.status?'Corrigir retorno':'Dar retorno'}</button>}<PoleLink point={dayPoints[p.id]} order={p.execution_order}/></div>}

@@ -48,6 +48,24 @@ class GoogleImportTest(unittest.TestCase):
                 self.tokens[username] = self.app.create_session(db, user_id)[0]
         self.start_server()
 
+    def test_launch_help_uses_only_own_teams_and_financial_scope(self):
+        app=self.app
+        a,b,d=app.PRIMARY_TEAMS[:3]
+        ask=app.help_answer
+        with closing(app.connect()) as db,db:
+            for code in [a,b]:
+                db.execute("INSERT INTO program_services(execution_order,team_code,scheduled_date,status,created_at,updated_at) VALUES(?,?,'2027-01-04','Executado','x','x')",(code,code))
+                db.execute("INSERT INTO extra_demands(team_code,execution_order,status,created_by,created_at,updated_at) VALUES(?,?,'Pendente','x','x','x')",(code,code))
+            user=dict(profile='supervisor',team_codes=[a,d],can_view_values=False)
+            self.assertIn(d,ask(db,user,'Equipes livres 04/01/2027')['text'])
+            self.assertNotIn(a,ask(db,user,'Equipes livres 04/01/2027')['text'])
+            self.assertNotIn('R$',ask(db,user,'Produção de 04/01/2027')['text'])
+            user['can_view_values']=True
+            for query in ('Produção de 04/01/2027','Demandas extras pendentes'):
+                result=ask(db,user,query)['text']
+                self.assertIn(a,result)
+                self.assertNotIn(b,result)
+
     def test_calendar_batch_and_reports_epoch(self):
         app=self.app
         team=app.PRIMARY_TEAMS[0]

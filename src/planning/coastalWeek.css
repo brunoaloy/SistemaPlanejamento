@@ -346,3 +346,10 @@
 @media (max-width:400px) {
   .shell .week-switch[aria-label="Visualização semanal"] svg { display:none; }
 }
+
+.cal-tools .cal-busy, .cal-tools .cal-idle { font-size: .82rem; }
+.cal-tools .cal-busy { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; cursor: pointer; }
+.cal-tools .cal-busy input { width: 15px; height: 15px; margin: 0; }
+.cal-tools .cal-idle summary { cursor: pointer; font-weight: 600; }
+.cal-tools .cal-idle[open] { flex-basis: 100%; line-height: 1.7; }
+.cal-head .cal-nav { flex-wrap: wrap; }

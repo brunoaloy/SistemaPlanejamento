@@ -10,8 +10,8 @@ type Answer={understood:boolean;text:string;orders:string[];team:string;section:
 type Line={id:number;mine?:boolean;text:string;steps?:string[];section?:string;orders?:string[];more?:Topic[];ticket?:string};
 const hello='Oi! Pergunte sobre uma ordem, uma equipe, um dia ou como fazer algo no sistema. Eu só consulto, não mudo nada.';
 const examples:Record<GuideRole,string[]>={
- admin:['Serviços de hoje','Retornos pendentes','Quem está de folga amanhã?','Desligamentos de hoje','Previsão do tempo'],
- planner:['Serviços de hoje','Serviços de amanhã','Quem está de folga amanhã?','Como lanço uma folga?','Como programo várias ordens?'],
+ admin:['Equipes livres amanhã','Produção de hoje','Equipes abaixo da meta hoje','Demandas extras pendentes','Serviços de hoje','Retornos pendentes','Quem está de folga amanhã?','Desligamentos de hoje','Previsão do tempo'],
+ planner:['Equipes livres amanhã','Como reprogramar em massa?','Serviços de hoje','Serviços de amanhã','Quem está de folga amanhã?','Como lanço uma folga?','Como programo várias ordens?'],
  supervisor:['Retornos pendentes','Serviços de hoje','Desligamentos de hoje','Como registro um retorno?','Previsão do tempo'],
  finance:['Como fecho uma ordem?','Serviços de hoje','Como acho uma ordem?'],
  viewer:['Serviços de hoje','Quem está de folga hoje?','Como acho uma ordem?'],

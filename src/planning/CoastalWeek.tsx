@@ -57,11 +57,11 @@ export function CoastLabel({ cell, value, unit = '' }: { cell: CalendarDay; valu
         )}
       </>
     );
-  const label = off || (extras.length ? '+' + extras.length : shutdowns.length ? 'Apoio' : '');
+  const label = off || (extras.length ? '+' + extras.length : shutdowns.length ? 'Apoio' + (cell.shutdownTeams > 1 ? ' · ' + cell.shutdownTeams + ' equipes' : '') : '');
   return (
     <span className="coast-event">
       <span>{label}</span>
-      <span>{off ? off[0] : label === 'Apoio' ? 'A' : label}</span>
+      <span>{off ? off[0] : label.startsWith('Apoio') ? 'A' : label}</span>
     </span>
   );
 }

@@ -3219,6 +3219,13 @@ def spoken_day(text,today=None):
   if re.search(rf'\b{name}\b',words): return today+datetime.timedelta(days=(index-today.weekday())%7)
  return None
 
+def free_teams(c,day):
+ occupied={r[0] for r in c.execute('SELECT DISTINCT team_code FROM program_services WHERE scheduled_date=?',(day,))}
+ occupied.update(t for t,_ in extra_day_counts(c,day,day))
+ occupied.update(t for g in shutdown_groups(c,day,day,True) for t in g['teams'])
+ occupied.update(r[0] for r in c.execute("SELECT team_code FROM unavailabilities WHERE start_date<=? AND end_date>=? AND type<>'Sobreaviso'",(day,day)))
+ return [t for t in PRIMARY_TEAMS if t not in occupied]
+
 def help_answer(c,user,text,team=''):
  """Chat de ajuda do botão "?": consultas em linguagem simples, por regras fixas. Só lê, e só o que o perfil já pode ver."""
  key=' '.join(service_price_key(text).split()); scoped=user.get('profile') in ('planner','supervisor'); mine=set(user.get('team_codes') or [])
@@ -3231,10 +3238,31 @@ def help_answer(c,user,text,team=''):
  except ValueError: return answer('Não entendi a data. Escreva como 05/01.')
  found=re.search(r'\b([PVTO])\s*-?\s*0*(\d{1,3})\s*M\b',text.upper())
  wants=lambda pattern: re.search(pattern,key)
+ moment=day or datetime.date.today(); iso=moment.isoformat()
+ specified=f'RS-OSO-{found[1]}{int(found[2]):03d}M' if found else ''
+ allowed=lambda code:(not scoped or code in mine) and (not specified or specified==code)
+ if wants(r'\b(LIVRES?|DISPONIVEIS|DISPONIVEL|SEM (?:AGENDA|PROGRAMACAO|SERVICOS?))\b') and not wants(r'\bINDISPON'):
+  names=[t for t in free_teams(c,iso) if allowed(t)]
+  return answer(f"Equipes sem programação, apoio ou afastamento {label(moment)}: "+(', '.join(names) or 'nenhuma')+'.',section='Calendário')
+ if wants(r'\bEXTRAS?\b') and wants(r'\b(PENDENTES?|ABERTAS?|SEM RETORNO)\b'):
+  rows=c.execute("""SELECT team_code,count(*) FROM extra_demands WHERE status IN ('Pendente','Reprogramada')
+   AND (? IS NULL OR COALESCE(NULLIF(scheduled_date,''),completion_date)=?) GROUP BY team_code ORDER BY team_code""",(iso if day else None,iso))
+  counts=[(t or 'Sem equipe',n) for t,n in rows if allowed(t)]
+  return answer(f"{sum(n for _,n in counts)} demandas extras pendentes ou reprogramadas"+(' '+label(moment) if day else '')+'.'+''.join(f'\n{t}: {n}' for t,n in counts),section='Demandas extras')
+ if wants(r'\b(PRODUCAO|PRODUZIU|PRODUZIDO|ABAIXO D[AE] META)\b'):
+  if not values: return answer('Seu perfil não tem acesso aos valores de produção.')
+  lines=[]
+  for row in weekly_report(c,iso,iso)['teams']:
+   t=row['team']; goal=TEAM_DAILY_GOALS.get(t); cents=row['executed_price_cents']
+   if not allowed(t) or not row['scheduled']: continue
+   if 'ABAIXO' in key and (not goal or cents>=goal or row['executed_without_total']): continue
+   money=f'{cents//100:,}'.replace(',','.')+f',{cents%100:02d}'
+   lines.append(f"{t}: R$ {money}"+(f" · {cents*100//goal}% da meta" if goal else '')+(' (parcial)' if row['executed_without_total'] else ''))
+  title='Equipes abaixo da meta com valores completos' if 'ABAIXO' in key else 'Produção executada'
+  return answer(f'{title} {label(moment)}:\n'+('\n'.join(lines) or 'Nenhuma equipe com dados nesse recorte.'),section='Calendário')
  if found or team and day and len(key.split())<=4 and not wants(r'\b(?:FOLGA|FERIAS|RETORNO|RETORNOS|DESLIGAMENTO|DESLIGAMENTOS|TEMPO|CHUVA|PREVISAO)'):
   code=f'RS-OSO-{found[1]}{int(found[2]):03d}M' if found else team; moment=day or datetime.date.today()
   return answer(chat_command(c,user,f'/equipe {code[-5:]} {moment:%d/%m/%Y}',values or user.get('profile')=='planner' and code in mine),team=code,section='Calendário')
- moment=day or datetime.date.today(); iso=moment.isoformat()
  if wants(r'\bRETORNOS?\b.*\b(?:PENDENTES?|ATRASAD\w+|FALTA\w*|ABERTOS?)\b|\b(?:PENDENTES?|ATRASAD\w+|FALTA\w*|SEM)\b.*\bRETORNOS?\b|^PENDENCIAS?$|^PENDENTES$'):
   teams={}
   for item in missing_returns(c)['items']:
@@ -3884,7 +3912,9 @@ def my_day(c,user):
  sources=latest_service_payloads(c,(item['execution_order'] for item in missing[:7]))
  for item in missing[:7]: item['description']=(sources.get(item['execution_order']) or {}).get('DESCRIÇÃO DA AÇÃO P/ DEF') or ''
  overview=team_overview(c,user)
- return {**overview,**({'efficiency':efficiency_month(c,user)} if user.get('profile')!='finance' else {}),**({'login_ready':login_ready(),'backup_warning':backup_health()['warning'],'sheet_check':sheet_check_summary(c) if sheet_check_active() else None} if user.get('role')=='admin' else {}),'missing_since':min((item['scheduled_date'] for item in missing),default=''),
+ return {**overview,**({'efficiency':efficiency_month(c,user)} if user.get('profile')!='finance' else {}),**({ 'review_count':c.execute("""SELECT COUNT(*) FROM program_services p WHERE p.scheduled_date BETWEEN ? AND ?
+    AND TRIM(p.status)='' AND TRIM(p.team_code)<>'' AND EXISTS(SELECT 1 FROM program_services done WHERE done.execution_order=p.execution_order AND done.status='Executado')""",(day,(today+datetime.timedelta(days=6)).isoformat())).fetchone()[0],
+    'login_ready':login_ready(),'backup_warning':backup_health()['warning'],'sheet_check':sheet_check_summary(c) if sheet_check_active() else None} if user.get('role')=='admin' else {}),'missing_since':min((item['scheduled_date'] for item in missing),default=''),
   'plan':supervisor_schedule(c,user) if scoped else None,'today':day,'missing_total':len(missing),'missing':missing[:7],
   'teams':[{'team':team,'total':values[0],'returned':values[1]} for team,values in sorted(teams.items(),key=lambda pair:(order.get(pair[0],999),pair[0]))],
   'extra_today':extra_today,'next_date':next_day,'next_total':sum(next_teams.values()),

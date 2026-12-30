@@ -13,7 +13,7 @@ type WeatherDay={min:number;max:number;kind:keyof typeof SKY;when:string[];perio
 type Weather={city:string;today:WeatherDay;tomorrow:WeatherDay|null};
 type Overview={efficiency?:EfficiencyData|null;value?:{cents:number;unpriced:number}[];weather?:Weather|null;rows:Row[];goal?:{cents:number;teams:number};next_date:string;shutdowns_without_si:{date:string;teams:string[];orders:string[]}[];extras_waiting:number;received:number;given_back:number;unscheduled:number;today:string};
 type MyDayData=Overview&{
- backup_warning?:string;login_ready?:boolean;sheet_check?:SheetSummary|null;
+ review_count?:number;backup_warning?:string;login_ready?:boolean;sheet_check?:SheetSummary|null;
  plan:PlannerDayData|null;
  missing_total:number;missing_since:string;missing:Missing[];next_total:number;tickets:number|null;extra_today:number;
 };
@@ -91,6 +91,7 @@ export default function MyDay({canPlan,canReturn,chatUnread,editorOpen,onNavigat
  const todo=[
   ...(data?.backup_warning?[{title:'Conferir backup',text:data.backup_warning,link:'Abrir central',action:()=>onNavigate('Central operacional')}]:[]),
   ...(data?.login_ready===false?[{title:'O login parou de funcionar',text:'Ninguém consegue entrar. Reinicie o servidor.',link:'Abrir central',action:()=>onNavigate('Central operacional')}]:[]),
+  ...(admin&&data?.review_count?[{title:plural(data.review_count,'programação para conferir','programações para conferir'),text:'Há retorno de execução em outra programação nos serviços dos próximos 7 dias.',link:'Conferir ordens',action:()=>onNavigate('Central operacional')}]:[]),
   ...(data?.missing_total?[{title:plural(data.missing_total,'retorno atrasado','retornos atrasados'),text:canReturn&&data.missing[0]?'OS '+data.missing[0].execution_order+' · '+data.missing[0].team_code+' · '+br(data.missing[0].scheduled_date):'Desde '+br(data.missing_since),link:canReturn&&data.missing[0]?'Registrar retorno':'Ver retornos',action:()=>canReturn&&data.missing[0]?onReturn(data.missing[0].id):onNavigate('Pendências')}]:[]),
   ...(uncovered?[{title:plural(uncovered,'circuito da meta sem programação','circuitos da meta sem programação'),text:'Meta de eficiência do mês',link:canPlan?'Programar':'Ver meta',action:showEfficiency}]:[]),
   ...(unregistered?[{title:plural(unregistered,'defeito da meta a cadastrar','defeitos da meta a cadastrar'),text:'Estão na lista e não estão na Base de Dados',link:'Ver quais',action:showEfficiency}]:[]),

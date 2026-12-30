@@ -22,7 +22,7 @@ export function calendarDay(data: DayData) {
   const { programs, extras, unavailable, shutdowns, limit, day, today, target, goalFloor } = data;
   const total = calendarServiceTotal(programs);
   const conflict =
-    (programs.length > 0 || extras.length > 0) &&
+    (programs.length > 0 || extras.length > 0 || shutdowns.length > 0) &&
     unavailable.some(
       item => item.description === 'Turno Inteiro' || item.type.toLocaleLowerCase('pt-BR') === 'folga'
     );
@@ -41,6 +41,7 @@ export function calendarDay(data: DayData) {
   const goalNote = belowGoal ? Math.floor((total.cents * 100) / target!) + '% da meta' : '';
   const operationalAlerts = [
     conflict && 'Conflito de disponibilidade',
+    programs.some(p => p.completed_elsewhere) && 'Executada em outra programação',
     overdue && 'Falta retorno',
     overCapacity && 'Acima de ' + limit + ' serviços',
   ].filter(Boolean) as string[];
