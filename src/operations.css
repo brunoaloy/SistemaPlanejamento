@@ -17,3 +17,15 @@
  body:has(.daily-health) :is(.shell,main,.operations-center,.daily-health) {display:block!important; width:auto!important; height:auto!important; overflow:visible!important; margin:0!important; background:white!important}
  body:has(.daily-health) .daily-health * { color:black!important; background:white!important; }
 }
+
+.operations-center { grid-template-columns: minmax(0,1fr); min-width: 0; }
+.operations-center > .panel { min-width: 0; max-width: 100%; }
+.operations-center .tablewrap { max-width: 100%; overflow: auto; }
+@media (max-width: 640px) {
+  .operations-center .panelhead { flex-wrap: wrap; gap: 10px; }
+  .operations-center .panelhead > * { min-width: 0; max-width: 100%; }
+  .operations-center .launch-review .panelhead label { margin-left: 0; }
+  .operations-center .launch-review .svc-tabs { white-space: normal; }
+  .operations-center .launch-review .svc-tabs button { min-width: 0; max-width: 100%; white-space: normal; }
+  .operations-center .operations-metric { min-width: 0; }
+}

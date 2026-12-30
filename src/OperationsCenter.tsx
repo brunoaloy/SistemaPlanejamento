@@ -118,7 +118,7 @@ export default function OperationsCenter({onOpenOrder}:{onOpenOrder:(id:number)=
       {loading&&<p role="status">Consultando indicadores…</p>}
       {data&&<div className="operations-grid">{Object.entries(labels).map(([key,label])=>
         <article key={key} className="operations-metric" data-pending={data.metrics[key]>0}>
-          <span>{label}</span><strong>{data.metrics[key].toLocaleString('pt-BR')}</strong>
+          <span>{label}</span><strong>{data.metrics[key]?.toLocaleString('pt-BR')??'—'}</strong>
         </article>)}</div>}
     </section>
     {data&&<>

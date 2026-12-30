@@ -2360,7 +2360,7 @@ def recover_change(c,user,request):
      if c.execute('SELECT 1 FROM program_services WHERE execution_order=? AND team_code=? AND scheduled_date=? AND id<>?',(order,team,day,row['id'])).fetchone():
       return 'A programação original já existe.'
      moves.append((team,day,order))
-   if day and original['support_teams']!=row['support_teams']: helpers.extend((code,day) for code in team_list(original['support_teams']))
+   if day and (day!=row['scheduled_date'] or original['support_teams']!=row['support_teams']): helpers.extend((code,day) for code in team_list(original['support_teams']))
   if (moves or helpers) and moves_conflict(c,moves,None,helpers): return 'A agenda atual tem conflito. Revise as equipes antes da recuperação.'
   for original in before:
    sid=original['id']
@@ -2371,13 +2371,17 @@ def recover_change(c,user,request):
  elif kind in ('extra','deleted_extra','absence'):
   absence=kind=='absence'
   table='unavailabilities' if absence else 'extra_demands'
-  cols=('id','group_id','start_date','end_date','team_code','type','description','observation','created_by','created_at') if absence else (
+  cols=('id','group_id','start_date','end_date','team_code','type','description','observation','created_by','created_at','updated_by','updated_at') if absence else (
    'id','locality','occurrence','nds','team_code','scheduled_date','completion_date','execution_order','al','component_no','busbar',
    'anomaly_description','defect_qty','si','reason_observation','status','month','created_by','created_at','updated_by','updated_at')
   for row in before:
    if kind!='extra' and c.execute(f'SELECT 1 FROM {table} WHERE id=?',(row['id'],)).fetchone():return 'Registro já recuperado.'
    if absence:
     if c.execute("SELECT 1 FROM unavailabilities WHERE group_id=? OR (team_code=? AND start_date<=? AND end_date>=?)",(row['group_id'],row['team_code'],row['end_date'],row['start_date'])).fetchone(): return 'Já existe uma indisponibilidade no intervalo.'
+    if row['type']!='Sobreaviso':
+     team,first,last=row['team_code'],row['start_date'],row['end_date']
+     if any(code==team for code,day in extra_day_counts(c,first,last)) or any(team in group['teams'] for group in shutdown_groups(c,first,last,True)):
+      return 'Há uma demanda ou apoio no intervalo. Confira o calendário.'
     if row['type']!='Sobreaviso' and c.execute("SELECT 1 FROM program_services WHERE team_code=? AND scheduled_date BETWEEN ? AND ?",(row['team_code'],row['start_date'],row['end_date'])).fetchone():return 'Há serviços programados neste período. Revise a agenda.'
    elif c.execute('SELECT 1 FROM extra_demands WHERE id<>? AND occurrence=? AND execution_order=? AND team_code=? AND scheduled_date=? AND completion_date=?',(row['id'],row['occurrence'],row['execution_order'],row['team_code'],row['scheduled_date'],row['completion_date'])).fetchone():return 'Possível duplicidade de demanda extra.'
   for row in before:
@@ -6364,7 +6368,7 @@ class Handler(BaseHTTPRequestHandler):
   items=p.get('items',[]); team=str(p.get('team_code','')); date=str(p.get('scheduled_date',''))
   if not self._teams_allowed(team): return
   if not isinstance(items,list) or not items: return send(self,400,{'error':'Nenhuma ordem válida para lançar.'})
-  now=datetime.datetime.now().isoformat(timespec='seconds'); created=[]
+  now=datetime.datetime.now().isoformat(timespec='seconds'); created=[]; prior={}
   with database() as c:
    try:
     c.execute('BEGIN IMMEDIATE')
@@ -6382,9 +6386,10 @@ class Handler(BaseHTTPRequestHandler):
      refusal=return_refusal(c,self.user,0,date,normalize_return_status(str(item.get('status',''))),str(item.get('reason','')))
      if refusal: raise ValueError(f'A ordem {os} {refusal}')
      next_seq=c.execute('SELECT COALESCE(MAX(sequence_no),0)+1 AS n FROM program_services WHERE team_code=? AND scheduled_date=?',(team,date)).fetchone()['n']
-     queued=c.execute("SELECT id FROM program_services WHERE execution_order=? AND TRIM(COALESCE(status,''))='' AND (TRIM(scheduled_date)='' OR TRIM(team_code)='') AND TRIM(team_code) IN ('',?) ORDER BY id DESC LIMIT 1",(os,team)).fetchone()
+     queued=c.execute("SELECT * FROM program_services WHERE execution_order=? AND TRIM(COALESCE(status,''))='' AND (TRIM(scheduled_date)='' OR TRIM(team_code)='') AND TRIM(team_code) IN ('',?) ORDER BY id DESC LIMIT 1",(os,team)).fetchone()
      if queued:
       # A ordem já esperava na fila sem data: completa esse cadastro em vez de criar outro.
+      prior[queued['id']]=dict(queued)
       sid=queued['id']; c.execute('UPDATE program_services SET team_code=?,scheduled_date=?,authorization=?,status=?,reason=?,observation=?,updated_at=?,sequence_no=?,shutdown_mode=?,support_teams=? WHERE id=?',(team,date,str(item.get('authorization','')),str(item.get('status','')),str(item.get('reason','')),str(item.get('observation','')),now,next_seq,shutdown_mode(item.get('shutdown_mode','')),bulk_support_teams(c,item,team),sid))
      else:
       cur=c.execute('INSERT INTO program_services(execution_order,origin,team_code,scheduled_date,authorization,status,reason,observation,created_at,updated_at,sequence_no,shutdown_mode,support_teams) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)',(os,'PLANO DE MANUTENÇÃO',team,date,str(item.get('authorization','')),str(item.get('status','')),str(item.get('reason','')),str(item.get('observation','')),now,now,next_seq,shutdown_mode(item.get('shutdown_mode','')),bulk_support_teams(c,item,team)))
@@ -6392,6 +6397,11 @@ class Handler(BaseHTTPRequestHandler):
      if date and team: add_history(c,sid,team,date,str(item.get('status','')),str(item.get('reason','')),actor,'Cadastro')
      refresh_current_return(c,os)
      created.append(sid)
+    placed=c.execute("SELECT * FROM program_services WHERE id IN (SELECT value FROM json_each(?)) ORDER BY id",(json.dumps(created),)).fetchall()
+    # Novas ordens ficam na fila, sem apagar histórico. As que já estavam na fila recuperam sua alocação original.
+    if team and date and not any(row['status'] for row in placed):
+     restore=[prior.get(row['id'],{**dict(row),'team_code':'','scheduled_date':'','sequence_no':0,'support_teams':''}) for row in placed]
+     remember_change(c,'schedule','Lançamento em massa · devolver à fila',restore,now)
     rows=[out(c,c.execute('SELECT * FROM program_services WHERE id=?',(sid,)).fetchone()) for sid in created]
     c.commit()
     return send(self,201,{'ok':True,'created':len(rows),'services':rows})

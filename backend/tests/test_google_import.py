@@ -668,6 +668,14 @@ class GoogleImportTest(unittest.TestCase):
         self.assertEqual((after["load"],len(after["planned"]),after["items"]),(7,7,[]))
         self.assertIn("333333",{row[3] for row in after["planned"]})
 
+        with closing(self.app.connect()) as db:
+            key=db.execute("SELECT id FROM operation_recovery WHERE action LIKE 'Lançamento em massa%'").fetchone()[0]
+        self.assertEqual(self.call('/admin/recover-operation','admin-a',{'id':key})[0],200)
+        with closing(self.app.connect()) as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM program_services WHERE team_code=? AND scheduled_date=?",(team,when)).fetchone()[0],0)
+            self.assertEqual(db.execute("SELECT id FROM program_services WHERE execution_order='703'").fetchone()[0],queued)
+            self.assertEqual(db.execute("SELECT count(*) FROM program_services WHERE scheduled_date='' AND execution_order IN (SELECT value FROM json_each(?))",(json.dumps(path),)).fetchone()[0],7)
+
     def test_same_indexing_replaces_provisional_order(self):
         H=["ORDEM DE EXECUÇÃO","INDEXAÇÃO","BARRAMENTO"]; row=lambda o,x,b="1":dict(zip(H,(o,x,b)))
         def send(rows,approve=()):

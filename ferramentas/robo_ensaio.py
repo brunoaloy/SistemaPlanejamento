@@ -603,7 +603,7 @@ class Robot:
 
 
 def save_report(robot, seed, seconds, failure):
-    OUTPUT.mkdir(exist_ok=True)
+    OUTPUT.mkdir(parents=True, exist_ok=True)
     history_file = OUTPUT / "achados.json"
     try:
         history = json.loads(history_file.read_text(encoding="utf-8"))

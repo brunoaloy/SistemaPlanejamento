@@ -172,7 +172,7 @@ export default function LaunchReview({
             <>
               <p>
                 Últimas 60 operações registradas a partir desta versão. A recuperação preserva os retornos e
-                bloqueia lotes alterados depois.
+                bloqueia lotes alterados depois. Desfazer um lançamento em massa devolve as ordens à fila sem apagar os cadastros.
               </p>
               <div className="tablewrap">
                 <table>

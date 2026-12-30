@@ -162,6 +162,8 @@ def export_second(source, folder, archive):
 def rotate_exported(folder, managed):
     """Só apaga ZIPs desta rotina com mais de 30 dias, além dos mais recentes. Tira da lista os que saíram."""
     for name in managed[:-EXTERNAL_KEEP]:
+        if not isinstance(name, str) or not re.fullmatch(r"planejamento_\d{4}-\d\d-\d\d_\d{6}\.zip", name):
+            continue
         old = folder / name
         if not old.is_symlink() and old.is_file() and old.stat().st_mtime < time.time() - 30 * 86400:
             old.unlink()
