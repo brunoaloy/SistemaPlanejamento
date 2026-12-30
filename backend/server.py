@@ -3252,7 +3252,7 @@ def help_answer(c,user,text,team=''):
   rows=c.execute("""SELECT team_code,count(*) FROM extra_demands WHERE status IN ('Pendente','Reprogramada')
    AND (? IS NULL OR COALESCE(NULLIF(scheduled_date,''),completion_date)=?) GROUP BY team_code ORDER BY team_code""",(iso if day else None,iso))
   counts=[(t or 'Sem equipe',n) for t,n in rows if allowed(t)]
-  return answer(f"{sum(n for _,n in counts)} demandas extras pendentes ou reprogramadas"+(' '+label(moment) if day else '')+'.'+''.join(f'\n{t}: {n}' for t,n in counts),section='Demandas extras')
+  return answer(f"{sum(n for _,n in counts)} demandas extras pendentes ou reprogramadas"+(' '+label(moment) if day else '')+'.'+''.join(f'\n{t}: {n}' for t,n in counts),section='Demandas Extras')
  if wants(r'\b(PRODUCAO|PRODUZIU|PRODUZIDO|ABAIXO D[AE] META)\b'):
   if not values: return answer('Seu perfil não tem acesso aos valores de produção.')
   lines=[]

@@ -1124,7 +1124,7 @@ class GoogleImportTest(unittest.TestCase):
         self.assertEqual(ask("e amanhã?", team="RS-OSO-P002M")[1]["team"], "RS-OSO-P002M")
         base = date(2026, 12, 30); day = lambda text: self.app.spoken_day(text, base)
         self.assertEqual([day(text) for text in ("05/01", "28/12", "sexta", "depois de amanhã", "dia 03/02/27", "nada")], [date(2027, 1, 5), date(2026, 12, 28), date(2027, 1, 1), date(2027, 1, 1), date(2027, 2, 3), None])
-        self.assertIn("Não entendi a data", ask("P001M 31/02")[1]["text"]); self.assertFalse(ask("banana")[1]["understood"])
+        self.assertIn("Não entendi a data", ask("P001M 31/02")[1]["text"]); self.assertFalse(ask("banana")[1]["understood"]); self.assertEqual(ask("demandas extras pendentes")[1]["section"], "Demandas Extras")
         for wrong in ({"text": ""}, {"text": "a" * 301}, {"text": 3}, {"text": "a", "team": "x"}): self.assertEqual(self.call("/help/ask", "usuario", wrong)[0], 400)
         self.assertEqual(self.call("/help/ask", None, {"text": "hoje"})[0], 401)
         with closing(self.app.connect()) as db: self.assertEqual([tuple(row) for row in db.execute("SELECT * FROM program_services")], before)
