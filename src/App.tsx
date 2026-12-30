@@ -855,6 +855,7 @@ setProgramConflict(false);setModalDirty(false);setEditing(p);setOs(p.execution_o
   setNotice(text);window.setTimeout(()=>setNotice(current=>current===text?'':current),5000);
   if('Notification' in window&&Notification.permission==='granted')try{new Notification('Sistema de Planejamento',{body:text})}catch{/* navegador sem suporte */}
  }
+ const backupAlert=useRef('');
  // Mantém a presença de todos os usuários atualizada enquanto a página estiver aberta.
  useEffect(()=>{
   if(!currentUser)return;
@@ -868,7 +869,9 @@ setProgramConflict(false);setModalDirty(false);setEditing(p);setOs(p.execution_o
   if(currentUser?.role!=='admin'){setOpenReportsCount(0);return;}
   const controller=new AbortController();
   const poll=async()=>{
-   try{const response=await fetch('/api/admin/notifications',{signal:controller.signal});if(response.ok){const data=await response.json();setOpenReportsCount(data.feedback||0);announceOnline(data.online||[])}}catch{/* A próxima consulta tenta novamente. */}
+   try{const response=await fetch('/api/admin/notifications',{signal:controller.signal});if(response.ok){const data=await response.json();setOpenReportsCount(data.feedback||0);announceOnline(data.online||[])
+    if(data.backup_warning && backupAlert.current!==data.backup_warning){setNotice(data.backup_warning);window.setTimeout(()=>setNotice(current=>current===data.backup_warning?'':current),12000)}
+    backupAlert.current=data.backup_warning||'';}}catch{/* A próxima consulta tenta novamente. */}
   };
   void poll();const timer=window.setInterval(poll,15000);
   return ()=>{controller.abort();window.clearInterval(timer)};

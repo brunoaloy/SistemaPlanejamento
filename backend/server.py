@@ -251,7 +251,9 @@ def backup_health(now=None):
   elif state.get('status')=='running' and (now-started).total_seconds()>600: message='Backup interrompido ou em execução há mais de 10 minutos.'
   elif not checked or checked<due: message='Backup automático atrasado. Confira o Agendador.'
   elif not re.fullmatch(r'planejamento_auto_[0-9_]+[.]db',str(state.get('local',''))) or not (DATA_DIR/'backups'/state['local']).is_file(): message='Cópia local não encontrada.'
+  second=state.get('second_verified')
   return {'verified':checked.isoformat() if checked else None,'warning':message,'same_drive':state.get('same_drive'),
+          'second_verified':datetime.datetime.fromtimestamp(second).isoformat() if second else None,
           'phase':state.get('phase'),'running':state.get('status')=='running'}
  except (OSError,ValueError,TypeError,OverflowError):
   return {'warning':'Sem confirmação válida do backup automático.'}
@@ -4315,7 +4317,7 @@ class Handler(BaseHTTPRequestHandler):
    with database() as c:
     count=c.execute("SELECT COUNT(*) FROM user_feedback WHERE status<>'resolved'").fetchone()[0]
     online=online_users(c)
-   return send(self,200,{'feedback':count,'online':online})
+   return send(self,200,{'feedback':count,'online':online,'backup_warning':backup_health()['warning']})
   if path=='/api/feedback/mine':
    with database() as c:
     rows=c.execute('SELECT id,module,kind,title,description,status,created_at,assigned_to,resolution,updated_at,triage FROM user_feedback WHERE author_user_id=? ORDER BY id DESC LIMIT 100',(self.user['id'],)).fetchall()

@@ -21,8 +21,16 @@ LOGIN_FAILED = "O login parou: o servidor não consegue conferir senhas."
 # Reinicia de verdade e na sessão do Windows em uso. Só "iniciar" não faz nada se a tarefa já consta como em execução.
 RESTART = r"""
 $ErrorActionPreference='Stop'
-Stop-ScheduledTask -TaskName $env:PLANEJAMENTO_TASK
+$task=Get-ScheduledTask -TaskName $env:PLANEJAMENTO_TASK -TaskPath '\'
+$pause=Join-Path $task.Actions[0].WorkingDirectory 'dados\manutencao.flag'
+if(Test-Path -LiteralPath $pause){exit}
+Stop-ScheduledTask -TaskName $env:PLANEJAMENTO_TASK -TaskPath '\'
 Start-Sleep -Seconds 2
+if(Test-Path -LiteralPath $pause){exit}
+if((Get-ScheduledTask -TaskName $env:PLANEJAMENTO_TASK -TaskPath '\').Principal.LogonType -eq 'S4U'){
+ Start-ScheduledTask -TaskName $env:PLANEJAMENTO_TASK -TaskPath '\'
+ exit
+}
 try{$s=New-Object -ComObject Schedule.Service;$s.Connect()
 $null=$s.GetFolder('\').GetTask($env:PLANEJAMENTO_TASK).RunEx($null,4,(Get-Process -Id $PID).SessionId,$null)}
 catch{Start-ScheduledTask -TaskName $env:PLANEJAMENTO_TASK}

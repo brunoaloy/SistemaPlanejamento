@@ -6,7 +6,7 @@ type Event = {checked_at:string; state?:string; status?:string};
 type Dashboard = {
   daily?:{date:string;login:boolean;base:string|null;
     recurring:{module:string;kind:string;total:number}[];
-    backup:{verified?:string;same_drive?:boolean;warning:string;running?:boolean;phase?:string}};
+    backup:{second_verified?:string;verified?:string;same_drive?:boolean;warning:string;running?:boolean;phase?:string}};
   metrics:Record<string,number>;
   pending:{id:number;execution_order:string;team_code:string;scheduled_date:string}[];
   audit:{account:string;actor:string;changed_at:string;before_json:string;after_json:string}[];
@@ -56,11 +56,12 @@ function DailyHealth({data}:{data:Dashboard}){
  if(!day)return null;
  const copy=day.backup;
  const agent=data.monitor.agent;
- const phases:Record<string,string>={banco:'banco de dados',destino:'destino da cópia',exportacao:'exportação e restauração',retencao:'retenção'};
+ const phases:Record<string,string>={segunda_copia:'segunda cópia',banco:'banco de dados',destino:'destino da cópia',exportacao:'exportação e restauração',retencao:'retenção'};
  const items=[
   ['Autenticação',day.login?'Disponível':'Verificar login'],
   ['Contas conectadas',String(data.security?.sessions.length??'—')],
-  ['ZIP verificado',copy.verified?fmtDate(copy.verified):'Sem confirmação'],
+  ['Segunda cópia validada',copy.second_verified?fmtDate(copy.second_verified):'Sem confirmação'],
+  ['Restauração do ZIP verificada',copy.verified?fmtDate(copy.verified):'Sem confirmação'],
   ['Última importação da base',day.base?fmtDate(day.base):'Sem registro'],
   ['Relatos em aberto',String(data.metrics.feedback)]
  ];
@@ -68,7 +69,7 @@ function DailyHealth({data}:{data:Dashboard}){
   <div className="panelhead"><div><h2>Saúde da operação</h2><p>{day.date.split('-').reverse().join('/')} · Indicadores do servidor e das integrações</p></div>
    <button type="button" onClick={()=>window.print()}>Imprimir resumo</button></div>
   {copy.warning&&<p role="alert" className="health-warning">{copy.warning} {copy.phase&&phases[copy.phase]&&'Etapa de '+phases[copy.phase]+'.'}</p>}
-  {copy.same_drive&&<p className="health-warning">Banco e ZIP estão na mesma unidade. Configure uma pasta em outro dispositivo para proteger as cópias.</p>}
+  {copy.same_drive&&!copy.second_verified&&<p className="health-warning">Banco e ZIP estão na mesma unidade. Configure uma pasta em outro dispositivo para proteger as cópias.</p>}
   {copy.running&&<p>Backup em andamento.</p>}
   <div className="operations-grid">{items.map(([name,value])=><article key={name} className="operations-metric"><span>{name}</span><strong>{value}</strong></article>)}</div>
   <h3>Relatos por área nos últimos 7 dias</h3>

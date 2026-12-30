@@ -34,6 +34,10 @@ if($ethernet.Count -gt 0){$addresses=$ethernet}
 
 # Inicia na sessão do Windows em uso: numa sessão travada o Python sobe sem conferir senhas.
 START_TASK = r"""
+if((Get-ScheduledTask -TaskName $env:PLANEJAMENTO_TASK -TaskPath '\').Principal.LogonType -eq 'S4U'){
+ Start-ScheduledTask -TaskName $env:PLANEJAMENTO_TASK -TaskPath '\'
+ exit
+}
 try{$s=New-Object -ComObject Schedule.Service;$s.Connect()
 $null=$s.GetFolder('\').GetTask($env:PLANEJAMENTO_TASK).RunEx($null,4,(Get-Process -Id $PID).SessionId,$null)}
 catch{Start-ScheduledTask -TaskName $env:PLANEJAMENTO_TASK}

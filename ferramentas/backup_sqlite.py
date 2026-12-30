@@ -59,6 +59,9 @@ def create_backup(source: Path, purpose: str = "manual") -> Path:
                     raise RuntimeError("O backup de fotografias não passou na verificação.")
             photo_tmp.rename(photo_archive)
         intermediate.rename(completed)
+        # Só cópias manuais criadas com esta versão entram na política de retenção.
+        if purpose == 'manual':
+            completed.with_suffix('.retencao').write_text('manual-v1', encoding='ascii')
     finally:
         intermediate.unlink(missing_ok=True)
         photo_tmp.unlink(missing_ok=True)
@@ -128,6 +131,33 @@ def rotate_automatic(folder: Path, days=30):
             old.with_suffix(".fotos.zip").unlink(missing_ok=True)
 
 
+def rotation_candidates(folder, days=60):
+    eligible = sorted(p for p in folder.glob("planejamento_manual_*.db")
+                      if re.fullmatch(r"planejamento_manual_\d{8}_\d{6}_\d{6}\.db", p.name)
+                      and p.with_suffix('.retencao').is_file() and not p.is_symlink())
+    for p in eligible[:-30]:
+        if p.stat().st_mtime < time.time() - days * 86400 and p.with_suffix('.retencao').read_text(encoding='ascii') == 'manual-v1':
+            yield p
+
+
+def export_second(source, folder, archive):
+    # Não substitui nenhum destino anterior. Copia o mesmo ZIP e valida de novo no destino.
+    import shutil
+    if not folder.is_absolute() or not folder.is_dir() or folder.resolve().drive.casefold() == source.resolve().drive.casefold():
+        raise RuntimeError("A segunda cópia requer outra unidade disponível.")
+    target = folder / archive.name
+    if target.exists():
+        raise RuntimeError("Nome de backup já utilizado.")
+    with NamedTemporaryFile(dir=folder, suffix=".incompleto", delete=False) as tmp:
+        path = Path(tmp.name)
+    try:
+        shutil.copyfile(archive, path)
+        verify_export(path)
+        path.rename(target)
+    finally:
+        path.unlink(missing_ok=True)
+
+
 def scheduled(source: Path):
     status = source.parent / "backup_status.json"
     config = source.parent / "backup_externo.txt"
@@ -159,7 +189,19 @@ def scheduled(source: Path):
         save()
         # O ZIP é publicado só após reabrir banco e fotos em diretório temporário.
         archive = export_backup(local, folder, keep=0)
-        state.update(archive=archive.name, verified=time.time(), phase="retencao")
+        state.update(archive=archive.name, verified=time.time(), phase="segunda_copia")
+        second = source.parent / "backup_segundo_destino.txt"
+        state.update(second_configured=second.is_file(), second_verified=None)
+        save()
+        if second.is_file():
+            export_second(source, Path(second.read_text(encoding="utf-8-sig").strip()), archive)
+            state.update(second_verified=time.time())
+        state.update(phase="retencao")
+        if state["second_verified"]:
+            for old in rotation_candidates(local.parent):
+                old.unlink()
+                old.with_suffix(".fotos.zip").unlink(missing_ok=True)
+                old.with_suffix(".retencao").unlink(missing_ok=True)
         # Apenas ZIPs registrados pela rotina neste destino. Preserva os anteriores.
         import hashlib
         destination_id = hashlib.sha256(str(folder.resolve()).encode()).hexdigest()

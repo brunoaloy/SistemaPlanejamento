@@ -1290,6 +1290,27 @@ class GoogleImportTest(unittest.TestCase):
         self.preview("base", orders=("7001",))
         self.assertEqual(self.commit("base")[0], 200)
 
+    def test_prepared_second_destination_and_manual_retention(self):
+        import os, time
+        spec = importlib.util.spec_from_file_location('backup_test', Path(__file__).resolve().parents[2] / 'ferramentas' / 'backup_sqlite.py')
+        tool = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(tool)
+        root = self.app.DB.parent
+        (root / 'backup_segundo_destino.txt').write_text(str(root), encoding='utf8')
+        with self.assertRaises(RuntimeError):
+            tool.scheduled(self.app.DB)
+        receipt = json.loads((root / 'backup_status.json').read_text())
+        self.assertEqual(receipt['phase'], 'segunda_copia')
+        self.assertIsNone(receipt['second_verified'])
+        self.assertTrue((root / 'backups' / receipt['archive']).is_file())
+        for i in range(32):
+            path = root / 'backups' / f'planejamento_manual_20260101_000000_{i:06}.db'
+            path.touch()
+            if i:
+                path.with_suffix('.retencao').write_text('manual-v1')
+            os.utime(path, (time.time()-61*86400,)*2)
+        self.assertEqual([f.name[-9:] for f in tool.rotation_candidates(root / 'backups')], ['000001.db'])
+
     def test_automatic_backup_and_failed_export(self):
         import os
         spec = importlib.util.spec_from_file_location("backup_test", Path(__file__).resolve().parents[2] / "ferramentas" / "backup_sqlite.py")
